@@ -123,6 +123,24 @@ lint rule says which tests hold it instead (argus-ci#19).
 | Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files. | argus-ci suite rule `sibling-checkout-read` (convention): no path into a sibling checkout (`../argus-x`, `/home/<user>/argus-x`, `.parent / "argus-x"`) |
 | Never import NudeNet (AGPL-3.0); call a server over HTTP. | argus-ci suite rule `agpl-import` (nudenet and ultralytics, `importlib` included); cortex also bans it with ruff `TID251` |
 
+## ADRs
+
+Decisions are recorded as MADR files, `docs/adr/NNNN-kebab-title.md` in the repo they belong to, listed in its
+`docs/adr/README.md`. Suite-wide ones go in cortex's
+[`docs/adr/`](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/README.md) (the format is its ADR-0001).
+**Check `docs/adr/` before changing something that looks deliberate.** A PR that does any of these adds an ADR in the
+same PR, or cites one (`ADR-NNNN` in the body):
+- adds a runtime dependency, a compose service or a port;
+- bumps a wire schema's major version;
+- adds or removes a public module, or removes a public API;
+- changes a "Must never happen" row in `CLAUDE.md`, or this file's row for a repo;
+- adds a reusable workflow input.
+
+Otherwise the PR body says `no-adr: <reason>`. Agents may draft an ADR; it stays `proposed` until a person accepts it,
+and every claim in it cites a PR, issue or file. An accepted ADR is never edited: a change of mind is a new ADR that
+supersedes it, and only the old one's `status` and `superseded-by` change. No check enforces any of this yet
+(argus-cortex#235).
+
 ## Local checkouts
 
 The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, with two exceptions:
