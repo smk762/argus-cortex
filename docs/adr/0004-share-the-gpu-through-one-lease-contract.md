@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-10-30
 deciders: [smk762]
 supersedes: []
@@ -47,9 +47,22 @@ out of memory. The goal is "one heavy argus job on a GPU at a time, and only onc
 
 ## Decision
 
+"One lease contract" means one API every service calls, not one lease per GPU. How many jobs a card runs at once
+depends on the coordinator behind it:
+
+- **Local lock (`LeaseCoordinator`):** one argus job at a time on the whole host, whatever the number of cards.
+  `ARGUS_GPU_DEVICE` only selects which card NVML probes (`src/argus_cortex/gpu.py`, module docstring).
+- **Broker (argus-iris):** each lease is placed on a node and a device (`LeaseStatus.node`, `.device`, the NVML
+  index; `src/argus_cortex/gpu_wire.py`) and reserves VRAM, so several leases share one card when they fit
+  (argus-cortex#78).
+
+The rules:
+
 - Every service that uses a GPU takes a lease through `argus_cortex.gpu` (`coordinator_from_env()`,
   `lease()`/`alease()`), whatever coordinator sits behind it: none, the local lock, or the broker (argus-iris),
-  chosen by environment.
+  chosen by environment. A broker URL and token alone select the broker (argus-cortex#204).
+- A service wraps its lifetime in `gpu.registered()` / `gpu.aregistered()`, so the broker knows it from startup and
+  not from its first lease (argus-cortex#204).
 - The local lock is an `flock` on a file every GPU container mounts; a per-container `/tmp` "coordinates nothing"
   (cortex CLAUDE.md, "GPU lease lock").
 - The broker client falls back to the local lease on a transport error, 5xx or missing route; other 4xx responses
@@ -82,6 +95,7 @@ Not recorded.
 - argus-cortex#21 (2026-10-30), "host-wide GPU lease with a free-VRAM wait".
 - argus-cortex#78 (2026-11-15), the broker client, lease wire models and tenant manifests.
 - argus-cortex#84 and #85 (2026-11-16), `ResidentHealth` replies for the resident contract.
+- argus-cortex#204 (2026-11-23), zero-config broker clients that register at startup.
 - ai-code-auditor#51, a consumer moving onto the lease.
 - cortex CLAUDE.md, "Must never happen", "Facts the code doesn't make obvious"; SUITE.md, "Need it? Use it" (GPU rows).
 - `src/argus_cortex/gpu.py`, `gpu_broker.py`, `gpu_wire.py` module docstrings.

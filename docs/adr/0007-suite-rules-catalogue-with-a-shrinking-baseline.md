@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-16
 deciders: [smk762]
 supersedes: []
@@ -32,7 +32,8 @@ once would fail every repo that still has old hits.
 1. **A tested rule catalogue in argus-ci, run by an opt-in reusable workflow, with a per-repo baseline.** Chosen
    (argus-ci#16).
 2. **The catalogue in ai-code-auditor (`config/suite_rules/`).** Left open in ai-code-auditor#55 ("or a directory in
-   argus-ci, decided in review"); argus-ci was chosen, and the reason is not recorded.
+   argus-ci, decided in review"). Rejected: the auditor works beyond Argus, and suite rules belong within the suite
+   (argus-cortex#246, the decider in review).
 3. **A noisy rule as a bug detector.** Rejected for `silent-except`: "only 2–3 of 20 are real, so it's a
    **convention** rule" (argus-ci#16).
 
@@ -73,3 +74,4 @@ Nothing is recorded about revisiting the scheme itself.
 - argus-ci#16 (2026-11-16), "Suite rules: tested lint catalogue with a shrinking baseline".
 - argus-ci#19, #35, #41; argus-ci CLAUDE.md, "Suite rules".
 - SUITE.md, "Shared rules"; ai-code-auditor CLAUDE.md, "Suite rules (#55)".
+- argus-cortex#246 (2026-11-29), the decider's review of this record: why the catalogue is in argus-ci.

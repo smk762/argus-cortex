@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-14
 deciders: [smk762]
 supersedes: []
@@ -32,7 +32,8 @@ step with `dev`.
 1. **One gated public copy, on dragonhound.dev.** Chosen: "Decision (2026-11-14): **no GitHub wikis**. dragonhound.dev
    is the only public copy of the export" (ai-code-auditor#8, comment of 2026-11-14).
 2. **GitHub wikis.** Rejected; "the GitHub-wiki pilot is dropped" and wikis were turned off on all argus repos
-   (ai-code-auditor#8, same comment). **The reason for rejecting them is not recorded.**
+   (ai-code-auditor#8, same comment). The reason: custom docs offer more control than a GitHub wiki (argus-cortex#246, the
+   decider in review).
 3. **Copy the export to a server with rsync.** In the original plan (ai-code-auditor#8, section 3); replaced by a
    private bundle repo and a pinned commit once it was found that the site deploys by direct upload, so "there are no
    deploy hooks" (ai-code-auditor#25).
@@ -68,3 +69,4 @@ Not recorded.
 - ai-code-auditor#23 (2026-11-14), "gated public export bundle for dragonhound.dev".
 - ai-code-auditor#25 (2026-11-14), "publish the bundle to the private argus-docs repo".
 - ai-code-auditor CLAUDE.md, "Wiki and public docs"; SUITE.md, argus-handbook row.
+- argus-cortex#246 (2026-11-29), the decider's review of this record: why wikis were rejected.
