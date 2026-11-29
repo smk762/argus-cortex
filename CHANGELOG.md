@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leave the exiting process registered.
 - `read_upload` codemod: a walrus inside a comprehension unbinds the enclosing function's name, so a later read of it
   is reported for review, not rewritten.
+- `read_upload` codemod: a name rebound anywhere in a `for` or `while` loop is no longer an upload for the whole loop,
+  so a read earlier in the body than the rebinding is reported for review, not rewritten.
 
 ## [0.16.1] - 2026-11-23
 

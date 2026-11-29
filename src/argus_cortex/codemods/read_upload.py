@@ -57,6 +57,45 @@ def _is_upload_list(annotation: cst.BaseExpression) -> bool:
     return False
 
 
+class _Bound(cst.CSTVisitor):
+    """Every target bound in a loop, at any depth, except inside the scopes it doesn't share."""
+
+    def __init__(self) -> None:
+        self.targets: list[cst.CSTNode] = []
+
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
+        return False  # its names are its own
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
+        return False
+
+    def visit_Lambda(self, node: cst.Lambda) -> bool:
+        return False
+
+    def visit_Assign(self, node: cst.Assign) -> None:
+        self.targets += [t.target for t in node.targets]
+
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> None:
+        self.targets.append(node.target)
+
+    def visit_AugAssign(self, node: cst.AugAssign) -> None:
+        self.targets.append(node.target)
+
+    def visit_NamedExpr(self, node: cst.NamedExpr) -> None:  # in a comprehension too: it binds in the function
+        self.targets.append(node.target)
+
+    def visit_WithItem(self, node: cst.WithItem) -> None:
+        if node.asname is not None:
+            self.targets.append(node.asname.name)
+
+    def visit_ExceptHandler(self, node: cst.ExceptHandler) -> None:
+        if node.name is not None:
+            self.targets.append(node.name.name)
+
+    def visit_For(self, node: cst.For) -> None:
+        self.targets.append(node.target)
+
+
 class _Rewrite(cst.CSTTransformer):
     METADATA_DEPENDENCIES = (cst.metadata.PositionProvider, cst.metadata.ParentNodeProvider)
 
@@ -141,8 +180,23 @@ class _Rewrite(cst.CSTTransformer):
         if node.name is not None:
             self._unbind(node.name.name)
 
+    def _unbind_loop_bindings(self, *parts: cst.CSTNode) -> None:
+        # A loop body runs again: a name rebound anywhere in it is rebound for a read earlier in it too,
+        # from the second iteration on. So it stops being an upload for the whole loop, and its reads go to review.
+        if not self.scopes:
+            return
+        bound = _Bound()
+        for part in parts:
+            part.visit(bound)
+        for target in bound.targets:
+            self._unbind(target)
+
     def visit_For(self, node: cst.For) -> None:
-        self._loop(node.iter, node.target)
+        self._unbind_loop_bindings(node.body)
+        self._loop(node.iter, node.target)  # after: the loop target is bound afresh every iteration
+
+    def visit_While(self, node: cst.While) -> None:
+        self._unbind_loop_bindings(node.test, node.body)  # the test runs every iteration too
 
     def _comprehension(self, node: cst.BaseComp) -> None:
         # A comprehension's targets are its own: they don't outlive it, so it gets a scope of its own.
