@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
 ### Added
 - `moderation.rate_content`: the suite's one content rating, read off a NudeNet result: `explicit` when an exposed
   class reached NudeNet's 0.2 floor, else `suggestive` when a covered intimate class did (`SUGGESTIVE_LABELS`), else
@@ -27,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/etc/argus/suite.env` owned by root, group `argus` (the fixed gid `settings.SUITE_GID`, 8120), mode 640, with the
   directory `/etc/argus` mounted read-only and `group_add: ["8120"]` in compose. One file then serves an image that
   runs as root, one that does not, and a host user in the group. What `settings` accepts is unchanged (ADR-0009, #218).
+
 ### Changed
 - The suite-file docs no longer say to bind-mount your own file at `/etc/argus/suite.env`: a non-root image cannot
   open a host user's mode-600 file, and a root image refuses it as another user's. A refusal for either reason now
@@ -682,7 +685,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/smk762/argus-cortex/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/smk762/argus-cortex/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/smk762/argus-cortex/compare/v0.14.0...v0.15.0
