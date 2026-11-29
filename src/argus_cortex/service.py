@@ -517,6 +517,7 @@ def install_health(
                 value = _capabilities(capabilities())
                 ServiceHealth(**fixed, status="starting", capabilities=value)
                 last_capabilities = value
+                warned.discard("capabilities")  # so the next run of failures is logged too
             except Exception as exc:  # noqa: BLE001 - like extra: it must not take the route down
                 warn_once(
                     "capabilities",

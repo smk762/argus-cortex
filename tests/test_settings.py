@@ -248,3 +248,31 @@ def test_a_file_this_process_cannot_open_warns_with_the_fix(suite: Path, monkeyp
     with caplog.at_level(logging.WARNING):
         assert settings.get("ARGUS_T_TOKEN") is None
     assert "cannot open it" in caplog.text and "--container" in caplog.text
+
+
+@posix_only
+def test_the_as_check_looks_at_the_container_file_not_the_personal_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A container mounts the system file; a host's own mode-600 file says nothing about what it would read."""
+    from argus_cortex.settings import __main__ as cli
+
+    monkeypatch.delenv(settings.ENV_FILE_VAR)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home"))
+    personal = tmp_path / "home" / "argus" / "suite.env"
+    personal.parent.mkdir(parents=True)
+    personal.write_text("", encoding="utf-8")
+    personal.chmod(0o600)
+    system = tmp_path / "etc" / "suite.env"
+    monkeypatch.setattr(cli, "SYSTEM_SUITE_FILE", str(system))
+    other = os.geteuid() + 1
+    assert main(["--as", str(other)]) == 0
+    assert f"no {system}" in capsys.readouterr().out
+    system.parent.mkdir()
+    system.write_text("", encoding="utf-8")
+    system.chmod(0o640)
+    assert main(["--as", f"{other}:{os.getegid()}"]) == 1  # readable, but it belongs to another user
+    assert str(system) in capsys.readouterr().err
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")
+    assert main(["--as", str(other)]) == 0
+    assert "disables it" in capsys.readouterr().out

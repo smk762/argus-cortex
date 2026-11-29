@@ -1061,3 +1061,78 @@ def test_several_ids_are_told_apart_by_the_hostname_only(tmp_path: Path) -> None
     )
     assert gpu_broker.own_container_id((mountinfo,), hostname=FULL[:12]) == FULL
     assert gpu_broker.own_container_id((mountinfo,), hostname="argus-lens") is None  # never a guess
+
+
+async def test_an_async_registration_in_flight_at_shutdown_lands_before_the_goodbye() -> None:
+    """Cancelled on the wire, the POST could reach the broker after the DELETE and register an exiting process."""
+    landed: list[str] = []
+    posting, land = asyncio.Event(), asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posting.set()
+            await land.wait()
+        landed.append(request.method)
+        return httpx.Response(200, json={})
+
+    coordinator = BrokerCoordinator(
+        "http://broker.test",
+        tenant="argus-darkroom",
+        manifest=MANIFEST,
+        async_transport=httpx.MockTransport(handle),
+        detect_container=False,
+    )
+    async with coordinator.aregistered():
+        await asyncio.wait_for(posting.wait(), 10)
+        asyncio.get_running_loop().call_later(0.2, land.set)
+    assert landed == ["POST", "DELETE"]
+
+
+async def test_leaving_aregistered_is_bounded_when_the_broker_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "GOODBYE_WAIT_S", 0.1)
+    posting = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posting.set()
+            await asyncio.Event().wait()
+        return httpx.Response(200, json={})
+
+    coordinator = BrokerCoordinator(
+        "http://broker.test",
+        tenant="argus-darkroom",
+        manifest=MANIFEST,
+        async_transport=httpx.MockTransport(handle),
+        detect_container=False,
+    )
+    started = time.monotonic()
+    async with coordinator.aregistered():
+        await asyncio.wait_for(posting.wait(), 10)
+    assert time.monotonic() - started < 2
+
+
+def test_leaving_registered_is_bounded_when_the_broker_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "GOODBYE_WAIT_S", 0.1)
+    posting, release = threading.Event(), threading.Event()
+    landed: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posting.set()
+            release.wait(10)
+        landed.append(request.method)
+        return httpx.Response(200, json={})
+
+    coordinator = BrokerCoordinator(
+        "http://broker.test",
+        tenant="argus-darkroom",
+        manifest=MANIFEST,
+        transport=httpx.MockTransport(handle),
+        detect_container=False,
+    )
+    started = time.monotonic()
+    with coordinator.registered():
+        assert posting.wait(10)
+    assert time.monotonic() - started < 2 and landed == ["DELETE"]
+    release.set()
+    assert _wait_for(lambda: landed == ["DELETE", "POST", "DELETE"])

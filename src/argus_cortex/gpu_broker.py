@@ -72,6 +72,9 @@ DEFAULT_TTL_S = 60.0
 REREGISTER_S = 300.0
 # After a failed registration the keep-registered loop tries again this soon, not a whole REREGISTER_S later.
 REREGISTER_RETRY_S = 30.0
+# Leaving registered()/aregistered() waits at most this long for a registration in flight before saying goodbye,
+# so a broker that hangs leaves time for the DELETE inside a container's stop grace period (Docker's is 10 s).
+GOODBYE_WAIT_S = 5.0
 
 ADMIN_TOKEN_HEADER = "X-Argus-Admin-Token"
 """Sent with ``POST /tenants`` when the manifest has a resident with ``admin_auth``: the token the broker presents back
@@ -511,8 +514,11 @@ class BrokerCoordinator:
             yield
         finally:
             stop.set()
-            # httpx applies the timeout to each phase (pool, connect, write, read), so one POST can take four of them.
-            thread.join(timeout=4 * self.request_timeout_s)
+            # Wait for a POST on the wire, so the goodbye lands after it. httpx applies the timeout to each phase
+            # (pool, connect, write, read), so one POST can take four of them, but a hung broker must not outlast a
+            # container's stop grace period: the wait is capped, and a POST that finishes later is followed by the
+            # loop's own goodbye.
+            thread.join(timeout=min(4 * self.request_timeout_s, GOODBYE_WAIT_S))
             if unregister:
                 goodbye.set()
                 say_goodbye()
@@ -525,22 +531,31 @@ class BrokerCoordinator:
             yield
         """
 
+        stop = asyncio.Event()
+
         async def loop() -> None:
-            while True:
+            while not stop.is_set():
                 try:
                     ok = await self.aregister()
                 except Exception:  # noqa: BLE001 - see registered()
                     _log.warning("GPU broker registration for %s failed", self.tenant, exc_info=True)
                     ok = False
-                await asyncio.sleep(self._next_registration(ok, interval_s))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), self._next_registration(ok, interval_s))
 
         task = asyncio.create_task(loop(), name="gpu-broker-register")
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            stop.set()
+            # A POST cancelled on the wire can still reach the broker after the goodbye and undo it, so let one in
+            # flight finish first (briefly: see registered()), and only then cancel.
+            try:
+                await asyncio.wait({task}, timeout=min(4 * self.request_timeout_s, GOODBYE_WAIT_S))
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
             if unregister:
                 with contextlib.suppress(Exception):
                     await self.aunregister()

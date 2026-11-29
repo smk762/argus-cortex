@@ -187,6 +187,76 @@
         "url": "https://studio.dragonhound.dev"
       }
     },
+    "argus-safelight": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://safelight.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-safelight",
+      "best": {
+        "kind": "demo",
+        "url": "https://safelight.dragonhound.dev"
+      }
+    },
+    "argus-cull": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://cull.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-cull",
+      "best": {
+        "kind": "demo",
+        "url": "https://cull.dragonhound.dev"
+      }
+    },
+    "argus-lightbox": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://lightbox.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-lightbox",
+      "best": {
+        "kind": "demo",
+        "url": "https://lightbox.dragonhound.dev"
+      }
+    },
+    "argus-sightline": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://sightline.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-sightline",
+      "best": {
+        "kind": "demo",
+        "url": "https://sightline.dragonhound.dev"
+      }
+    },
+    "argus-assay": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://assay.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-assay",
+      "best": {
+        "kind": "demo",
+        "url": "https://assay.dragonhound.dev"
+      }
+    },
+    "argus-realms": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://realms.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-realms",
+      "best": {
+        "kind": "demo",
+        "url": "https://realms.dragonhound.dev"
+      }
+    },
+    "argus-handbook": {
+      "docs": null,
+      "pypi": null,
+      "demo": "https://docs.dragonhound.dev",
+      "github": "https://github.com/smk762/argus-handbook",
+      "best": {
+        "kind": "demo",
+        "url": "https://docs.dragonhound.dev"
+      }
+    },
     "ai-code-auditor": {
       "docs": "https://docs.dragonhound.dev/packages/auditor/",
       "pypi": null,

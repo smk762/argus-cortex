@@ -506,3 +506,66 @@ def test_a_rewrite_keeps_the_files_line_endings(tmp_path, capsys, newline: str) 
     assert capsys.readouterr().out.count("\n+") == 2  # the header and the one line that changes, not every line
     assert main(["fullmatch", str(f)]) == 0
     assert f.read_bytes() == _CHECK.replace(".match(", ".fullmatch(").replace("\n", newline).encode()
+
+
+@pytest.mark.parametrize(
+    "comprehension",
+    [
+        "[await file.read() for x in xs if (file := pick(x))]",
+        "[(await file.read(), (file := pick(x))) for x in xs]",
+        "{x: await file.read() for x in xs if (file := pick(x))}",
+        "[[await file.read() for y in x if (file := pick(y))] for x in xs]",
+        "[[await file.read() for y in x] for x in xs if (file := pick(x))]",
+    ],
+)
+def test_a_read_in_a_comprehension_whose_walrus_rebinds_the_name_is_not_rewritten(comprehension: str) -> None:
+    """The element is visited before the clauses, and runs again after a walrus anywhere in the comprehension."""
+    code = f"async def g(file: UploadFile, xs):\n    return {comprehension}\n"
+    new, report = read_upload.transform(code)
+    assert (new, report.rewritten) == (code, [])
+    assert report.review == ["line 2: await file.read() (file is not a known UploadFile)"]
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "import other as file",
+        "import file.sub",
+        "from parts import file",
+        "from parts import other as file",
+        "match nxt():\n            case Part() as file:\n                pass",
+        "match nxt():\n            case [first, *file]:\n                pass",
+        "match nxt():\n            case {'a': 1, **file}:\n                pass",
+        "try:\n            pass\n        except* OSError as file:\n            pass",
+    ],
+)
+def test_an_import_a_match_capture_or_an_except_star_rebinds_the_name(rebinding: str) -> None:
+    looped = f"async def f(file: UploadFile):\n    while True:\n        data = await file.read()\n        {rebinding}\n"
+    new, report = read_upload.transform(looped)
+    assert (new, report.rewritten) == (looped, [])
+    assert report.review == ["line 3: await file.read() (file is rebound in the loop around it)"]
+    after = f"async def f(file: UploadFile):\n    if True:\n        {rebinding}\n    return await file.read()\n"
+    new, report = read_upload.transform(after)
+    assert (new, report.rewritten) == (after, [])
+
+
+def test_the_loop_is_blamed_only_for_an_upload_it_rebinds() -> None:
+    code = (
+        "async def f(file: UploadFile, p):\n"
+        "    while True:\n"
+        "        fh = open(p)\n"
+        "        data = await fh.read()\n"
+        "        file = nxt()\n"
+        "        def inner(file):\n"
+        "            return file.read()\n"
+        "        async def closure():\n"
+        "            return await file.read()\n"
+        "    return await file.read()\n"
+    )
+    new, report = read_upload.transform(code)
+    assert (new, report.rewritten) == (code, [])
+    assert report.review == [
+        "line 4: await fh.read() (fh is not a known UploadFile)",
+        "line 9: await file.read() (file is rebound in the loop around it)",
+        "line 10: await file.read() (file is not a known UploadFile)",
+    ]
