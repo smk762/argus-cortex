@@ -18,7 +18,7 @@ a second question: how consumers pick up changes without being broken by them.
 
 ## Decision drivers
 
-- One CI definition for every repo (argus-ci `55d4dbe`).
+- One CI definition for every repo (argus-ci `55d4dbe`): a "reusable architecture" (argus-cortex#246, the decider in review).
 - A change to it reaches everyone: "Editing a file here changes CI for every consumer at once" (argus-ci CLAUDE.md,
   "What this is").
 - Consumers must not break silently: "The `workflow_call` inputs and secrets are a public API" (argus-ci CLAUDE.md,
@@ -70,3 +70,4 @@ scheme.
 - argus-ci README, "Versioning" and "Why release/publish is not here"; argus-ci CLAUDE.md, "What this is" and
   "Releasing".
 - argus-cortex `.github/workflows/ci.yml` and `release.yml`.
+- argus-cortex#246 (2026-11-29), the decider's review of this record: reuse as the reason for the scheme.

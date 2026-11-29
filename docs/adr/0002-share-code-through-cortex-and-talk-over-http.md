@@ -28,6 +28,8 @@ By 2026-11-16 the same detector models ran as separate copies in several repos, 
 - Licence: importing an AGPL package "puts this package under the AGPL. Call it over HTTP from its own service"
   (argus-ci `suite-rules/catalogue.toml`, `agpl-import`). For retina, "Callers that only use HTTP stay MIT"
   (argus-cortex#88, Decisions).
+- Reusable, modular parts: each capability is its own repo so it can be used on its own (argus-cortex#246, the decider in
+  review).
 - Agents rebuild what a sibling already does when they can't see it: SUITE.md was added so an agent "knows which
   sibling already does what it is about to build (argus-mask#55 missed darkroom)" (`7bd9bb5`).
 
@@ -43,8 +45,9 @@ By 2026-11-16 the same detector models ran as separate copies in several repos, 
 4. **Give the shared detector servers policy too.** Rejected for retina: "stateless models with no policy …
    otherwise retina turns into a second curator" (argus-cortex#88, Scope).
 
-A single repository for the whole suite (a monorepo) is not recorded as considered, and neither is the reasoning for
-splitting the suite one repo per capability, which predates cortex.
+5. **One repository for the whole suite (a monorepo).** Not recorded as considered. The split into one repo per
+   capability predates cortex; the decider's reason for it, given in review of this record, is a "reusable, modular
+   architecture" (argus-cortex#246).
 
 ## Decision
 
@@ -80,3 +83,4 @@ Not recorded.
 - argus-cortex#79 and #88 (shared detector servers, argus-retina).
 - argus-ci `b5e36d4` (`agpl-import`, argus-ci#17), `bdd9256` (`cortex-copy`, `sibling-checkout-read`), argus-ci#19.
 - SUITE.md, "Shared rules" and "Need it? Use it"; cortex CLAUDE.md, "What this is" and "Must never happen".
+- argus-cortex#246 (2026-11-29), the decider's review of this record: the reason for one repo per capability.
