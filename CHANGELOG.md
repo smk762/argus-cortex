@@ -22,7 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GPU lease contract, the `dev`/`main` branch model, argus-ci at `@v1`, the suite-rules baseline, dragonhound.dev as
   the only public copy of the docs), all `proposed`. SUITE.md gains an "ADRs" section saying when a PR needs one
   (#235).
+- `python -m argus_cortex.settings --container` prints how a host shares the suite file with its containers, and
+  `--as UID[:GID,...]` says whether a container running as that user would read it. The setup is
+  `/etc/argus/suite.env` owned by root, group `argus` (the fixed gid `settings.SUITE_GID`, 8120), mode 640, with the
+  directory `/etc/argus` mounted read-only and `group_add: ["8120"]` in compose. One file then serves an image that
+  runs as root, one that does not, and a host user in the group. What `settings` accepts is unchanged (ADR-0009, #218).
 ### Changed
+- The suite-file docs no longer say to bind-mount your own file at `/etc/argus/suite.env`: a non-root image cannot
+  open a host user's mode-600 file, and a root image refuses it as another user's. A refusal for either reason now
+  points at `--container` (#218).
 - `PEER_NAME_PATTERN` now lives in the stdlib-only `peer_names` module, so `service` no longer imports `peers`.
   `from argus_cortex.peers import PEER_NAME_PATTERN` still works.
 - `gpu`: the lease contract (`GpuCoordinator`, `GpuLease`, `GpuLeaseTimeout`, `GpuLeaseRefused`, `NullCoordinator`,

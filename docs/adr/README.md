@@ -18,5 +18,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0006](0006-ci-through-argus-ci-reusable-workflows-pinned-at-v1.md) | CI through argus-ci's reusable workflows, pinned at `@v1` | proposed | 2026-07-01 |
 | [0007](0007-suite-rules-catalogue-with-a-shrinking-baseline.md) | Suite-wide lint rules in argus-ci, with a per-repo baseline that only shrinks | proposed | 2026-11-16 |
 | [0008](0008-dragonhound-dev-is-the-only-public-copy-of-the-docs.md) | dragonhound.dev is the only public copy of the generated docs | proposed | 2026-11-14 |
+| [0009](0009-containers-read-a-root-owned-group-readable-suite-file.md) | Containers read the suite file as a root-owned, group-readable file from a directory mount | proposed | 2026-11-29 |
 
 `0000-template.md` is the template, not a decision.
