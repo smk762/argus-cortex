@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/adr/`: architecture decision records in the MADR format, with a template, an index and ADR-0001 (the format).
   ADRs 0002 to 0008 backfill suite-wide decisions (shared code in cortex and HTTP between repos, the paved roads, the
   GPU lease contract, the `dev`/`main` branch model, argus-ci at `@v1`, the suite-rules baseline, dragonhound.dev as
-  the only public copy of the docs), all `proposed`. SUITE.md gains an "ADRs" section saying when a PR needs one
+  the only public copy of the docs), accepted by the decider on 2026-11-29 (#246). SUITE.md gains an "ADRs" section saying when a PR needs one
   (#235).
 - `python -m argus_cortex.settings --container` prints how a host shares the suite file with its containers, and
   `--as UID[:GID,...]` says whether a container running as that user would read it. The setup is
