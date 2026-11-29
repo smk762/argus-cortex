@@ -324,6 +324,49 @@ def test_after_the_loop_a_name_it_rebound_is_no_upload() -> None:
     assert (new, report.rewritten) == (code, [])
 
 
+@pytest.mark.parametrize(
+    "loop",
+    [
+        "while True:\n        data = await file.read()\n        file = await next_part()",
+        "while True:\n        data = await file.read()\n        with next_part() as file:\n            pass",
+        "while True:\n        data = await file.read()\n        if (file := next_part()) is None:\n            break",
+        "while True:\n        data = await file.read()\n        for file in parts:\n            pass",
+        "while True:\n        data = await file.read()\n        try:\n            go()\n"
+        "        except OSError as file:\n            pass",
+        "while (data := await file.read()):\n        file = await next_part()",
+        "for part in parts:\n        data = await file.read()\n        file = part",
+        "for part in parts:\n        while part:\n            data = await file.read()\n        file = part",
+    ],
+)
+def test_a_name_rebound_later_in_a_loop_is_not_an_upload_earlier_in_it(loop: str) -> None:
+    # The body runs again, so the read sees the rebinding from the second iteration on.
+    code = f"async def h(file: UploadFile):\n    {loop}\n"
+    new, report = read_upload.transform(code)
+    assert new == code and not report.rewritten
+    assert len(report.review) == 1 and "file is rebound in the loop around it" in report.review[0]
+
+
+def test_a_loop_that_rebinds_other_names_keeps_its_upload_reads() -> None:
+    code = textwrap.dedent(
+        """
+        async def h(file: UploadFile, files: list[UploadFile]):
+            while True:
+                data = await file.read()
+                n = len(data)
+                def helper(file):  # its own name
+                    file = None
+            for f in files:
+                data = await f.read()
+                f = None  # the loop target is bound afresh next time round
+            while True:
+                for f in files:
+                    data = await f.read()
+        """
+    )
+    new, report = read_upload.transform(code)
+    assert new.count("await read_upload(") == 3 and not report.review
+
+
 def test_an_upload_reassigned_to_a_file_handle_is_not_rewritten() -> None:
     code = "async def f(file: UploadFile, path):\n    file = open(path, 'rb')\n    return await file.read()\n"
     new, report = read_upload.transform(code)

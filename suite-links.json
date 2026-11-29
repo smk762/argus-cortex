@@ -128,23 +128,23 @@
       }
     },
     "argus-echo": {
-      "docs": null,
+      "docs": "https://docs.dragonhound.dev/packages/echo/",
       "pypi": "https://pypi.org/project/argus-echo/",
       "demo": null,
       "github": "https://github.com/smk762/argus-echo",
       "best": {
-        "kind": "pypi",
-        "url": "https://pypi.org/project/argus-echo/"
+        "kind": "docs",
+        "url": "https://docs.dragonhound.dev/packages/echo/"
       }
     },
     "argus-iris": {
-      "docs": null,
+      "docs": "https://docs.dragonhound.dev/packages/iris/",
       "pypi": "https://pypi.org/project/argus-iris/",
       "demo": "https://iris.dragonhound.dev",
       "github": "https://github.com/smk762/argus-iris",
       "best": {
-        "kind": "pypi",
-        "url": "https://pypi.org/project/argus-iris/"
+        "kind": "docs",
+        "url": "https://docs.dragonhound.dev/packages/iris/"
       }
     },
     "argus-scout": {
@@ -158,13 +158,23 @@
       }
     },
     "argus-herald": {
-      "docs": null,
+      "docs": "https://docs.dragonhound.dev/packages/herald/",
       "pypi": "https://pypi.org/project/argus-herald/",
       "demo": null,
       "github": "https://github.com/smk762/argus-herald",
       "best": {
-        "kind": "pypi",
-        "url": "https://pypi.org/project/argus-herald/"
+        "kind": "docs",
+        "url": "https://docs.dragonhound.dev/packages/herald/"
+      }
+    },
+    "argus-retina": {
+      "docs": "https://docs.dragonhound.dev/packages/retina/",
+      "pypi": null,
+      "demo": null,
+      "github": "https://github.com/smk762/argus-retina",
+      "best": {
+        "kind": "docs",
+        "url": "https://docs.dragonhound.dev/packages/retina/"
       }
     },
     "argus-studio": {
@@ -178,13 +188,13 @@
       }
     },
     "ai-code-auditor": {
-      "docs": null,
+      "docs": "https://docs.dragonhound.dev/packages/auditor/",
       "pypi": null,
       "demo": null,
       "github": "https://github.com/smk762/ai-code-auditor",
       "best": {
-        "kind": "github",
-        "url": "https://github.com/smk762/ai-code-auditor"
+        "kind": "docs",
+        "url": "https://docs.dragonhound.dev/packages/auditor/"
       }
     }
   }
