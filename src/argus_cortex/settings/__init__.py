@@ -15,7 +15,12 @@ code that reads the environment directly (a service's own settings, ``HF_TOKEN``
 
 * **Where.** ``ARGUS_ENV_FILE`` names the file (``off`` or ``none`` disables it). Unset, the first of
   ``$XDG_CONFIG_HOME/argus/suite.env`` (``~/.config/argus/suite.env``) and ``/etc/argus/suite.env`` that exists.
-  In a container, mount the file read-only at ``/etc/argus/suite.env``.
+* **In a container** the file is ``/etc/argus/suite.env``, owned by root with group ``argus`` (gid ``SUITE_GID``)
+  and mode 640. Mount the *directory* ``/etc/argus`` read-only and give the service ``group_add: ["8120"]``. That
+  one file works for an image that runs as root, for one that does not, and for a host user in the group, and no
+  other local user can read it. A bind mount of your own mode-600 file works for neither kind of image.
+  ``python -m argus_cortex.settings --container`` prints the steps; ``--as UID:GID`` checks a file against a
+  container's user before you start it.
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
   group or others, and must not be readable by them unless root owns it (a root-owned ``0444`` secret mount is the
@@ -42,6 +47,8 @@ from pathlib import Path
 __all__ = [
     "ENV_FILE_VAR",
     "MAX_FILE_BYTES",
+    "SUITE_GID",
+    "SUITE_GROUP",
     "SettingsRefused",
     "apply",
     "environ",
@@ -60,6 +67,11 @@ ENV_FILE_VAR = "ARGUS_ENV_FILE"
 SUITE_DIR = "argus"
 SUITE_FILE = "suite.env"
 SYSTEM_SUITE_FILE = "/etc/argus/suite.env"
+SUITE_GROUP = "argus"
+SUITE_GID = 8120
+"""The group that may read a host's ``/etc/argus/suite.env`` (root-owned, mode 640). The number is fixed so a compose
+file can name it in ``group_add`` whatever user its image runs as."""
+_CONTAINER_HINT = "for a container, see: python -m argus_cortex.settings --container"
 DISABLED = frozenset({"off", "none"})
 MAX_FILE_BYTES = 64 * 1024
 
@@ -126,7 +138,8 @@ def suite_file() -> Path | None:
     return None
 
 
-def _check_owner_only(path: Path, st: os.stat_result) -> None:
+def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -> None:
+    """Refuse a file that is not owner-only, for the process's user or, given *euid*, for that one."""
     if not stat.S_ISREG(st.st_mode):
         raise SettingsRefused(f"{path} is not a regular file")
     if st.st_size > MAX_FILE_BYTES:
@@ -134,8 +147,10 @@ def _check_owner_only(path: Path, st: os.stat_result) -> None:
     if os.name != "posix":
         return
     mode = stat.S_IMODE(st.st_mode)
-    if st.st_uid not in (0, os.geteuid()):
-        raise SettingsRefused(f"{path} belongs to another user (uid {st.st_uid}); it must be yours or root's")
+    if st.st_uid not in (0, os.geteuid() if euid is None else euid):
+        raise SettingsRefused(
+            f"{path} belongs to another user (uid {st.st_uid}); it must be yours or root's ({_CONTAINER_HINT})"
+        )
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: chmod 600 {path}")
     if st.st_uid != 0 and mode & (stat.S_IRGRP | stat.S_IROTH):
@@ -199,6 +214,9 @@ def suite_settings() -> Mapping[str, str]:
             values = read_suite_file(path)
         except SettingsRefused as exc:
             _warn_once(path, f"not read: {exc}")
+            values = {}
+        except PermissionError:
+            _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
             values = {}
         except OSError as exc:
             _warn_once(path, f"not read ({type(exc).__name__})")

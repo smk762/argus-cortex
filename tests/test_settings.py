@@ -12,7 +12,7 @@ import pytest
 from argus_cortex import settings
 from argus_cortex.gpu import coordinator_from_env
 from argus_cortex.server import env_flag
-from argus_cortex.settings.__main__ import main
+from argus_cortex.settings.__main__ import _refusal_for, main
 from argus_cortex.store.config import StoreConfig
 
 SECRET = "s3cret-value-never-printed"
@@ -204,3 +204,47 @@ def test_show_reports_a_refused_file_and_init_creates_an_owner_only_one(tmp_path
     assert main(["--init"]) == 1  # never overwrites
     path.chmod(0o644)
     assert main([]) == 1 and "NOT READ" in capsys.readouterr().err
+
+
+def _stat(uid: int, gid: int, mode: int) -> os.stat_result:
+    return os.stat_result((0o100000 | mode, 1, 1, 1, uid, gid, 10, 0, 0, 0))
+
+
+@posix_only
+def test_one_root_owned_group_file_serves_root_and_non_root_images_and_a_host_users_own_file_serves_neither() -> None:
+    """#218: what a bind mount shows a container is the host file's owner, group and mode."""
+    path = Path(settings.SYSTEM_SUITE_FILE)
+    shared = _stat(0, settings.SUITE_GID, 0o640)
+    assert _refusal_for(path, shared, 0, []) is None  # an image that runs as root
+    assert _refusal_for(path, shared, 10001, [10001, settings.SUITE_GID]) is None  # non-root, with group_add
+    assert _refusal_for(path, shared, 1000, [settings.SUITE_GID]) is None  # the host user, in the group
+    assert _refusal_for(path, shared, 10001, [10001]) == "cannot open it"  # no group_add: not world-readable
+    mine = _stat(1000, 1000, 0o600)
+    assert _refusal_for(path, mine, 10001, [10001]) == "cannot open it"
+    assert "another user" in (_refusal_for(path, mine, 0, []) or "")  # root can open it, and still must not trust it
+    # The group may read, never write.
+    assert "writable" in (_refusal_for(path, _stat(0, settings.SUITE_GID, 0o660), 10001, [settings.SUITE_GID]) or "")
+
+
+@posix_only
+def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    suite.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    assert f'- "{settings.SUITE_GID}"' in steps and "/etc/argus:/etc/argus:ro" in steps and "-m 640" in steps
+    assert main(["--as", str(os.geteuid())]) == 0
+    assert "would read" in capsys.readouterr().out
+    assert main(["--as", f"{os.geteuid() + 1}:{settings.SUITE_GID}"]) == 1
+    err = capsys.readouterr().err
+    assert "would NOT read" in err and "--container" in err and SECRET not in err
+    assert main(["--as", "appuser"]) == 2
+
+
+def test_a_file_this_process_cannot_open_warns_with_the_fix(suite: Path, monkeypatch, caplog) -> None:
+    def denied(path: object) -> dict[str, str]:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(settings, "read_suite_file", denied)
+    with caplog.at_level(logging.WARNING):
+        assert settings.get("ARGUS_T_TOKEN") is None
+    assert "cannot open it" in caplog.text and "--container" in caplog.text
