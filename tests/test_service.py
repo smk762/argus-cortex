@@ -367,7 +367,11 @@ def test_broken_capabilities_never_take_the_route_down(bad: str, caplog: pytest.
         again = c.get("/health")
     assert first.status_code == 200 and first.json()["capabilities"] == []
     assert again.status_code == 200 and again.json()["capabilities"] == {"tts": True}  # the last good value
-    assert caplog.text.count("reporting the last good value") == 1 and SECRET not in caplog.text
+    # Once per run of failures: the second run, after it had recovered, is logged too.
+    assert caplog.text.count("reporting the last good value") == 2 and SECRET not in caplog.text
+    with caplog.at_level(logging.WARNING):
+        c.get("/health")
+    assert caplog.text.count("reporting the last good value") == 2
 
 
 def test_extra_adds_resident_fields_and_never_replaces_the_contracts_own(caplog: pytest.LogCaptureFixture) -> None:

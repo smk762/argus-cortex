@@ -92,6 +92,14 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-herald", docs="herald"),
         _package("argus-retina", docs="retina", pypi=False),
         _package("argus-studio", pypi=False, demo="studio"),
+        # The UIs and static sites: no docs page and not on PyPI, so each links to its hosted demo.
+        _package("argus-safelight", pypi=False, demo="safelight"),
+        _package("argus-cull", pypi=False, demo="cull"),
+        _package("argus-lightbox", pypi=False, demo="lightbox"),
+        _package("argus-sightline", pypi=False, demo="sightline"),
+        _package("argus-assay", pypi=False, demo="assay"),
+        _package("argus-realms", pypi=False, demo="realms"),
+        _package("argus-handbook", pypi=False, demo="docs"),
         _package("ai-code-auditor", docs="auditor", pypi=False),
     )
 }

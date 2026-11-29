@@ -178,9 +178,12 @@ def _as_user(spec: str) -> int:
     except ValueError:
         print("--as takes numeric ids: UID or UID:GID[,GID...]", file=sys.stderr)
         return 2
-    path = suite_file()
-    if path is None:
-        print("suite file: none, so nothing to check (a container with no file starts with no shared settings)")
+    # A container reads the file mounted at the system path (or the one ARGUS_ENV_FILE names), never this user's own.
+    candidates = suite_file_candidates()
+    path = candidates[0] if len(candidates) == 1 else Path(SYSTEM_SUITE_FILE)
+    if not candidates or not path.exists():
+        where = f"no {path}" if candidates else f"{ENV_FILE_VAR} disables it"
+        print(f"suite file: {where}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
     st = os.stat(path)
     who = f"uid {uid}" + (f" with groups {', '.join(map(str, gids))}" if gids else "")

@@ -56,3 +56,10 @@ def test_json_carries_the_choice():
         "url": "https://docs.dragonhound.dev/packages/iris/",
     }
     assert set(doc["packages"]) == set(PACKAGES)
+
+
+def test_the_uis_and_static_sites_link_to_their_demo() -> None:
+    assert link_for("argus-sightline") == "https://sightline.dragonhound.dev"
+    assert link_for("argus-handbook") == "https://docs.dragonhound.dev"
+    for name in ("argus-safelight", "argus-cull", "argus-lightbox", "argus-assay", "argus-realms"):
+        assert PACKAGES[name].best()[0] == "demo" and PACKAGES[name].pypi is None

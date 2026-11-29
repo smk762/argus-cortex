@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `suite_links`: every package's links (docs, PyPI, demo, GitHub) and the one to use, in that order (`link_for`,
   `PACKAGES`), committed as `suite-links.json` for non-Python readers such as dragonhound.dev. argus-echo, argus-iris and
   argus-herald link to their docs pages (smk762/argus-handbook#28, #29, #30), argus-retina has an entry, and
-  ai-code-auditor links to its docs page (smk762/argus-handbook#35).
+  ai-code-auditor links to its docs page (smk762/argus-handbook#35). The UIs and static sites (safelight, cull,
+  lightbox, sightline, assay, realms, the handbook) link to their hosted demo.
 - `docs/adr/`: architecture decision records in the MADR format, with a template, an index and ADR-0001 (the format).
   ADRs 0002 to 0008 backfill suite-wide decisions (shared code in cortex and HTTP between repos, the paved roads, the
   GPU lease contract, the `dev`/`main` branch model, argus-ci at `@v1`, the suite-rules baseline, dragonhound.dev as
@@ -45,11 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fs`: on Python 3.13 and later, `safe_join` and `is_within` accepted a path through a symlink loop (`loop`, `loop/x`,
   `loop/../link`). Such a path is refused on every version.
 - `service.install_health`: a `capabilities` callable that raises, or returns an invalid value, no longer turns
-  `/health` into a 500. The last good value is reported and a warning is logged once.
-- `BrokerCoordinator.registered()`: a registration still in flight at shutdown could land after the unregister and
-  leave the exiting process registered.
-- `read_upload` codemod: a walrus inside a comprehension unbinds the enclosing function's name, so a later read of it
-  is reported for review, not rewritten.
+  `/health` into a 500. The last good value is reported and a warning is logged once per run of failures.
+- `BrokerCoordinator.registered()` and `aregistered()`: a registration still in flight at shutdown could land after
+  the unregister and leave the exiting process registered. Leaving either waits for it, for at most
+  `gpu_broker.GOODBYE_WAIT_S` (5 s), so a broker that hangs still gets the unregister inside a container's stop
+  grace period.
+- `read_upload` codemod: a walrus inside a comprehension unbinds the enclosing function's name, so a later read of it,
+  or one inside that comprehension, is reported for review, not rewritten.
+- `read_upload` codemod: an import, a `match` capture and an `except*` handler rebind a name too, and a review line
+  says "rebound in the loop around it" only for an upload the loop rebinds.
+- `python -m argus_cortex.settings --as` checks the file a container reads (`/etc/argus/suite.env`, or the one
+  `ARGUS_ENV_FILE` names), not the host user's own suite file.
 - `read_upload` codemod: a name a `for` or `while` loop rebinds anywhere in its body (or a `while` test) is no upload
   anywhere in that loop, so a read before the rebinding, which sees the new value from the second pass, is reported
   for review, not rewritten.
