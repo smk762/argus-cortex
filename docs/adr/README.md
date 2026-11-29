@@ -1,0 +1,23 @@
+# Architecture decision records
+
+Suite-wide decisions for the Argus suite, one per file, in the MADR format that
+[ADR-0001](0001-record-architecture-decisions.md) sets out. A repo's own decisions live in that repo's `docs/adr/`.
+SUITE.md's "ADRs" section says when a change needs one.
+
+Start a new record from [`0000-template.md`](0000-template.md) with the next free number, and add it to this table. An
+accepted ADR is never edited: a change of mind is a new ADR that supersedes it, and only the old one's `status` and
+`superseded-by` change.
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions as MADR ADRs | accepted | 2026-11-28 |
+| [0002](0002-share-code-through-cortex-and-talk-over-http.md) | Share code through argus-cortex; talk across repos over HTTP | accepted | 2026-07-07 |
+| [0003](0003-paved-roads-for-dangerous-operations.md) | One cortex helper per dangerous operation: `fs`, `net`, `auth`, `limits` | accepted | 2026-11-16 |
+| [0004](0004-share-the-gpu-through-one-lease-contract.md) | Share the GPU through one lease contract in cortex | accepted | 2026-10-30 |
+| [0005](0005-dev-is-the-default-branch-main-only-takes-releases.md) | `dev` is the default branch; `main` only takes releases | accepted | 2026-11-13 |
+| [0006](0006-ci-through-argus-ci-reusable-workflows-pinned-at-v1.md) | CI through argus-ci's reusable workflows, pinned at `@v1` | accepted | 2026-07-01 |
+| [0007](0007-suite-rules-catalogue-with-a-shrinking-baseline.md) | Suite-wide lint rules in argus-ci, with a per-repo baseline that only shrinks | accepted | 2026-11-16 |
+| [0008](0008-dragonhound-dev-is-the-only-public-copy-of-the-docs.md) | dragonhound.dev is the only public copy of the generated docs | accepted | 2026-11-14 |
+| [0009](0009-containers-read-a-root-owned-group-readable-suite-file.md) | Containers read the suite file as a root-owned, group-readable file from a directory mount | accepted | 2026-11-29 |
+
+`0000-template.md` is the template, not a decision.

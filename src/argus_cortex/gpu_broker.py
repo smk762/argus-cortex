@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from argus_cortex.gpu import (
+from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
     GpuCoordinator,
     GpuLease,
@@ -72,6 +72,9 @@ DEFAULT_TTL_S = 60.0
 REREGISTER_S = 300.0
 # After a failed registration the keep-registered loop tries again this soon, not a whole REREGISTER_S later.
 REREGISTER_RETRY_S = 30.0
+# Leaving registered()/aregistered() waits at most this long for a registration in flight before saying goodbye,
+# so a broker that hangs leaves time for the DELETE inside a container's stop grace period (Docker's is 10 s).
+GOODBYE_WAIT_S = 5.0
 
 ADMIN_TOKEN_HEADER = "X-Argus-Admin-Token"
 """Sent with ``POST /tenants`` when the manifest has a resident with ``admin_auth``: the token the broker presents back
@@ -416,11 +419,17 @@ class BrokerCoordinator:
         Fails open: an unreachable broker or a refusal is logged and answers False, and the next lease or
         :meth:`registered` loop tries again.
         """
+        return self._register_now()
+
+    def _register_now(self, stop: threading.Event | None = None) -> bool:
+        """:meth:`register`, unless *stop* was set by the time it is this call's turn to post."""
         manifest = self._registration()
         if manifest is None:
             return False
         try:
             with self._http_client() as client, self._register_lock:
+                if stop is not None and stop.is_set():
+                    return False
                 return self._registered_ok(self._post_tenant(client, manifest))
         except _Unreachable as exc:
             self._note_unreachable(exc)
@@ -481,14 +490,22 @@ class BrokerCoordinator:
         (sooner after a failure), and *unregister* says goodbye on the way out. Never blocks or raises on the
         broker's account, so a service starts whether or not the broker is up."""
         stop = threading.Event()
+        goodbye = threading.Event()
+
+        def say_goodbye() -> None:
+            with contextlib.suppress(Exception):
+                self.unregister()
 
         def loop() -> None:
             while not stop.is_set():
                 try:
-                    ok = self.register()
+                    ok = self._register_now(stop)
                 except Exception:  # noqa: BLE001 - one bad answer must not end registration for the process's life
                     _log.warning("GPU broker registration for %s failed", self.tenant, exc_info=True)
                     ok = False
+                if goodbye.is_set():  # this registration may have landed after the goodbye, undoing it
+                    say_goodbye()
+                    return
                 stop.wait(self._next_registration(ok, interval_s))
 
         thread = threading.Thread(target=loop, daemon=True, name="gpu-broker-register")
@@ -497,10 +514,14 @@ class BrokerCoordinator:
             yield
         finally:
             stop.set()
-            thread.join(timeout=self.request_timeout_s)
+            # Wait for a POST on the wire, so the goodbye lands after it. httpx applies the timeout to each phase
+            # (pool, connect, write, read), so one POST can take four of them, but a hung broker must not outlast a
+            # container's stop grace period: the wait is capped, and a POST that finishes later is followed by the
+            # loop's own goodbye.
+            thread.join(timeout=min(4 * self.request_timeout_s, GOODBYE_WAIT_S))
             if unregister:
-                with contextlib.suppress(Exception):
-                    self.unregister()
+                goodbye.set()
+                say_goodbye()
 
     @contextlib.asynccontextmanager
     async def aregistered(self, *, interval_s: float = REREGISTER_S, unregister: bool = True) -> AsyncIterator[None]:
@@ -510,22 +531,31 @@ class BrokerCoordinator:
             yield
         """
 
+        stop = asyncio.Event()
+
         async def loop() -> None:
-            while True:
+            while not stop.is_set():
                 try:
                     ok = await self.aregister()
                 except Exception:  # noqa: BLE001 - see registered()
                     _log.warning("GPU broker registration for %s failed", self.tenant, exc_info=True)
                     ok = False
-                await asyncio.sleep(self._next_registration(ok, interval_s))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), self._next_registration(ok, interval_s))
 
         task = asyncio.create_task(loop(), name="gpu-broker-register")
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            stop.set()
+            # A POST cancelled on the wire can still reach the broker after the goodbye and undo it, so let one in
+            # flight finish first (briefly: see registered()), and only then cancel.
+            try:
+                await asyncio.wait({task}, timeout=min(4 * self.request_timeout_s, GOODBYE_WAIT_S))
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
             if unregister:
                 with contextlib.suppress(Exception):
                     await self.aunregister()

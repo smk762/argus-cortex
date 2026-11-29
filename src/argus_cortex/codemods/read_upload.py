@@ -57,19 +57,114 @@ def _is_upload_list(annotation: cst.BaseExpression) -> bool:
     return False
 
 
+def _target_names(target: cst.CSTNode | None) -> set[str]:
+    """The names a binding target binds (``a``, ``a, *b``, ``[a, b]``; attributes and subscripts bind none)."""
+    if isinstance(target, cst.Name):
+        return {target.value}
+    if isinstance(target, cst.Tuple | cst.List):
+        return set().union(*(_target_names(e.value) for e in target.elements))
+    if isinstance(target, cst.StarredElement):
+        return _target_names(target.value)
+    return set()
+
+
+def _import_names(node: cst.Import | cst.ImportFrom) -> set[str]:
+    """The names an import binds: the alias, else the first dotted part (``import a.b`` binds ``a``)."""
+    if isinstance(node.names, cst.ImportStar):
+        return set()
+    names: set[str] = set()
+    for alias in node.names:
+        bound = alias.evaluated_alias or alias.evaluated_name
+        names.add(bound.split(".")[0])
+    return names
+
+
+class _Bound(cst.CSTVisitor):
+    """Every name a loop's body (or a ``while`` test) binds, wherever in it: an assignment after a read still rebinds
+    the name before the read runs again on the next pass. A nested function or class binds in its own scope; a
+    comprehension's targets are its own, but a walrus in it binds here (PEP 572)."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
+        self.names.add(node.name.value)
+        return False
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
+        self.names.add(node.name.value)
+        return False
+
+    def visit_Lambda(self, node: cst.Lambda) -> bool:
+        return False
+
+    def visit_Assign(self, node: cst.Assign) -> None:
+        for t in node.targets:
+            self.names |= _target_names(t.target)
+
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> None:
+        if node.value is not None:  # a bare ``file: UploadFile`` binds nothing
+            self.names |= _target_names(node.target)
+
+    def visit_AugAssign(self, node: cst.AugAssign) -> None:
+        self.names |= _target_names(node.target)
+
+    def visit_NamedExpr(self, node: cst.NamedExpr) -> None:
+        self.names |= _target_names(node.target)
+
+    def visit_WithItem(self, node: cst.WithItem) -> None:
+        if node.asname is not None:
+            self.names |= _target_names(node.asname.name)
+
+    def visit_ExceptHandler(self, node: cst.ExceptHandler) -> None:
+        if node.name is not None:
+            self.names |= _target_names(node.name.name)
+
+    def visit_ExceptStarHandler(self, node: cst.ExceptStarHandler) -> None:
+        if node.name is not None:
+            self.names |= _target_names(node.name.name)
+
+    def visit_For(self, node: cst.For) -> None:
+        self.names |= _target_names(node.target)
+
+    def visit_Import(self, node: cst.Import) -> None:
+        self.names |= _import_names(node)
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
+        self.names |= _import_names(node)
+
+    def visit_MatchAs(self, node: cst.MatchAs) -> None:
+        self.names |= _target_names(node.name)
+
+    def visit_MatchStar(self, node: cst.MatchStar) -> None:
+        self.names |= _target_names(node.name)
+
+    def visit_MatchMapping(self, node: cst.MatchMapping) -> None:
+        self.names |= _target_names(node.rest)
+
+
+def _bound_in(*nodes: cst.CSTNode) -> set[str]:
+    bound = _Bound()
+    for node in nodes:
+        node.visit(bound)
+    return bound.names
+
+
 class _Rewrite(cst.CSTTransformer):
     METADATA_DEPENDENCIES = (cst.metadata.PositionProvider, cst.metadata.ParentNodeProvider)
 
     def __init__(self, report: Report) -> None:
         self.report = report
-        self.scopes: list[tuple[set[str], set[str]]] = []  # (uploads, lists of uploads) per function
+        # Per function: (uploads, lists of uploads, uploads an open loop took away because its body rebinds them).
+        self.scopes: list[tuple[set[str], set[str], set[str]]] = []
         self._comp_pushed: list[bool] = []  # whether each open comprehension pushed a scope
+        self._loop_rebound: list[set[str]] = []  # per open loop: the names it took out of the upload sets
 
     def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
         # A nested function (a helper, a closure) still sees the enclosing function's uploads,
         # except the names its own parameters rebind.
-        outer_uploads, outer_lists = self.scopes[-1] if self.scopes else (set(), set())
-        uploads, lists = set(outer_uploads), set(outer_lists)
+        outer_uploads, outer_lists, outer_rebound = self.scopes[-1] if self.scopes else (set(), set(), set())
+        uploads, lists, rebound = set(outer_uploads), set(outer_lists), set(outer_rebound)
         p = node.params
         params = [*p.posonly_params, *p.params, *p.kwonly_params]
         params += [s for s in (p.star_arg, p.star_kwarg) if isinstance(s, cst.Param)]
@@ -77,13 +172,14 @@ class _Rewrite(cst.CSTTransformer):
             name = param.name.value
             uploads.discard(name)
             lists.discard(name)
+            rebound.discard(name)
             if param.annotation is None:
                 continue
             if _is_upload(param.annotation.annotation):
                 uploads.add(name)
             elif _is_upload_list(param.annotation.annotation):
                 lists.add(name)
-        self.scopes.append((uploads, lists))
+        self.scopes.append((uploads, lists, rebound))
 
     def leave_FunctionDef(self, original: cst.FunctionDef, updated: cst.FunctionDef) -> cst.FunctionDef:
         self.scopes.pop()
@@ -94,7 +190,7 @@ class _Rewrite(cst.CSTTransformer):
         if not self.scopes:
             return
         if isinstance(target, cst.Name):
-            for names in self.scopes[-1]:
+            for names in self.scopes[-1][:2]:
                 names.discard(target.value)
         elif isinstance(target, cst.Tuple | cst.List):
             for element in target.elements:
@@ -111,7 +207,7 @@ class _Rewrite(cst.CSTTransformer):
     def leave_AnnAssign(self, original: cst.AnnAssign, updated: cst.AnnAssign) -> cst.AnnAssign:
         self._unbind(original.target)
         if self.scopes and isinstance(original.target, cst.Name):  # file: UploadFile = ...
-            uploads, lists = self.scopes[-1]
+            uploads, lists, _ = self.scopes[-1]
             if _is_upload(original.annotation.annotation):
                 uploads.add(original.target.value)
             elif _is_upload_list(original.annotation.annotation):
@@ -124,7 +220,37 @@ class _Rewrite(cst.CSTTransformer):
 
     def leave_NamedExpr(self, original: cst.NamedExpr, updated: cst.NamedExpr) -> cst.BaseExpression:
         self._unbind(original.target)
+        # Inside comprehensions it binds in the function around them all (PEP 572), so it outlives their scopes.
+        comprehensions = sum(self._comp_pushed)
+        if comprehensions and isinstance(original.target, cst.Name):
+            for scope in self.scopes[-1 - comprehensions : -1]:
+                for names in scope[:2]:
+                    names.discard(original.target.value)
         return updated
+
+    def visit_Import(self, node: cst.Import) -> None:
+        self._unbind_names(_import_names(node))
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
+        self._unbind_names(_import_names(node))
+
+    def visit_MatchAs(self, node: cst.MatchAs) -> None:
+        self._unbind(node.name)
+
+    def visit_MatchStar(self, node: cst.MatchStar) -> None:
+        self._unbind(node.name)
+
+    def visit_MatchMapping(self, node: cst.MatchMapping) -> None:
+        self._unbind(node.rest)
+
+    def visit_ExceptStarHandler(self, node: cst.ExceptStarHandler) -> None:
+        if node.name is not None:
+            self._unbind(node.name.name)
+
+    def _unbind_names(self, names: set[str]) -> None:
+        if self.scopes:
+            for kept in self.scopes[-1][:2]:
+                kept.difference_update(names)
 
     def leave_WithItem(self, original: cst.WithItem, updated: cst.WithItem) -> cst.WithItem:
         if original.asname is not None:
@@ -137,18 +263,57 @@ class _Rewrite(cst.CSTTransformer):
 
     def visit_For(self, node: cst.For) -> None:
         self._loop(node.iter, node.target)
+        # The target is bound afresh before each pass, so a body rebinding it never reaches the next pass's reads.
+        self._enter_loop(_bound_in(node.body) - _target_names(node.target))
+
+    def leave_For(self, original: cst.For, updated: cst.For) -> cst.BaseStatement:
+        self._leave_loop()
+        return updated
+
+    def visit_While(self, node: cst.While) -> None:
+        self._enter_loop(_bound_in(node.test, node.body))
+
+    def leave_While(self, original: cst.While, updated: cst.While) -> cst.BaseStatement:
+        self._leave_loop()
+        return updated
+
+    def _enter_loop(self, rebound: set[str]) -> None:
+        # The linear pass only unbinds a name for code after the rebinding; in a loop, a read before it runs again
+        # after it. Such a name is no upload anywhere in the loop: its reads go to review, not to read_upload.
+        # Only the names actually taken away are remembered, so a review line blames the loop for nothing else.
+        taken: set[str] = set()
+        if self.scopes:
+            uploads, lists, loop_rebound = self.scopes[-1]
+            taken = rebound & (uploads | lists)
+            uploads.difference_update(taken)
+            lists.difference_update(taken)
+            loop_rebound.update(taken)
+        self._loop_rebound.append(taken)
+
+    def _leave_loop(self) -> None:
+        taken = self._loop_rebound.pop()
+        if self.scopes:
+            self.scopes[-1][2].difference_update(taken)
 
     def _comprehension(self, node: cst.BaseComp) -> None:
         # A comprehension's targets are its own: they don't outlive it, so it gets a scope of its own.
         pushed = bool(self.scopes)
         self._comp_pushed.append(pushed)
         if pushed:
-            uploads, lists = self.scopes[-1]
-            self.scopes.append((set(uploads), set(lists)))
+            uploads, lists, rebound = self.scopes[-1]
+            self.scopes.append((set(uploads), set(lists), set(rebound)))
+            # A walrus anywhere in it rebinds the name in the function around it (PEP 572), and the element is
+            # visited before the clauses and runs again after them: such a name is no upload anywhere in it.
+            walrus = _bound_in(node)
+            for scope in self.scopes[-1 - sum(self._comp_pushed) :]:
+                for names in scope[:2]:
+                    names.difference_update(walrus)
         # The element is visited before its ``for`` clauses, so read the clauses here, on the way in.
         clause: cst.CompFor | None = node.for_in  # type: ignore[attr-defined]
         while clause is not None:
             self._loop(clause.iter, clause.target)
+            if pushed:  # a comprehension's own target is not the name the loop outside rebinds
+                self.scopes[-1][2].difference_update(_target_names(clause.target))
             clause = clause.inner_for_in
 
     def _leave_comprehension(self) -> None:
@@ -188,7 +353,7 @@ class _Rewrite(cst.CSTTransformer):
         if not self.scopes:
             return
         self._unbind(target)  # for file in other_things: rebinds file, whatever it was
-        uploads, lists = self.scopes[-1]
+        uploads, lists, _ = self.scopes[-1]
         if isinstance(it, cst.Name) and it.value in lists and isinstance(target, cst.Name):
             uploads.add(target.value)
         elif (
@@ -232,7 +397,12 @@ class _Rewrite(cst.CSTTransformer):
             return updated
         line = self.get_metadata(cst.metadata.PositionProvider, original).start.line
         if name not in self.scopes[-1][0]:
-            self.report.review.append(f"line {line}: await {name}.read() ({name} is not a known UploadFile)")
+            why = (
+                f"{name} is rebound in the loop around it"
+                if name in self.scopes[-1][2]
+                else f"{name} is not a known UploadFile"
+            )
+            self.report.review.append(f"line {line}: await {name}.read() ({why})")
             return updated
         self.report.rewritten.append(f"line {line}: await {name}.read()")
         new_call = cst.Call(func=cst.Name("read_upload"), args=[cst.Arg(cst.Name(name)), cst.Arg(cst.Name(CAP))])

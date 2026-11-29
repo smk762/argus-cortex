@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
+### Added
+- `moderation.rate_content`: the suite's one content rating, read off a NudeNet result: `explicit` when an exposed
+  class reached NudeNet's 0.2 floor, else `suggestive` when a covered intimate class did (`SUGGESTIVE_LABELS`), else
+  `safe`; `None` for an image nobody checked. With `ContentRating` and `CONTENT_RATINGS` (least to most). Moved from
+  argus-curator unchanged, so a stage that needs a word for an image, not a score, uses the same rubric as curator's
+  ratings and its `argus:ContentRating` XMP field.
+- `suite_links`: every package's links (docs, PyPI, demo, GitHub) and the one to use, in that order (`link_for`,
+  `PACKAGES`), committed as `suite-links.json` for non-Python readers such as dragonhound.dev. argus-echo, argus-iris and
+  argus-herald link to their docs pages (smk762/argus-handbook#28, #29, #30), argus-retina has an entry, and
+  ai-code-auditor links to its docs page (smk762/argus-handbook#35). The UIs and static sites (safelight, cull,
+  lightbox, sightline, assay, realms, the handbook) link to their hosted demo.
+- `docs/adr/`: architecture decision records in the MADR format, with a template, an index and ADR-0001 (the format).
+  ADRs 0002 to 0008 backfill suite-wide decisions (shared code in cortex and HTTP between repos, the paved roads, the
+  GPU lease contract, the `dev`/`main` branch model, argus-ci at `@v1`, the suite-rules baseline, dragonhound.dev as
+  the only public copy of the docs), accepted by the decider on 2026-11-29 (#246). SUITE.md gains an "ADRs" section
+  saying when a PR needs one (#235).
+- `python -m argus_cortex.settings --container` prints how a host shares the suite file with its containers, and
+  `--as UID[:GID,...]` says whether a container running as that user would read it. The setup is
+  `/etc/argus/suite.env` owned by root, group `argus` (the fixed gid `settings.SUITE_GID`, 8120), mode 640, with the
+  directory `/etc/argus` mounted read-only and `group_add: ["8120"]` in compose. One file then serves an image that
+  runs as root, one that does not, and a host user in the group. What `settings` accepts is unchanged (ADR-0009, #218).
+
+### Changed
+- The suite-file docs no longer say to bind-mount your own file at `/etc/argus/suite.env`: a non-root image cannot
+  open a host user's mode-600 file, and a root image refuses it as another user's. A refusal for either reason now
+  points at `--container` (#218).
+- `PEER_NAME_PATTERN` now lives in the stdlib-only `peer_names` module, so `service` no longer imports `peers`.
+  `from argus_cortex.peers import PEER_NAME_PATTERN` still works.
+- `gpu`: the lease contract (`GpuCoordinator`, `GpuLease`, `GpuLeaseTimeout`, `GpuLeaseRefused`, `NullCoordinator`,
+  `DEFAULT_TIMEOUT_S`) moved to the new `gpu_lease` module, which `gpu` and `gpu_broker` both import, so the two no
+  longer import each other. Every name still imports from `argus_cortex.gpu`; the classes' `__module__` is now
+  `argus_cortex.gpu_lease`.
+
+### Fixed
+- `fs`: on Python 3.13 and later, `safe_join` and `is_within` accepted a path through a symlink loop (`loop`, `loop/x`,
+  `loop/../link`). Such a path is refused on every version.
+- `service.install_health`: a `capabilities` callable that raises, or returns an invalid value, no longer turns
+  `/health` into a 500. The last good value is reported and a warning is logged once per run of failures.
+- `BrokerCoordinator.registered()` and `aregistered()`: a registration still in flight at shutdown could land after
+  the unregister and leave the exiting process registered. Leaving either waits for it, for at most
+  `gpu_broker.GOODBYE_WAIT_S` (5 s), so a broker that hangs still gets the unregister inside a container's stop
+  grace period.
+- `read_upload` codemod: a walrus inside a comprehension unbinds the enclosing function's name, so a later read of it,
+  or one inside that comprehension, is reported for review, not rewritten.
+- `read_upload` codemod: an import, a `match` capture and an `except*` handler rebind a name too, and a review line
+  says "rebound in the loop around it" only for an upload the loop rebinds.
+- `python -m argus_cortex.settings --as` checks the file a container reads (`/etc/argus/suite.env`, or the one
+  `ARGUS_ENV_FILE` names), not the host user's own suite file.
+- `read_upload` codemod: a name a `for` or `while` loop rebinds anywhere in its body (or a `while` test) is no upload
+  anywhere in that loop, so a read before the rebinding, which sees the new value from the second pass, is reported
+  for review, not rewritten.
+
 ## [0.16.1] - 2026-11-23
 
 ### Added
@@ -638,7 +692,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/smk762/argus-cortex/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/smk762/argus-cortex/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/smk762/argus-cortex/compare/v0.14.0...v0.15.0

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from argus_cortex import settings
 from argus_cortex.gpu import coordinator_from_env
 from argus_cortex.server import env_flag
-from argus_cortex.settings.__main__ import main
+from argus_cortex.settings.__main__ import _refusal_for, main
 from argus_cortex.store.config import StoreConfig
 
 SECRET = "s3cret-value-never-printed"
@@ -137,7 +138,9 @@ def test_a_bad_line_is_reported_by_number_never_by_content(suite: Path, caplog: 
     suite.write_text(f"GOOD=1\n{SECRET}\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         assert settings.suite_settings() == {"GOOD": "1"}
-    assert "2" in caplog.text and SECRET not in caplog.text
+    assert (
+        any(re.search(r"lines that are not NAME=value: 2$", m) for m in caplog.messages) and SECRET not in caplog.text
+    )
 
 
 def test_a_changed_file_is_re_read(suite: Path) -> None:
@@ -153,13 +156,13 @@ def test_apply_fills_only_what_is_unset_and_never_loader_variables(suite: Path, 
         "HF_TOKEN=hf\nARGUS_KEEP=file\nARGUS_SKIP=x\nLD_PRELOAD=/tmp/evil.so\nPYTHONPATH=/tmp\nPATH=/tmp\n",
         encoding="utf-8",
     )
+    monkeypatch.setenv("HF_TOKEN", "x")  # records how it was (delenv alone does not, if unset), to restore it after
     for name in ("HF_TOKEN", "ARGUS_SKIP", "LD_PRELOAD", "PYTHONPATH"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ARGUS_KEEP", "env")
     path_before = os.environ["PATH"]
     with caplog.at_level(logging.WARNING):
         assert settings.apply(names={"HF_TOKEN", "ARGUS_KEEP", "LD_PRELOAD", "PYTHONPATH", "PATH"}) == ["HF_TOKEN"]
-    monkeypatch.setenv("HF_TOKEN", os.environ["HF_TOKEN"])  # so monkeypatch removes it afterwards
     assert os.environ["HF_TOKEN"] == "hf" and os.environ["ARGUS_KEEP"] == "env"
     assert "ARGUS_SKIP" not in os.environ and "LD_PRELOAD" not in os.environ and "PYTHONPATH" not in os.environ
     assert os.environ["PATH"] == path_before and "LD_PRELOAD" in caplog.text
@@ -201,3 +204,75 @@ def test_show_reports_a_refused_file_and_init_creates_an_owner_only_one(tmp_path
     assert main(["--init"]) == 1  # never overwrites
     path.chmod(0o644)
     assert main([]) == 1 and "NOT READ" in capsys.readouterr().err
+
+
+def _stat(uid: int, gid: int, mode: int) -> os.stat_result:
+    return os.stat_result((0o100000 | mode, 1, 1, 1, uid, gid, 10, 0, 0, 0))
+
+
+@posix_only
+def test_one_root_owned_group_file_serves_root_and_non_root_images_and_a_host_users_own_file_serves_neither() -> None:
+    """#218: what a bind mount shows a container is the host file's owner, group and mode."""
+    path = Path(settings.SYSTEM_SUITE_FILE)
+    shared = _stat(0, settings.SUITE_GID, 0o640)
+    assert _refusal_for(path, shared, 0, []) is None  # an image that runs as root
+    assert _refusal_for(path, shared, 10001, [10001, settings.SUITE_GID]) is None  # non-root, with group_add
+    assert _refusal_for(path, shared, 1000, [settings.SUITE_GID]) is None  # the host user, in the group
+    assert _refusal_for(path, shared, 10001, [10001]) == "cannot open it"  # no group_add: not world-readable
+    mine = _stat(1000, 1000, 0o600)
+    assert _refusal_for(path, mine, 10001, [10001]) == "cannot open it"
+    assert "another user" in (_refusal_for(path, mine, 0, []) or "")  # root can open it, and still must not trust it
+    # The group may read, never write.
+    assert "writable" in (_refusal_for(path, _stat(0, settings.SUITE_GID, 0o660), 10001, [settings.SUITE_GID]) or "")
+
+
+@posix_only
+def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    suite.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    assert f'- "{settings.SUITE_GID}"' in steps and "/etc/argus:/etc/argus:ro" in steps and "-m 640" in steps
+    assert main(["--as", str(os.geteuid())]) == 0
+    assert "would read" in capsys.readouterr().out
+    assert main(["--as", f"{os.geteuid() + 1}:{settings.SUITE_GID}"]) == 1
+    err = capsys.readouterr().err
+    assert "would NOT read" in err and "--container" in err and SECRET not in err
+    assert main(["--as", "appuser"]) == 2
+
+
+def test_a_file_this_process_cannot_open_warns_with_the_fix(suite: Path, monkeypatch, caplog) -> None:
+    def denied(path: object) -> dict[str, str]:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(settings, "read_suite_file", denied)
+    with caplog.at_level(logging.WARNING):
+        assert settings.get("ARGUS_T_TOKEN") is None
+    assert "cannot open it" in caplog.text and "--container" in caplog.text
+
+
+@posix_only
+def test_the_as_check_looks_at_the_container_file_not_the_personal_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A container mounts the system file; a host's own mode-600 file says nothing about what it would read."""
+    from argus_cortex.settings import __main__ as cli
+
+    monkeypatch.delenv(settings.ENV_FILE_VAR)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home"))
+    personal = tmp_path / "home" / "argus" / "suite.env"
+    personal.parent.mkdir(parents=True)
+    personal.write_text("", encoding="utf-8")
+    personal.chmod(0o600)
+    system = tmp_path / "etc" / "suite.env"
+    monkeypatch.setattr(cli, "SYSTEM_SUITE_FILE", str(system))
+    other = os.geteuid() + 1
+    assert main(["--as", str(other)]) == 0
+    assert f"no {system}" in capsys.readouterr().out
+    system.parent.mkdir()
+    system.write_text("", encoding="utf-8")
+    system.chmod(0o640)
+    assert main(["--as", f"{other}:{os.getegid()}"]) == 1  # readable, but it belongs to another user
+    assert str(system) in capsys.readouterr().err
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")
+    assert main(["--as", str(other)]) == 0
+    assert "disables it" in capsys.readouterr().out

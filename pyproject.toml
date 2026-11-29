@@ -76,7 +76,11 @@ dev = [
 ]
 
 [project.urls]
+Homepage = "https://dragonhound.dev/packages/cortex/"
+Documentation = "https://docs.dragonhound.dev/packages/cortex/"
 Repository = "https://github.com/smk762/argus-cortex"
+Issues = "https://github.com/smk762/argus-cortex/issues"
+Changelog = "https://github.com/smk762/argus-cortex/blob/dev/CHANGELOG.md"
 
 [tool.hatch.version]
 source = "vcs"

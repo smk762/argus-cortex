@@ -1,18 +1,25 @@
 """``python -m argus_cortex.settings``: show which suite file is in use and what it sets, or create one.
 
-It prints variable names and where each comes from, never a value.
+``--container`` prints how to set a host up so its containers can read the file, and ``--as UID[:GID,...]`` says
+whether a container running as that user would read it. It prints variable names and where each comes from, never
+a value.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 from pathlib import Path
 
 from argus_cortex.settings import (
     ENV_FILE_VAR,
+    SUITE_GID,
+    SUITE_GROUP,
+    SYSTEM_SUITE_FILE,
     SettingsRefused,
+    _check_owner_only,
     read_suite_file,
     source,
     suite_file,
@@ -22,6 +29,7 @@ from argus_cortex.settings import (
 TEMPLATE = """\
 # Argus suite settings: what every Argus service on this host shares.
 # Keep this file owner-only (chmod 600); a group- or world-readable copy is not read.
+# Containers cannot read it from here: run `python -m argus_cortex.settings --container`.
 # A variable set in a service's own environment wins over this file. NAME=value, no interpolation.
 
 # GPU broker (argus-iris). A URL and a token are all a GPU service needs.
@@ -86,10 +94,124 @@ def _show() -> int:
     return 0
 
 
+CONTAINER_STEPS = """\
+Containers read the suite file from {system}: owned by root, group {group} (gid {gid}), mode 640.
+One file then serves an image that runs as root, one that does not, and you; no other local user can read it.
+
+On the host, once:
+
+  sudo groupadd --gid {gid} {group}
+  sudo usermod -aG {group} "$USER"
+  sudo install -d -m 755 {system_dir}
+  sudo install -o root -g {group} -m 640 {mine} {system}
+  rm {mine}
+
+The group takes effect at your next login. Removing your own copy keeps one file: with none of your own, your
+shell reads {system} too.
+
+Edit it afterwards with: sudoedit {system}
+
+In each service's compose file:
+
+    volumes:
+      - {system_dir}:{system_dir}:ro
+    group_add:
+      - "{gid}"
+
+Mount the directory because a single-file mount keeps the old file after an editor or `install` replaces it, so a
+rotated token would not reach the container; and because a host with no suite file then still starts (Docker
+creates an empty directory). `group_add` is harmless for an image that runs as root.
+
+Not this: bind-mounting your own mode-600 file. A non-root image cannot open it, and a root image refuses it
+because it belongs to another user. Rootless Docker and user-namespace remapping show a root-owned file as
+nobody's, so there pass values instead (compose `env_file:` with `required: false`).
+
+Check before starting a container: python -m argus_cortex.settings --as <uid>:{gid}
+"""
+
+
+def _container() -> int:
+    candidates = [c for c in suite_file_candidates() if str(c) != SYSTEM_SUITE_FILE]
+    mine = candidates[0] if candidates else Path("~/.config/argus/suite.env")
+    print(
+        CONTAINER_STEPS.format(
+            system=SYSTEM_SUITE_FILE,
+            system_dir=str(Path(SYSTEM_SUITE_FILE).parent),
+            group=SUITE_GROUP,
+            gid=SUITE_GID,
+            mine=mine,
+        ),
+        end="",
+    )
+    return 0
+
+
+def _parse_user(spec: str) -> tuple[int, list[int]]:
+    uid, _, groups = spec.partition(":")
+    return int(uid), [int(g) for g in groups.split(",") if g.strip()]
+
+
+def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> str | None:
+    """Why a process with these ids would not read the file with this owner, group and mode, or ``None``."""
+    mode = stat.S_IMODE(st.st_mode)
+    if uid == 0:
+        can_open = True
+    elif st.st_uid == uid:
+        can_open = bool(mode & stat.S_IRUSR)
+    elif st.st_gid in gids:
+        can_open = bool(mode & stat.S_IRGRP)
+    else:
+        can_open = bool(mode & stat.S_IROTH)
+    if not can_open:
+        return "cannot open it"
+    try:
+        _check_owner_only(path, st, euid=uid)
+    except SettingsRefused as exc:
+        return str(exc)
+    return None
+
+
+def _as_user(spec: str) -> int:
+    """Would a process running as *spec* (``UID[:GID,...]``) read the suite file? Looks at owner, group and mode."""
+    try:
+        uid, gids = _parse_user(spec)
+    except ValueError:
+        print("--as takes numeric ids: UID or UID:GID[,GID...]", file=sys.stderr)
+        return 2
+    # A container reads the file mounted at the system path (or the one ARGUS_ENV_FILE names), never this user's own.
+    candidates = suite_file_candidates()
+    path = candidates[0] if len(candidates) == 1 else Path(SYSTEM_SUITE_FILE)
+    if not candidates or not path.exists():
+        where = f"no {path}" if candidates else f"{ENV_FILE_VAR} disables it"
+        print(f"suite file: {where}, so nothing to check (a container with no file starts with no shared settings)")
+        return 0
+    st = os.stat(path)
+    who = f"uid {uid}" + (f" with groups {', '.join(map(str, gids))}" if gids else "")
+    facts = f"owner {st.st_uid}, group {st.st_gid}, mode {stat.S_IMODE(st.st_mode):o}"
+    reason = _refusal_for(path, st, uid, gids)
+    if reason is not None:
+        print(f"{who} would NOT read {path} ({facts}): {reason}", file=sys.stderr)
+        print("Set the host up with: python -m argus_cortex.settings --container", file=sys.stderr)
+        return 1
+    print(f"{who} would read {path} ({facts})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m argus_cortex.settings", description=__doc__)
     parser.add_argument("--init", action="store_true", help="create the suite file (owner-only) from a template")
+    parser.add_argument("--container", action="store_true", help="print how to share the file with containers")
+    parser.add_argument(
+        "--as",
+        dest="as_user",
+        metavar="UID[:GID,...]",
+        help="say whether a process with these numeric ids (a container's user and group_add) would read the file",
+    )
     args = parser.parse_args(argv)
+    if args.container:
+        return _container()
+    if args.as_user:
+        return _as_user(args.as_user)
     if args.init:
         candidates = suite_file_candidates()
         if not candidates:
