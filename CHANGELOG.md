@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `RemoteBackend.post_bytes(path, content, *, content_type)`: POST a raw body (an image, an audio clip) and read
+  JSON, for providers that take the file as the request body (#255). Same retry rule and `BackendError` wrapping as
+  `post_json`; `content_type` is required and sent per request, beside the client's headers.
 - `embeddings`: a registry of the suite's embedding spaces, so a stored vector names the model that made it instead of
   a free-text model string (#251). `EMBEDDING_SPACES` holds `openai-clip-vit-l-14` (quarry, lens's caption
   embeddings), `openai-clip-vit-b-16` (lens's RAM++ packs, proof), `openai-clip-vit-b-32` (lens's eval metric) and

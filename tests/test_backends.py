@@ -272,3 +272,90 @@ def test_get_still_retries_a_read_timeout() -> None:
     b = RemoteBackend("http://host:1")
     b._http = Flaky()
     assert b.get_json("/health", attempts=2) == {"ok": True}
+
+
+def _bytes_backend(handler) -> RemoteBackend:  # noqa: ANN001
+    import httpx
+
+    b = RemoteBackend("http://host:1", api_key="tok")
+    b._http = httpx.Client(base_url=b.base_url, headers=b.headers, transport=httpx.MockTransport(handler))
+    return b
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_post_bytes_sends_the_body_verbatim_with_its_type_and_the_token() -> None:
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"label": "cat"})
+
+    body = bytes(range(256)) * 4
+    b = _bytes_backend(handler)
+    assert b.post_bytes("/models/m", body, content_type="image/jpeg") == {"label": "cat"}
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.method == "POST"
+    assert req.url.path == "/models/m"
+    assert req.content == body
+    assert req.headers["content-type"] == "image/jpeg"
+    assert req.headers["authorization"] == "Bearer tok"
+    assert "Content-Type" not in b.headers  # per request, not the client's
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"status_code": 400, "json": {"error": "bad"}},
+        {"status_code": 503, "json": {"error": "loading"}},
+        {"status_code": 200, "content": b"not json"},
+    ],
+)
+def test_post_bytes_bad_status_or_body_is_a_backend_error_after_one_request(reply: dict) -> None:
+    import httpx
+
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(**reply)
+
+    with pytest.raises(BackendError, match="POST /models/m failed"):
+        _bytes_backend(handler).post_bytes("/models/m", b"x", content_type="image/jpeg")
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_post_bytes_retries_a_connect_error_but_not_a_read_timeout() -> None:
+    import httpx
+
+    def flaky(exc: Exception) -> tuple[list[httpx.Request], object]:
+        calls: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            if len(calls) == 1:
+                raise exc
+            return httpx.Response(200, json={"ok": True})
+
+        return calls, handler
+
+    calls, handler = flaky(httpx.ConnectError("refused"))
+    assert _bytes_backend(handler).post_bytes("/m", b"x", content_type="audio/flac", attempts=2) == {"ok": True}
+    assert len(calls) == 2
+
+    calls, handler = flaky(httpx.ReadTimeout("slow"))
+    with pytest.raises(BackendError, match="POST /m failed"):
+        _bytes_backend(handler).post_bytes("/m", b"x", content_type="audio/flac", attempts=2)
+    assert len(calls) == 1
+
+
+def test_post_bytes_needs_a_content_type() -> None:
+    b = RemoteBackend("http://host:1")
+    b._http = _FakeClient()
+    with pytest.raises(ValueError, match="content_type"):
+        b.post_bytes("/m", b"x", content_type="")
+    assert b._http.calls == []

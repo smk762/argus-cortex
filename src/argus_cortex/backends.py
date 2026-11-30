@@ -205,7 +205,7 @@ class RemoteBackend(Backend):
         This wires up only the URL (and auth) — it does NOT adapt to a provider's
         request/response protocol. Replicate's poll-based predictions, an
         OpenAI-compatible ``/chat/completions`` shape, etc. are the concrete
-        subclass's job; the plain :meth:`post_json` / :meth:`get_json` here assume
+        subclass's job; the plain :meth:`post_json`, :meth:`post_bytes` and :meth:`get_json` here assume
         a single synchronous JSON round-trip.
         """
         provider = RemoteProvider(provider)
@@ -286,6 +286,27 @@ class RemoteBackend(Backend):
 
         def call() -> dict:
             resp = client.post(path, json=payload)
+            resp.raise_for_status()
+            return resp.json()
+
+        return self._send(call, label=f"POST {path}", attempts=attempts, idempotent=idempotent)
+
+    def post_bytes(
+        self, path: str, content: bytes, *, content_type: str, attempts: int = 3, idempotent: bool = False
+    ) -> dict:
+        """POST a raw body (an image, an audio clip) and return the JSON response.
+
+        For providers that take the file itself as the request body. ``content_type``
+        is required so a body never goes out as ``application/octet-stream`` by
+        accident; it is sent for this request only, beside the client's headers
+        (the bearer token stays). Retries and errors are as :meth:`post_json`.
+        """
+        if not content_type:
+            raise ValueError("post_bytes needs a content_type")
+        client = self._client()
+
+        def call() -> dict:
+            resp = client.post(path, content=content, headers={"Content-Type": content_type})
             resp.raise_for_status()
             return resp.json()
 
