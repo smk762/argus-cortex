@@ -1,9 +1,14 @@
 """The local / remote AI-backend contract, shared across the suite.
 
 Generalised from argus-lens's captioner backends (``CaptionBackend`` →
-``LocalBackend`` / ``CloudBackend``) so every stage that calls a model — lens
-captioning, proof scoring — shares one lifecycle, one retry policy, and one way
-to point at a **hosted service by IP/port** instead of loading weights locally.
+``LocalBackend`` / ``CloudBackend``) so that every stage that calls a model can
+share one lifecycle, one retry policy, and one way to point at a **hosted
+service by IP/port** instead of loading weights locally.
+
+Not every stage does yet. argus-scout's model calls go through
+:class:`RemoteBackend`; lens, mint and darkroom still use their own HTTP
+clients, and moving them over is tracked in each repo (argus-lens#172,
+argus-mint#91, argus-darkroom#89).
 
 * :class:`Backend` — lifecycle + capability attributes (``load`` / ``unload`` /
   ``is_available``); the domain call (caption an image, score an image) is added
