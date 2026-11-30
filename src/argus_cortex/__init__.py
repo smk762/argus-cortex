@@ -34,6 +34,15 @@ from argus_cortex.consent import (
     consent_schema,
     consent_valid,
 )
+from argus_cortex.embeddings import (
+    EMBEDDING_SPACES,
+    EmbeddingMismatch,
+    EmbeddingSpace,
+    UnknownEmbeddingSpace,
+    check_vector,
+    comparable,
+    embedding_space,
+)
 from argus_cortex.hashing import sha256_hex
 from argus_cortex.moderation import (
     CheckFailed,
@@ -193,6 +202,14 @@ __all__ = [
     # resident admin (evict / wake)
     "admin_evict",
     "admin_wake",
+    # embedding spaces (names and facts, no model loading)
+    "EmbeddingSpace",
+    "EMBEDDING_SPACES",
+    "EmbeddingMismatch",
+    "UnknownEmbeddingSpace",
+    "check_vector",
+    "comparable",
+    "embedding_space",
     # hashing
     "sha256_hex",
     # timestamps

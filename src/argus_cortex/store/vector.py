@@ -10,7 +10,12 @@ extra and is imported lazily (same discipline as ``[postgres]`` / ``[remote]``).
 
 cortex stores and queries vectors it is **handed** — computing embeddings (the
 model choice) is the caller's job, keeping the dependency direction ``cortex →
-lens`` intact. Link a vector back to the lineage DAG by putting the phase-1
+lens`` intact. Name the model by its :mod:`argus_cortex.embeddings` space: put
+the registry name (``EmbeddingSpace.name``, e.g. ``"openai-clip-vit-l-14"``) in
+each point's payload under :data:`EMBEDDING_SPACE_FIELD`, never a repo id or
+other free-text model string, and keep one space per collection. Two spaces can
+share a dimension, so the store can't tell them apart; a reader compares names
+(``embeddings.comparable``) before it compares vectors. Link a vector back to the lineage DAG by putting the phase-1
 ``caption_id`` / ``asset_id`` in its ``payload``; a search hit then joins straight
 back to Postgres.
 
@@ -35,6 +40,9 @@ if TYPE_CHECKING:
 # Canonical collection names for the two embedding kinds (callers may use others).
 IMAGE_COLLECTION = "image_embeddings"
 TAGSET_COLLECTION = "tagset_embeddings"
+
+# Payload field naming a point's embedding space: a name from argus_cortex.embeddings.EMBEDDING_SPACES.
+EMBEDDING_SPACE_FIELD = "embedding_space"
 
 # Qdrant distance metrics, by their Qdrant enum value.
 VectorDistance = Literal["Cosine", "Euclid", "Dot", "Manhattan"]

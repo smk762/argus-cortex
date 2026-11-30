@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `embeddings`: a registry of the suite's embedding spaces, so a stored vector names the model that made it instead of
+  a free-text model string (#251). `EMBEDDING_SPACES` holds `openai-clip-vit-l-14` (quarry, lens's caption
+  embeddings), `openai-clip-vit-b-16` (lens's RAM++ packs, proof), `openai-clip-vit-b-32` (lens's eval metric) and
+  `datacomp-xl-vit-l-14` (curator, under the name curator already uses), each with its Hugging Face repo, pinned
+  revision, dimension, licence, inputs and normalisation. `embedding_space(name)` raises `UnknownEmbeddingSpace` for
+  an unregistered name, `check_vector()` raises `EmbeddingMismatch` for the wrong length or norm, and `comparable()`
+  compares two names. Stdlib only; it loads no model.
+- `store.EMBEDDING_SPACE_FIELD` (`"embedding_space"`): the payload field a vector's space name goes in.
+
 ## [0.17.0] - 2026-11-29
 
 ### Added
