@@ -34,6 +34,7 @@ from argus_cortex.store.models import (
     TrainingRun,
 )
 from argus_cortex.store.vector import (
+    EMBEDDING_SPACE_FIELD,
     IMAGE_COLLECTION,
     TAGSET_COLLECTION,
     NullVectorStore,
@@ -62,6 +63,7 @@ __all__ = [
     "VectorHit",
     "open_vector_store",
     "IMAGE_COLLECTION",
+    "EMBEDDING_SPACE_FIELD",
     "TAGSET_COLLECTION",
     # blob (phase 3: MinIO/S3)
     "BlobStore",
