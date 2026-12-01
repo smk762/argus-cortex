@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `RemoteBackend.post_json`, `post_bytes` and `get_json` take `base_url=`, a server for that call only, so a stage can
+  call the node a GPU lease names: pass `lease.base_url` (`None` under the fallback coordinator means the configured
+  URL) (#252). The URL must be absolute http(s) with a host, no credentials, query or fragment, or the call raises
+  `BackendError` without echoing it. On another origin than the configured URL the client's `Authorization`,
+  `Cookie` and `Proxy-Authorization` headers are not sent. There is no async variant: from async code, use
+  `asyncio.to_thread`.
 - `RemoteBackend.post_bytes(path, content, *, content_type)`: POST a raw body (an image, an audio clip) and read
   JSON, for providers that take the file as the request body (#255). Same retry rule and `BackendError` wrapping as
   `post_json`; `content_type` is required and sent per request, beside the client's headers.
@@ -19,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an unregistered name, `check_vector()` raises `EmbeddingMismatch` for the wrong length or norm, and `comparable()`
   compares two names. Stdlib only; it loads no model.
 - `store.EMBEDDING_SPACE_FIELD` (`"embedding_space"`): the payload field a vector's space name goes in.
+
+### Changed
+- A `RemoteBackend` call that gets a 4xx/5xx raises `BackendError("<METHOD> <path> failed: HTTP <status>")`, without
+  httpx's text naming the URL.
 
 ## [0.17.0] - 2026-11-29
 

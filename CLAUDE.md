@@ -64,6 +64,7 @@ import or API) belongs in argus-ci's `suite-rules/` catalogue rather than a test
 | Peer discovery raising because the directory is down or wrong, or taking an entry for another peer or one with credentials | `test_peers::test_a_directory_that_cannot_answer_is_not_found_never_an_error`, `::test_only_a_usable_entry_for_this_peer_is_taken` |
 | A discovered peer turning into "not configured" when a later lookup fails (a guard would switch off) | `test_peers::test_a_peer_found_once_is_not_unfound_when_the_directory_fails` |
 | The directory overriding a variable, or being asked when `discover` is not set | `test_peers::test_a_variable_wins_over_the_directory_and_off_stops_before_it`, `::test_discovery_is_opt_in_and_asks_with_the_caller_token` |
+| `RemoteBackend` sending its token or cookies to a per-call `base_url` on another origin, or an error echoing that URL | `test_backends::test_the_token_goes_only_to_the_configured_origin`, `::test_a_lease_url_that_is_not_plain_http_is_refused_without_echoing_it`, `::test_a_bad_status_from_a_lease_url_does_not_name_the_url` |
 | `bearer()` leaving a route open when its token is unset, unless the route passes `open_when_unset=True` | `test_auth::test_unset_token_closes_the_route`, `::test_open_when_unset_is_explicit_and_logged` |
 
 ## Facts the code doesn't make obvious
