@@ -87,14 +87,25 @@ def _split_credentials(url: str) -> tuple[str, dict[str, str]]:
 
 
 def post_json(
-    url: str, body: bytes, content_type: str, timeout: float, service: str, failed: type[CheckFailed]
+    url: str,
+    body: bytes,
+    content_type: str,
+    timeout: float,
+    service: str,
+    failed: type[CheckFailed],
+    *,
+    headers: dict[str, str] | None = None,
 ) -> object:
-    """POST *body* to *url* and return the decoded JSON answer.
+    """POST *body* to *url* and return the decoded JSON answer, sending any extra *headers*.
 
     Every transport or decoding problem is raised as *failed*, so a caller
-    checking many images can record it against the one image.
+    checking many images can record it against the one image. A header value with a line break is a caller error,
+    raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
     """
-    return _request_json("POST", url, body, {"Content-Type": content_type}, timeout, service, failed)
+    if any("\r" in value or "\n" in value for value in (headers or {}).values()):
+        raise ModerationConfigError(f"a {service} request header value contains a line break")
+    sent = {**(headers or {}), "Content-Type": content_type}
+    return _request_json("POST", url, body, sent, timeout, service, failed)
 
 
 def get_json(url: str, timeout: float, service: str, failed: type[CheckFailed], *, missing_ok: bool = False) -> object:
