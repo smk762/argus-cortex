@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-01
+
+### Added
+- **`OcrClient.read(..., priority=)`** (#262): the caller's work class (`realtime`, `interactive`, `batch`,
+  `background`), sent as `X-Argus-Priority` so a server that ranks by it can serve an interactive read before a batch
+  one (retina's OCR server does not yet). Unset, no header is sent; any other value raises `ModerationConfigError`
+  before the request. `post_json` refuses a header value with a line break the same way.
+
 ## [0.18.0] - 2026-12-01
 
 ### Added
@@ -136,9 +144,6 @@ moves to 0.16.1. Bodies that use the list are unchanged.
 - **`argus_cortex.peers`: one name per peer.** `peer_url(name, *env, default=None)` and `resolve_peer()` return a
   stage's own variable, else the suite-wide `ARGUS_<PEER>_URL` (`peer_env()`), else the default. `off` opts a
   service out. A value that is not an absolute `http(s)` URL raises `PeerRefused`, naming the variable only.
-- **`OcrClient.read(..., priority=)`** (#262): the caller's work class (`realtime`, `interactive`, `batch`,
-  `background`), sent as `X-Argus-Priority` so retina can serve an interactive read before a batch one. Unset, no
-  header is sent; any other value raises `ModerationConfigError` before the request.
 
 ### Changed
 - `gpu.coordinator_from_env()`, `StoreConfig.from_env()`, `auth.bearer()` and `server.env_flag()` read through
@@ -720,7 +725,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/smk762/argus-cortex/compare/v0.16.0...v0.16.1
