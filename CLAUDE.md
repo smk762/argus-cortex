@@ -43,6 +43,7 @@ import or API) belongs in argus-ci's `suite-rules/` catalogue rather than a test
 | The broker client failing closed on a transport error, 5xx or missing route | `test_gpu_broker::test_unreachable_broker_falls_back`, `::test_broker_without_url_falls_back_with_a_warning` |
 | `WriteGuard` buffering a stream (it stays pure ASGI, not `BaseHTTPMiddleware`) | `test_server::test_guard_leaves_streaming_responses_intact` |
 | `env_flag` silently disabling a protection on a typo | `test_server::test_env_flag_unrecognised_warns_and_is_off` |
+| Change a registered embedding space's repo, revision, dimension or normalisation (vectors are stored under its name: add a new name instead), or `embeddings` importing a model library | `test_embeddings::test_registered_spaces_are_pinned`, `::test_importing_the_registry_loads_no_model_library` |
 | A `TargetProfile` pairing a category with the other modality (an image profile carrying `voice`, a speech one `identity`) | `test_taxonomy::test_category_and_modality_must_match` |
 | `open_audio` decoding past its duration cap, whatever the header claims | `test_limits::test_an_oversized_header_claiming_a_short_duration_decodes_only_the_claim`, `::test_decoding_stops_at_the_cap_whatever_the_header_said`, `::test_a_clip_over_the_duration_cap_is_refused_before_decoding` |
 | `safe_join` returning the caller's spelling instead of the resolved path it checked, or anything through a symlink loop | `test_fs::test_paths_under_the_root_are_returned_resolved`, `::test_a_path_through_a_symlink_loop_is_refused`, `::test_a_loop_that_resolves_to_itself_is_refused` |
@@ -63,6 +64,7 @@ import or API) belongs in argus-ci's `suite-rules/` catalogue rather than a test
 | Peer discovery raising because the directory is down or wrong, or taking an entry for another peer or one with credentials | `test_peers::test_a_directory_that_cannot_answer_is_not_found_never_an_error`, `::test_only_a_usable_entry_for_this_peer_is_taken` |
 | A discovered peer turning into "not configured" when a later lookup fails (a guard would switch off) | `test_peers::test_a_peer_found_once_is_not_unfound_when_the_directory_fails` |
 | The directory overriding a variable, or being asked when `discover` is not set | `test_peers::test_a_variable_wins_over_the_directory_and_off_stops_before_it`, `::test_discovery_is_opt_in_and_asks_with_the_caller_token` |
+| `RemoteBackend` sending its token or cookies to a per-call `base_url` on another origin, or an error echoing that URL | `test_backends::test_the_token_goes_only_to_the_configured_origin`, `::test_a_lease_url_that_is_not_plain_http_is_refused_without_echoing_it`, `::test_a_bad_status_from_a_lease_url_does_not_name_the_url` |
 | `bearer()` leaving a route open when its token is unset, unless the route passes `open_when_unset=True` | `test_auth::test_unset_token_closes_the_route`, `::test_open_when_unset_is_explicit_and_logged` |
 
 ## Facts the code doesn't make obvious

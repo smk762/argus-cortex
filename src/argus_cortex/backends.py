@@ -1,9 +1,14 @@
 """The local / remote AI-backend contract, shared across the suite.
 
 Generalised from argus-lens's captioner backends (``CaptionBackend`` →
-``LocalBackend`` / ``CloudBackend``) so every stage that calls a model — lens
-captioning, proof scoring — shares one lifecycle, one retry policy, and one way
-to point at a **hosted service by IP/port** instead of loading weights locally.
+``LocalBackend`` / ``CloudBackend``) so that every stage that calls a model can
+share one lifecycle, one retry policy, and one way to point at a **hosted
+service by IP/port** instead of loading weights locally.
+
+Not every stage does yet. argus-scout's model calls go through
+:class:`RemoteBackend`; lens, mint and darkroom still use their own HTTP
+clients, and moving them over is tracked in each repo (argus-lens#172,
+argus-mint#91, argus-darkroom#89).
 
 * :class:`Backend` — lifecycle + capability attributes (``load`` / ``unload`` /
   ``is_available``); the domain call (caption an image, score an image) is added
@@ -22,7 +27,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from typing import TypeVar
+from typing import Any, TypeVar
+from urllib.parse import urlsplit
 
 T = TypeVar("T")
 
@@ -152,6 +158,32 @@ REMOTE_PROVIDER_URLS: dict[RemoteProvider, str | None] = {
 }
 
 
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+
+
+def _checked_target(url: str) -> str:
+    """A per-call base URL (one a GPU lease named), checked; errors never echo it."""
+    try:
+        parts = urlsplit(url.strip())
+        host, _ = parts.hostname, parts.port  # .port raises on a non-numeric or out-of-range port
+    except ValueError:
+        raise BackendError("the call's base_url is not a URL") from None
+    if parts.scheme not in ("http", "https") or not host:
+        raise BackendError("the call's base_url must be an absolute http(s) URL with a host")
+    if parts.username is not None or parts.password is not None:
+        raise BackendError("the call's base_url must not carry credentials")
+    if parts.query or parts.fragment:
+        raise BackendError("the call's base_url must not have a query or fragment")
+    return url.strip().rstrip("/")
+
+
 class RemoteBackend(Backend):
     """Base for backends that call a hosted HTTP endpoint.
 
@@ -160,6 +192,11 @@ class RemoteBackend(Backend):
     ``api_key`` becomes a bearer ``Authorization`` header unless one is already
     supplied. httpx is imported lazily (``argus-cortex[remote]``); an injected
     ``_http`` client (tests) bypasses the import.
+
+    Each call takes an optional ``base_url`` naming another server for that call
+    only: pass a GPU lease's ``lease.base_url`` (``None`` under the fallback
+    coordinator, which means the configured URL). The methods block; from async
+    code, run them with ``asyncio.to_thread``.
     """
 
     kind = BackendKind.REMOTE
@@ -200,7 +237,7 @@ class RemoteBackend(Backend):
         This wires up only the URL (and auth) — it does NOT adapt to a provider's
         request/response protocol. Replicate's poll-based predictions, an
         OpenAI-compatible ``/chat/completions`` shape, etc. are the concrete
-        subclass's job; the plain :meth:`post_json` / :meth:`get_json` here assume
+        subclass's job; the plain :meth:`post_json`, :meth:`post_bytes` and :meth:`get_json` here assume
         a single synchronous JSON round-trip.
         """
         provider = RemoteProvider(provider)
@@ -268,30 +305,77 @@ class RemoteBackend(Backend):
         try:
             return with_retries(call, attempts=attempts, retry_on=self._transient_errors(idempotent))
         except self._wrap_errors() as exc:
-            raise BackendError(f"{label} failed: {exc}") from exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            detail = f"HTTP {status}" if isinstance(status, int) else str(exc)  # httpx's status text names the URL
+            raise BackendError(f"{label} failed: {detail}") from exc
 
-    def post_json(self, path: str, payload: dict, *, attempts: int = 3, idempotent: bool = False) -> dict:
+    def _request(self, method: str, path: str, base_url: str | None, **kwargs: Any) -> Any:  # noqa: ANN401
+        """Send one request, to *base_url* when it names another server than the configured one.
+
+        On another origin the client's credential headers (``Authorization``, ``Cookie``) are left
+        off, so a token meant for the configured server never reaches a node a broker picked.
+        """
+        client = self._client()
+        target = _checked_target(base_url) if base_url else None
+        if target is None or target == self.base_url:
+            return getattr(client, method.lower())(path, **kwargs)
+        request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)
+        if self.base_url is None or _origin(target) != _origin(self.base_url):
+            for name in _CREDENTIAL_HEADERS:
+                request.headers.pop(name, None)
+        return client.send(request)
+
+    def post_json(
+        self, path: str, payload: dict, *, attempts: int = 3, idempotent: bool = False, base_url: str | None = None
+    ) -> dict:
         """POST JSON and return the JSON response.
 
         Retries only failures where the request never reached the server
         (connect errors, pool timeouts). Pass ``idempotent=True`` when re-sending
         is harmless to retry every transport error, as :meth:`get_json` does.
+        ``base_url`` sends this call to another server (a GPU lease's
+        ``base_url``); ``None`` uses the configured one.
         """
-        client = self._client()
 
         def call() -> dict:
-            resp = client.post(path, json=payload)
+            resp = self._request("POST", path, base_url, json=payload)
             resp.raise_for_status()
             return resp.json()
 
         return self._send(call, label=f"POST {path}", attempts=attempts, idempotent=idempotent)
 
-    def get_json(self, path: str, *, attempts: int = 3) -> dict:
-        """GET and return the JSON response; retries transient failures only."""
-        client = self._client()
+    def post_bytes(
+        self,
+        path: str,
+        content: bytes,
+        *,
+        content_type: str,
+        attempts: int = 3,
+        idempotent: bool = False,
+        base_url: str | None = None,
+    ) -> dict:
+        """POST a raw body (an image, an audio clip) and return the JSON response.
+
+        For providers that take the file itself as the request body. ``content_type``
+        is required so a body never goes out as ``application/octet-stream`` by
+        accident; it is sent for this request only, beside the client's headers
+        (the bearer token stays). Retries, errors and ``base_url`` are as :meth:`post_json`.
+        """
+        if not content_type:
+            raise ValueError("post_bytes needs a content_type")
 
         def call() -> dict:
-            resp = client.get(path)
+            resp = self._request("POST", path, base_url, content=content, headers={"Content-Type": content_type})
+            resp.raise_for_status()
+            return resp.json()
+
+        return self._send(call, label=f"POST {path}", attempts=attempts, idempotent=idempotent)
+
+    def get_json(self, path: str, *, attempts: int = 3, base_url: str | None = None) -> dict:
+        """GET and return the JSON response; retries transient failures only. ``base_url`` as :meth:`post_json`."""
+
+        def call() -> dict:
+            resp = self._request("GET", path, base_url)
             resp.raise_for_status()
             return resp.json()
 

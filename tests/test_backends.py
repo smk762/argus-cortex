@@ -272,3 +272,187 @@ def test_get_still_retries_a_read_timeout() -> None:
     b = RemoteBackend("http://host:1")
     b._http = Flaky()
     assert b.get_json("/health", attempts=2) == {"ok": True}
+
+
+def _bytes_backend(handler) -> RemoteBackend:  # noqa: ANN001
+    import httpx
+
+    b = RemoteBackend("http://host:1", api_key="tok")
+    b._http = httpx.Client(base_url=b.base_url, headers=b.headers, transport=httpx.MockTransport(handler))
+    return b
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_post_bytes_sends_the_body_verbatim_with_its_type_and_the_token() -> None:
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"label": "cat"})
+
+    body = bytes(range(256)) * 4
+    b = _bytes_backend(handler)
+    assert b.post_bytes("/models/m", body, content_type="image/jpeg") == {"label": "cat"}
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.method == "POST"
+    assert req.url.path == "/models/m"
+    assert req.content == body
+    assert req.headers["content-type"] == "image/jpeg"
+    assert req.headers["authorization"] == "Bearer tok"
+    assert "Content-Type" not in b.headers  # per request, not the client's
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"status_code": 400, "json": {"error": "bad"}},
+        {"status_code": 503, "json": {"error": "loading"}},
+        {"status_code": 200, "content": b"not json"},
+    ],
+)
+def test_post_bytes_bad_status_or_body_is_a_backend_error_after_one_request(reply: dict) -> None:
+    import httpx
+
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(**reply)
+
+    with pytest.raises(BackendError, match="POST /models/m failed"):
+        _bytes_backend(handler).post_bytes("/models/m", b"x", content_type="image/jpeg")
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_post_bytes_retries_a_connect_error_but_not_a_read_timeout() -> None:
+    import httpx
+
+    def flaky(exc: Exception) -> tuple[list[httpx.Request], object]:
+        calls: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            if len(calls) == 1:
+                raise exc
+            return httpx.Response(200, json={"ok": True})
+
+        return calls, handler
+
+    calls, handler = flaky(httpx.ConnectError("refused"))
+    assert _bytes_backend(handler).post_bytes("/m", b"x", content_type="audio/flac", attempts=2) == {"ok": True}
+    assert len(calls) == 2
+
+    calls, handler = flaky(httpx.ReadTimeout("slow"))
+    with pytest.raises(BackendError, match="POST /m failed"):
+        _bytes_backend(handler).post_bytes("/m", b"x", content_type="audio/flac", attempts=2)
+    assert len(calls) == 1
+
+
+def test_post_bytes_needs_a_content_type() -> None:
+    b = RemoteBackend("http://host:1")
+    b._http = _FakeClient()
+    with pytest.raises(ValueError, match="content_type"):
+        b.post_bytes("/m", b"x", content_type="")
+    assert b._http.calls == []
+
+
+def _recording_backend(base_url: str = "http://configured:8000", **kwargs: object) -> tuple[RemoteBackend, list]:
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"host": request.url.host})
+
+    b = RemoteBackend(base_url, **kwargs)  # type: ignore[arg-type]
+    b._http = httpx.Client(base_url=b.base_url, headers=b.headers, transport=httpx.MockTransport(handler))
+    return b, seen
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_a_broker_lease_url_receives_the_call_and_a_fallback_lease_uses_the_configured_url() -> None:
+    from argus_cortex.gpu import GpuLease
+
+    b, seen = _recording_backend("http://configured:8000/v1")
+    granted = GpuLease(via="broker", node="dragon", base_url="http://dragon:11434/")
+    fallback = GpuLease(via="fallback")
+
+    assert b.post_json("/api/chat", {"a": 1}, base_url=granted.base_url) == {"host": "dragon"}
+    assert b.get_json("/api/tags", base_url=granted.base_url) == {"host": "dragon"}
+    assert b.post_bytes("/x", b"img", content_type="image/png", base_url=granted.base_url) == {"host": "dragon"}
+    assert b.post_json("/api/chat", {"a": 1}, base_url=fallback.base_url) == {"host": "configured"}
+
+    assert [str(r.url) for r in seen] == [
+        "http://dragon:11434/api/chat",
+        "http://dragon:11434/api/tags",
+        "http://dragon:11434/x",
+        "http://configured:8000/v1/api/chat",
+    ]
+    assert seen[0].read() == b'{"a":1}'
+    assert seen[2].content == b"img" and seen[2].headers["content-type"] == "image/png"
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_the_token_goes_only_to_the_configured_origin() -> None:
+    b, seen = _recording_backend("http://configured:8000", api_key="tok", headers={"Cookie": "s=1", "X-Keep": "y"})
+
+    b.post_json("/a", {}, base_url="http://dragon:11434")
+    b.post_json("/a", {}, base_url="http://configured:80")  # same host, other port: another origin
+    b.post_json("/a", {}, base_url="http://CONFIGURED:8000/v2")  # same origin, other path: token kept
+    b.post_json("/a", {})
+
+    stripped, other_port, same_origin, configured = seen
+    for r in (stripped, other_port):
+        assert "authorization" not in r.headers and "cookie" not in r.headers
+        assert r.headers["x-keep"] == "y"
+    for r in (same_origin, configured):
+        assert r.headers["authorization"] == "Bearer tok"
+    assert str(same_origin.url) == "http://configured:8000/v2/a"
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://secret-host:21",
+        "dragon:11434",
+        "http://",
+        "http://user:hunter2@secret-host:11434",
+        "http://secret-host:11434/?token=hunter2",
+        "http://secret-host:99999",
+    ],
+)
+def test_a_lease_url_that_is_not_plain_http_is_refused_without_echoing_it(url: str) -> None:
+    b, seen = _recording_backend()
+    for send in (
+        lambda: b.post_json("/a", {}, base_url=url),
+        lambda: b.post_bytes("/a", b"x", content_type="image/png", base_url=url),
+        lambda: b.get_json("/a", base_url=url),
+    ):
+        with pytest.raises(BackendError) as info:
+            send()
+        message = str(info.value)
+        for part in ("secret-host", "hunter2", "passwd", url):
+            assert part not in message
+    assert seen == []
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_a_bad_status_from_a_lease_url_does_not_name_the_url() -> None:
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502)
+
+    b = RemoteBackend("http://configured:8000")
+    b._http = httpx.Client(base_url=b.base_url, transport=httpx.MockTransport(handler))
+    with pytest.raises(BackendError, match=r"^POST /a failed: HTTP 502$") as info:
+        b.post_json("/a", {}, base_url="http://secret-host:11434")
+    assert "secret-host" not in str(info.value)

@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-01
+
+### Added
+- `RemoteBackend.post_json`, `post_bytes` and `get_json` take `base_url=`, a server for that call only, so a stage can
+  call the node a GPU lease names: pass `lease.base_url` (`None` under the fallback coordinator means the configured
+  URL) (#252). The URL must be absolute http(s) with a host, no credentials, query or fragment, or the call raises
+  `BackendError` without echoing it. On another origin than the configured URL the client's `Authorization`,
+  `Cookie` and `Proxy-Authorization` headers are not sent. There is no async variant: from async code, use
+  `asyncio.to_thread`.
+- `RemoteBackend.post_bytes(path, content, *, content_type)`: POST a raw body (an image, an audio clip) and read
+  JSON, for providers that take the file as the request body (#255). Same retry rule and `BackendError` wrapping as
+  `post_json`; `content_type` is required and sent per request, beside the client's headers.
+- `embeddings`: a registry of the suite's embedding spaces, so a stored vector names the model that made it instead of
+  a free-text model string (#251). `EMBEDDING_SPACES` holds `openai-clip-vit-l-14` (quarry, lens's caption
+  embeddings), `openai-clip-vit-b-16` (lens's RAM++ packs, proof), `openai-clip-vit-b-32` (lens's eval metric) and
+  `datacomp-xl-vit-l-14` (curator, under the name curator already uses), each with its Hugging Face repo, pinned
+  revision, dimension, licence, inputs and normalisation. `embedding_space(name)` raises `UnknownEmbeddingSpace` for
+  an unregistered name, `check_vector()` raises `EmbeddingMismatch` for the wrong length or norm, and `comparable()`
+  compares two names. Stdlib only; it loads no model.
+- `store.EMBEDDING_SPACE_FIELD` (`"embedding_space"`): the payload field a vector's space name goes in.
+
+### Changed
+- A `RemoteBackend` call that gets a 4xx/5xx raises `BackendError("<METHOD> <path> failed: HTTP <status>")`, without
+  httpx's text naming the URL.
+
 ## [0.17.0] - 2026-11-29
 
 ### Added
@@ -692,7 +717,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/smk762/argus-cortex/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/smk762/argus-cortex/compare/v0.15.0...v0.16.0
