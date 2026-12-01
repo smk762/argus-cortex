@@ -561,7 +561,10 @@ class _Ocr(_Fake):
         )
         part = next(msg.iter_parts())
         red = _red(part.get_content())
-        type(self).seen.append({"path": self.path, "field": part.get_param("name", header="content-disposition")})
+        type(self).seen.append(
+            {"path": self.path, "field": part.get_param("name", header="content-disposition"),
+             "priority": self.headers["X-Argus-Priority"]}
+        )  # fmt: skip
         if red == _FAIL:
             self._send(500)
         else:
@@ -584,6 +587,23 @@ def test_ocr_read(ocr_server) -> None:
     with pytest.raises(OcrCheckFailed, match="HTTP 500"):
         client.read(_png(_FAIL))
     assert {s["path"] for s in fake.seen} == {"/infer"} and {s["field"] for s in fake.seen} == {"f1"}
+
+
+def test_ocr_read_sends_the_priority_only_when_set(ocr_server) -> None:
+    fake, url = ocr_server
+    client = OcrClient(url, timeout=5)
+    client.read(_png(10))
+    assert fake.seen[-1]["priority"] is None
+    client.read(_png(10), priority="batch")
+    assert fake.seen[-1]["priority"] == "batch"
+
+
+@pytest.mark.parametrize("priority", ["urgent", "", "batch\r\nX-Evil: 1"])
+def test_ocr_read_refuses_an_unknown_priority_before_sending(ocr_server, priority: str) -> None:
+    fake, url = ocr_server
+    with pytest.raises(ModerationConfigError, match="priority"):
+        OcrClient(url, timeout=5).read(_png(10), priority=priority)  # type: ignore[arg-type]
+    assert fake.seen == []
 
 
 def test_ocr_transcript_keeps_reading_order_and_filters_by_score(ocr_server) -> None:
