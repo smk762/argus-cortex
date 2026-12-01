@@ -58,7 +58,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 
-from argus_cortex import settings
+from argus_cortex import settings, tracing
 from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
     GpuCoordinator,
@@ -395,6 +395,9 @@ def coordinator_from_env() -> GpuCoordinator:
     routes is read from the variable ``ARGUS_GPU_ADMIN_TOKEN_ENV`` names (default ``ARGUS_ADMIN_TOKEN``; empty: none).
 
     Each variable is read through :mod:`argus_cortex.settings`: the process environment, then the suite file.
+
+    With tracing configured (:func:`argus_cortex.tracing.enabled`) the coordinator comes wrapped in a
+    :class:`~argus_cortex.tracing.TracedCoordinator`, whose leases are spans; its ``inner`` is the one named here.
     """
     device = _env_number("ARGUS_GPU_DEVICE", int)
     broker_url = settings.get("ARGUS_GPU_BROKER_URL")
@@ -404,17 +407,19 @@ def coordinator_from_env() -> GpuCoordinator:
         manifest_path = find_tenant_manifest()
     token_env = os.environ.get("ARGUS_GPU_ADMIN_TOKEN_ENV", "ARGUS_ADMIN_TOKEN").strip()
     admin_token = settings.get(token_env) if token_env else None
-    return build_coordinator(
-        name,
-        lock_path=settings.get("ARGUS_GPU_LEASE_PATH"),
-        timeout_s=_env_number("ARGUS_GPU_LEASE_TIMEOUT_S", float),
-        device=0 if device is None else int(device),
-        broker_url=broker_url,
-        broker_token=settings.get("ARGUS_GPU_BROKER_TOKEN"),
-        tenant=settings.get("ARGUS_GPU_TENANT"),
-        manifest_path=manifest_path,
-        fallback=settings.get("ARGUS_GPU_BROKER_FALLBACK", "lease"),
-        admin_token=admin_token,
+    return tracing.traced(
+        build_coordinator(
+            name,
+            lock_path=settings.get("ARGUS_GPU_LEASE_PATH"),
+            timeout_s=_env_number("ARGUS_GPU_LEASE_TIMEOUT_S", float),
+            device=0 if device is None else int(device),
+            broker_url=broker_url,
+            broker_token=settings.get("ARGUS_GPU_BROKER_TOKEN"),
+            tenant=settings.get("ARGUS_GPU_TENANT"),
+            manifest_path=manifest_path,
+            fallback=settings.get("ARGUS_GPU_BROKER_FALLBACK", "lease"),
+            admin_token=admin_token,
+        )
     )
 
 
