@@ -606,6 +606,15 @@ def test_ocr_read_refuses_an_unknown_priority_before_sending(ocr_server, priorit
     assert fake.seen == []
 
 
+def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server) -> None:
+    from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
+
+    fake, url = ocr_server
+    with pytest.raises(ModerationConfigError, match="line break"):
+        post_json(f"{url}/infer", b"", "text/plain", 5, "OCR", OcrCheckFailed, headers={"X-Argus-Test": "a\nb"})
+    assert fake.seen == []
+
+
 def test_ocr_transcript_keeps_reading_order_and_filters_by_score(ocr_server) -> None:
     _fake, url = ocr_server
     diploma = OcrClient(url, timeout=5).read(_png(40))

@@ -17,11 +17,10 @@ Words sometimes run together ("afProfessor"), so compare with :func:`normalize_t
 from __future__ import annotations
 
 import unicodedata
-from typing import get_args
 
 from pydantic import BaseModel, Field
 
-from argus_cortex.gpu_wire import PriorityClass
+from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
 from argus_cortex.moderation._http import (
     CheckFailed,
     ModerationConfigError,
@@ -154,9 +153,9 @@ class OcrClient:
         ``background``), sent as ``X-Argus-Priority`` so a batch read yields to an interactive one; unset, no header
         is sent. Any other value raises :class:`ModerationConfigError` before anything is sent.
         """
-        headers = {}
+        headers: dict[str, str] = {}
         if priority is not None:
-            if priority not in get_args(PriorityClass):
+            if priority not in PRIORITY_CLASSES:
                 raise ModerationConfigError(f"unknown priority class {priority!r}")
             headers[PRIORITY_HEADER] = priority
         body, content_type = multipart_image(data, filename)
