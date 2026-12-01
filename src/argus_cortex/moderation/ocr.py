@@ -17,11 +17,14 @@ Words sometimes run together ("afProfessor"), so compare with :func:`normalize_t
 from __future__ import annotations
 
 import unicodedata
+from typing import get_args
 
 from pydantic import BaseModel, Field
 
+from argus_cortex.gpu_wire import PriorityClass
 from argus_cortex.moderation._http import (
     CheckFailed,
+    ModerationConfigError,
     get_json,
     is_number,
     multipart_image,
@@ -29,6 +32,8 @@ from argus_cortex.moderation._http import (
     service_url,
     sibling_url,
 )
+
+PRIORITY_HEADER = "X-Argus-Priority"
 
 
 class OcrLine(BaseModel):
@@ -141,14 +146,21 @@ class OcrClient:
             min_score=float(min_score) if is_number(min_score) else None,
         )
 
-    def read(self, data: bytes, filename: str = "image") -> OcrResult:
+    def read(self, data: bytes, filename: str = "image", *, priority: PriorityClass | None = None) -> OcrResult:
         """Post one image and parse the lines; raises :class:`OcrCheckFailed`.
 
         A failed read raises rather than returning no lines, so a caller never drops a claim because the server
-        was down.
+        was down. *priority* is the caller's work class (``realtime``, ``interactive``, ``batch`` or
+        ``background``), sent as ``X-Argus-Priority`` so a batch read yields to an interactive one; unset, no header
+        is sent. Any other value raises :class:`ModerationConfigError` before anything is sent.
         """
+        headers = {}
+        if priority is not None:
+            if priority not in get_args(PriorityClass):
+                raise ModerationConfigError(f"unknown priority class {priority!r}")
+            headers[PRIORITY_HEADER] = priority
         body, content_type = multipart_image(data, filename)
-        payload = post_json(self.url, body, content_type, self.timeout, "OCR", OcrCheckFailed)
+        payload = post_json(self.url, body, content_type, self.timeout, "OCR", OcrCheckFailed, headers=headers)
         prediction = payload.get("prediction") if isinstance(payload, dict) else None
         if not (isinstance(payload, dict) and payload.get("success") is True and isinstance(prediction, list)):
             raise OcrCheckFailed("OCR did not report success")

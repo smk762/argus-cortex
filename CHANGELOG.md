@@ -136,6 +136,9 @@ moves to 0.16.1. Bodies that use the list are unchanged.
 - **`argus_cortex.peers`: one name per peer.** `peer_url(name, *env, default=None)` and `resolve_peer()` return a
   stage's own variable, else the suite-wide `ARGUS_<PEER>_URL` (`peer_env()`), else the default. `off` opts a
   service out. A value that is not an absolute `http(s)` URL raises `PeerRefused`, naming the variable only.
+- **`OcrClient.read(..., priority=)`** (#262): the caller's work class (`realtime`, `interactive`, `batch`,
+  `background`), sent as `X-Argus-Priority` so retina can serve an interactive read before a batch one. Unset, no
+  header is sent; any other value raises `ModerationConfigError` before the request.
 
 ### Changed
 - `gpu.coordinator_from_env()`, `StoreConfig.from_env()`, `auth.bearer()` and `server.env_flag()` read through

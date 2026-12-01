@@ -87,14 +87,22 @@ def _split_credentials(url: str) -> tuple[str, dict[str, str]]:
 
 
 def post_json(
-    url: str, body: bytes, content_type: str, timeout: float, service: str, failed: type[CheckFailed]
+    url: str,
+    body: bytes,
+    content_type: str,
+    timeout: float,
+    service: str,
+    failed: type[CheckFailed],
+    *,
+    headers: dict[str, str] | None = None,
 ) -> object:
-    """POST *body* to *url* and return the decoded JSON answer.
+    """POST *body* to *url* and return the decoded JSON answer, sending any extra *headers*.
 
     Every transport or decoding problem is raised as *failed*, so a caller
     checking many images can record it against the one image.
     """
-    return _request_json("POST", url, body, {"Content-Type": content_type}, timeout, service, failed)
+    sent = {**(headers or {}), "Content-Type": content_type}
+    return _request_json("POST", url, body, sent, timeout, service, failed)
 
 
 def get_json(url: str, timeout: float, service: str, failed: type[CheckFailed], *, missing_ok: bool = False) -> object:
