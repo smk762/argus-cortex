@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tracing` (experimental, the #241 spike): OpenTelemetry spans for `RemoteBackend` calls and GPU leases, and
+  `model_call()` for a stage's own GenAI attributes and token counts. `setup(service)` exports over OTLP/HTTP to the
+  endpoint in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` (read through `settings`); unset,
+  nothing is traced. With tracing on, `gpu.coordinator_from_env()` returns a `TracedCoordinator` (the coordinator it
+  would have returned is its `inner`). Spans carry metadata only: no full URL, body, prompt or subject name.
+  `traceparent` goes only to servers the suite runs, never to a hosted provider. New `[otel]` extra.
+
 ## [0.18.1] - 2026-12-01
 
 ### Added

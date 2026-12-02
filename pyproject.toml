@@ -47,6 +47,9 @@ yaml = ["pyyaml>=6.0"]
 # prometheus-client, for argus_cortex.service.build_info_collector (a service that already serves
 # /metrics with it); imported only there. build_info_text and metrics_route need nothing.
 metrics = ["prometheus-client>=0.19"]
+# OpenTelemetry, for argus_cortex.tracing: the API for the library's spans, the SDK and the OTLP/HTTP exporter for
+# tracing.setup(). Imported only there; without it every tracing call is a no-op.
+otel = ["opentelemetry-api>=1.27", "opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp-proto-http>=1.27"]
 # libcst, for the paved-road codemods (python -m argus_cortex.codemods); a dev tool, never
 # imported by the library itself.
 codemods = ["libcst>=1.4"]
@@ -72,6 +75,9 @@ dev = [
     "pyyaml>=6.0",
     "libcst>=1.4",
     "prometheus-client>=0.19",
+    "opentelemetry-api>=1.27",
+    "opentelemetry-sdk>=1.27",
+    "opentelemetry-exporter-otlp-proto-http>=1.27",
     "certifi>=2026.10.19",
 ]
 

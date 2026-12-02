@@ -33,6 +33,7 @@ EXTRAS = (
     "yaml",
     "libcst",
     "prometheus_client",
+    "opentelemetry",
 )
 
 
