@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.env.example`, every line commented out so a copy changes nothing, and
   `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
 
+### Changed
+- **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
+  copy (`See the suite's [ADR-0001](…)`). The relative link was dead in every repo that copied the template from here.
+
 ## [0.18.1] - 2026-12-01
 
 ### Added
