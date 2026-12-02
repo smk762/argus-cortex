@@ -11,7 +11,8 @@ detector servers are, store credentials) goes in one **suite file** instead of a
 ``get(name)`` reads the process environment first and the suite file second, so anything set for one service still
 wins. Everything cortex itself reads (``gpu``, ``store``, ``auth``, ``server.env_flag``, ``peers``) goes through it,
 so a service picks the file up with no code change. ``apply()`` copies the file's values into ``os.environ`` for
-code that reads the environment directly (a service's own settings, ``HF_TOKEN``).
+code that reads the environment directly (a service's own settings, ``HF_TOKEN``). A service declares what it reads
+as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also render its ``.env.example``.
 
 * **Where.** ``ARGUS_ENV_FILE`` names the file (``off`` or ``none`` disables it). Unset, the first of
   ``$XDG_CONFIG_HOME/argus/suite.env`` (``~/.config/argus/suite.env``) and ``/etc/argus/suite.env`` that exists.
@@ -46,19 +47,24 @@ from pathlib import Path
 
 __all__ = [
     "ENV_FILE_VAR",
+    "EnvExampleSync",
     "MAX_FILE_BYTES",
     "SUITE_GID",
     "SUITE_GROUP",
+    "Setting",
     "SettingsRefused",
     "apply",
     "environ",
     "get",
     "parse_env",
     "read_suite_file",
+    "render_env_example",
+    "service_env",
     "source",
     "suite_file",
     "suite_file_candidates",
     "suite_settings",
+    "sync_env_example",
 ]
 
 _log = logging.getLogger(__name__)
@@ -289,3 +295,13 @@ def apply(names: Collection[str] | None = None) -> list[str]:
         os.environ[name] = value.strip()
         applied.append(name)
     return sorted(applied)
+
+
+# At the end: declared.py reads get() and source() from this module.
+from argus_cortex.settings.declared import (  # noqa: E402
+    EnvExampleSync,
+    Setting,
+    render_env_example,
+    service_env,
+    sync_env_example,
+)

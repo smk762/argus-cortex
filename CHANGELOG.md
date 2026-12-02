@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Declared settings** (#209 section 5, [ADR-0010](docs/adr/0010-name-service-variables-argus-service-and-declare-them.md)):
+  `settings.Setting` declares one variable a service reads (name, help, default or example, `secret`, `section`, and
+  old names as `aliases`). `Setting.get()` reads the name, then each alias, then the default, each through `settings`
+  (environment, then suite file); a value found under an old name logs a deprecation warning once, naming the
+  variables and never the value. `service_env("lens", "CORS_ORIGINS")` gives the convention's name,
+  `ARGUS_LENS_CORS_ORIGINS`. `render_env_example()` and `sync_env_example()` turn a service's list into its
+  `.env.example`, every line commented out so a copy changes nothing, and
+  `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
+
 ## [0.18.1] - 2026-12-01
 
 ### Added
