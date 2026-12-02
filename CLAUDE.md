@@ -52,6 +52,7 @@ import or API) belongs in argus-ci's `suite-rules/` catalogue rather than a test
 | The suite file being read when someone else can write it, or read it (unless root owns it) | `test_settings::test_a_file_others_can_read_or_write_is_not_read`, `::test_root_owned_read_only_mount_is_accepted_but_never_a_writable_one`, `::test_a_file_owned_by_another_user_is_not_read` |
 | The suite file overriding a variable set in the process environment | `test_settings::test_the_environment_wins_and_blank_falls_through` |
 | `settings` printing or logging a value (names and line numbers only) | `test_settings::test_show_names_variables_and_never_a_value`, `::test_a_bad_line_is_reported_by_number_never_by_content` |
+| A declared `Setting` logging a value when it reads an old name, or a rendered `.env.example` line that is not commented out | `test_settings_declared::test_an_old_name_warns_once_and_never_prints_the_value`, `::test_every_rendered_variable_line_is_commented_out` |
 | `settings.apply()` setting `PATH`, `LD_*`, `DYLD_*` or `PYTHON*` from a file | `test_settings::test_apply_fills_only_what_is_unset_and_never_loader_variables` |
 | `peers` skipping a malformed URL (it raises `PeerRefused`), or echoing the value | `test_peers::test_a_bad_url_is_refused_not_skipped_and_never_echoed` |
 | `ServiceHealth` and `ResidentHealth` sharing a field name (one body must be both) | `test_service::test_one_body_is_both_a_service_and_a_resident_health` |

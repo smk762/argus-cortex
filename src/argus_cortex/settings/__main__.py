@@ -1,7 +1,8 @@
 """``python -m argus_cortex.settings``: show which suite file is in use and what it sets, or create one.
 
 ``--container`` prints how to set a host up so its containers can read the file, and ``--as UID[:GID,...]`` says
-whether a container running as that user would read it. It prints variable names and where each comes from, never
+whether a container running as that user would read it. ``--env-example MODULE:ATTRIBUTE [--check]`` writes (or
+checks) a service's ``.env.example`` from the settings it declares. It prints variable names and where each comes from, never
 a value.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -25,6 +27,7 @@ from argus_cortex.settings import (
     suite_file,
     suite_file_candidates,
 )
+from argus_cortex.settings.declared import load_declared, render_env_example, sync_env_example
 
 TEMPLATE = """\
 # Argus suite settings: what every Argus service on this host shares.
@@ -197,6 +200,23 @@ def _as_user(spec: str) -> int:
     return 0
 
 
+def _env_example(spec: str, out: Path, *, title: str, check: bool) -> int:
+    try:
+        declared = load_declared(spec)
+        command = f"python -m argus_cortex.settings --env-example {spec}"
+        if out != Path(".env.example"):
+            command += f" --out {out}"
+        if title:
+            command += f" --title {shlex.quote(title)}"
+        rendered = render_env_example(declared, command=command, title=title)
+    except (ImportError, AttributeError, TypeError, ValueError) as exc:
+        print(f"--env-example {spec}: {exc}", file=sys.stderr)
+        return 1
+    result = sync_env_example(rendered, out, check=check, command=command)
+    print(result.message, file=sys.stdout if result.ok else sys.stderr)
+    return 0 if result.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m argus_cortex.settings", description=__doc__)
     parser.add_argument("--init", action="store_true", help="create the suite file (owner-only) from a template")
@@ -207,7 +227,19 @@ def main(argv: list[str] | None = None) -> int:
         metavar="UID[:GID,...]",
         help="say whether a process with these numeric ids (a container's user and group_add) would read the file",
     )
+    parser.add_argument(
+        "--env-example",
+        metavar="MODULE:ATTRIBUTE",
+        help="write .env.example from a service's declared settings (a sequence of argus_cortex.settings.Setting)",
+    )
+    parser.add_argument("--out", type=Path, default=Path(".env.example"), help="where --env-example writes")
+    parser.add_argument("--title", default="", help="the first line of the file written by --env-example")
+    parser.add_argument("--check", action="store_true", help="with --env-example: fail if the file is stale")
     args = parser.parse_args(argv)
+    if args.check and not args.env_example:
+        parser.error("--check needs --env-example")
+    if args.env_example:
+        return _env_example(args.env_example, args.out, title=args.title, check=args.check)
     if args.container:
         return _container()
     if args.as_user:

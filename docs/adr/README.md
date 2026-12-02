@@ -19,5 +19,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0007](0007-suite-rules-catalogue-with-a-shrinking-baseline.md) | Suite-wide lint rules in argus-ci, with a per-repo baseline that only shrinks | accepted | 2026-11-16 |
 | [0008](0008-dragonhound-dev-is-the-only-public-copy-of-the-docs.md) | dragonhound.dev is the only public copy of the generated docs | accepted | 2026-11-14 |
 | [0009](0009-containers-read-a-root-owned-group-readable-suite-file.md) | Containers read the suite file as a root-owned, group-readable file from a directory mount | accepted | 2026-11-29 |
+| [0010](0010-name-service-variables-argus-service-and-declare-them.md) | Name a service's variables `ARGUS_<SERVICE>_<NAME>`, and generate `.env.example` from declared settings | proposed | 2026-12-02 |
 
 `0000-template.md` is the template, not a decision.
