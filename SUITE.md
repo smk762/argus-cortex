@@ -108,6 +108,7 @@ Studio has a page for lens, curator, quarry, forge, proof, atlas and darkroom, a
 | Announce a release, or post about the suite | **herald** (`argus-herald poll` drafts from PyPI; `argus-herald compose` for anything else). Every post waits for approval and passes the privacy gate | Post from a release workflow without review, or script your own announcement bot. |
 | Brief a person on their infrastructure, or decide whether a status event is worth interrupting them for | **scout** (the policy lives in `argus_scout.heartbeat` and `argus_scout.approvals`): send it a status event rather than speaking from your own service | Push alerts from each service straight to a speaker or face, or execute a recommendation without a person approving it. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
+| Host a demo or a static site (Cloudflare Pages) | **argus-ci** `actions/pages-deploy@v1` with `prod-from: tag`: a `v*` release tag deploys production (the custom domain), each `dev` commit that passed CI deploys staging at `https://dev.<project>.pages.dev` (noindex). The README has the workflow template | Deploy production from every `dev` commit or from `main`, or run wrangler by hand. |
 | A logo, favicon, README header or social preview for a repo, demo or UI | **cortex** `brand/` (suite mark, one mark per package, lockups, Panoptes font; `brand/README.md`) | Draw a new mark, recolour one, or set "argus" in another font. |
 
 ## Shared rules
