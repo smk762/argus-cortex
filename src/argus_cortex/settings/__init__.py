@@ -86,6 +86,9 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + ENV_FILE_VAR + ")")
 
 
+_TRAILING_COMMENT = re.compile(r"\s+#.*")
+
+
 class SettingsRefused(ValueError):
     """The suite file exists but will not be read. The message names the file and the reason, never a value."""
 
@@ -93,9 +96,10 @@ class SettingsRefused(ValueError):
 def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
     """Parse ``NAME=value`` lines into a dict, with the 1-based numbers of the lines that were not understood.
 
-    Blank lines and ``#`` comments are skipped, a leading ``export`` is allowed, and one pair of matching quotes
-    around a value is removed. There is no interpolation, escaping or line continuation: a value is literal. An
-    unquoted value ends at `` #``. A later line wins.
+    Blank lines and ``#`` comments are skipped, and a leading ``export`` is allowed. A value that opens with a quote
+    is the text up to the matching closing quote, which may be followed only by a `` #`` comment; anything else
+    after it, or no closing quote, makes the line bad. There is no interpolation, escaping or line continuation: a
+    value is literal. An unquoted value ends at `` #``. A later line wins.
     """
     values: dict[str, str] = {}
     bad: list[int] = []
@@ -110,8 +114,13 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
             bad.append(number)
             continue
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        if value[:1] in ("'", '"'):
+            close = value.find(value[0], 1)
+            rest = value[close + 1 :] if close > 0 else ""
+            if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
+                bad.append(number)
+                continue
+            value = value[1:close]
         else:
             value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
         values[name] = value
