@@ -117,6 +117,8 @@ def test_left_alone(code: str) -> None:
         'if (PAT := re.compile(r"a")):\n    pass',  # a walrus
         'def reset():\n    global PAT\n    PAT = re.compile(r"a")',  # rebound from a function
         'for PAT in (re.compile(r"a"),):\n    pass',
+        "from patterns import *",  # may export another PAT
+        "type PAT = str",
     ],
 )
 @pytest.mark.parametrize("first", [True, False])
