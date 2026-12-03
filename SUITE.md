@@ -135,14 +135,19 @@ Decisions are recorded as MADR files, `docs/adr/NNNN-kebab-title.md` in the repo
 same PR, or cites one (`ADR-NNNN` in the body):
 - adds a runtime dependency, a compose service or a port;
 - bumps a wire schema's major version;
-- adds or removes a public module, or removes a public API;
-- changes a "Must never happen" row in `CLAUDE.md`, or this file's row for a repo;
+- removes a public module or a public API (a name in `__all__`). In cortex, adding a public module counts too: every
+  stage imports cortex, while a service's modules have no outside importers;
+- removes or rewords a "Must never happen" statement in `CLAUDE.md` (a new row, or a new way of enforcing one, is not a
+  change of mind);
+- adds or removes a repo's row in this file, or changes its Kind or Port (its description changes with every release);
 - adds a reusable workflow input.
 
 Otherwise the PR body says `no-adr: <reason>`. Agents may draft an ADR; it stays `proposed` until a person accepts it,
 and every claim in it cites a PR, issue or file. An accepted ADR is never edited: a change of mind is a new ADR that
-supersedes it, and only the old one's `status` and `superseded-by` change. No check enforces any of this yet
-(argus-cortex#235).
+supersedes it, and only the old one's `status` and `superseded-by` change. argus-ci's `suite-check.yml` enforces this
+in every repo that calls it: `docs/adr/` is linted and accepted ADRs can't be edited (`adr/check.py`), and a PR that
+hits a trigger above fails without an ADR, a citation or a `no-adr:` line (`adr/decisions.py`, whose triggers match
+this list).
 
 ## Local checkouts
 
