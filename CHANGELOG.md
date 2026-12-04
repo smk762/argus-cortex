@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`clamp01()`** (`argus_cortex.numeric`): a score limited to `[0, 1]`, replacing the `_clamp01` copies in
   argus-echo's Miso, Qwen and XTTS servers and voluptas. NaN gives `0.0`; the copies gave `1.0`, so a reference clip
   whose SNR could not be measured ranked as the best one.
+- **`settings.get_int(name, default)`**: an integer setting, read through the suite file like `get`. A value that is
+  not an integer logs a warning naming the variable (never the value) and gives the default. Replaces the `_env_int`
+  copies in argus-echo's Whisper server and agent-composer.
 
 ### Changed
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
