@@ -52,6 +52,7 @@ from argus_cortex.moderation import (
     NudeNetClient,
     SingGuardClient,
 )
+from argus_cortex.numeric import clamp01
 from argus_cortex.provenance import (
     CLEARED_KINDS,
     PROVENANCE_KINDS,
@@ -213,6 +214,8 @@ __all__ = [
     "embedding_space",
     # hashing
     "sha256_hex",
+    # numeric
+    "clamp01",
     # timestamps
     "utc_now",
     "utc_now_iso",

@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`resident.ModelState`**: the resident contract's `model_state` as a `StrEnum` (`unloaded`, `loading`, `cpu`,
   `gpu`, `error`), held equal to `gpu_wire.ResidentState` by a test. Replaces the `TTSState` / `State` enums in
   argus-echo's engines and voluptas.
+- **`clamp01()`** (`argus_cortex.numeric`): a score limited to `[0, 1]`, replacing the `_clamp01` copies in
+  argus-echo's Miso, Qwen and XTTS servers and voluptas. NaN gives `0.0`; the copies gave `1.0`, so a reference clip
+  whose SNR could not be measured ranked as the best one.
 
 ### Changed
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
