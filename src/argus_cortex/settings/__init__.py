@@ -268,8 +268,13 @@ def get_int(name: str, default: int) -> int:
     try:
         return int(raw, 10)
     except ValueError:
-        _log.warning("setting %s is not an integer; using the default %d", name, default)
+        if name not in _not_int:  # once per name: a caller may read it on every request
+            _not_int.add(name)
+            _log.warning("setting %s is not an integer; using the default %d", name, default)
         return default
+
+
+_not_int: set[str] = set()
 
 
 def source(name: str) -> str | None:
@@ -320,8 +325,18 @@ def apply(names: Collection[str] | None = None) -> list[str]:
             _log.warning("suite settings: %s is not applied to the environment from a file", name)
             continue
         os.environ[name] = value.strip()
+        _applied[name] = value.strip()
         applied.append(name)
     return sorted(applied)
+
+
+_applied: dict[str, str] = {}  # what apply() put into os.environ, so a declared Setting still reads it as the file's
+
+
+def _applied_from_file(name: str) -> bool:
+    """Whether *name*'s environment value is the one :func:`apply` copied there from the suite file, unchanged."""
+    value = _applied.get(name)
+    return value is not None and os.environ.get(name, "").strip() == value
 
 
 # At the end: declared.py reads get() and source() from this module.

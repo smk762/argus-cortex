@@ -203,16 +203,25 @@ def _as_user(spec: str) -> int:
 def _env_example(spec: str, out: Path, *, title: str, check: bool) -> int:
     try:
         declared = load_declared(spec)
-        command = f"python -m argus_cortex.settings --env-example {spec}"
-        if out != Path(".env.example"):
-            command += f" --out {shlex.quote(str(out))}"
+        command = f"python -m argus_cortex.settings --env-example {shlex.quote(spec)}"
+        # The header names --out as given, so an absolute path under the working directory is written relative to
+        # it: otherwise the file would carry one machine's checkout path and be stale on every other.
+        shown = out
+        if out.is_absolute() and out.is_relative_to(Path.cwd()):
+            shown = out.relative_to(Path.cwd())
+        if shown != Path(".env.example"):
+            command += f" --out {shlex.quote(str(shown))}"
         if title:
             command += f" --title {shlex.quote(title)}"
         rendered = render_env_example(declared, command=command, title=title)
     except (ImportError, AttributeError, TypeError, ValueError) as exc:
         print(f"--env-example {spec}: {exc}", file=sys.stderr)
         return 1
-    result = sync_env_example(rendered, out, check=check, command=command)
+    try:
+        result = sync_env_example(rendered, out, check=check, command=command)
+    except OSError as exc:
+        print(f"--env-example {spec}: {out}: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+        return 1
     print(result.message, file=sys.stdout if result.ok else sys.stderr)
     return 0 if result.ok else 1
 

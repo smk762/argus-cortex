@@ -77,9 +77,9 @@ class _Patterns(cst.CSTVisitor):
     """Module-level ``NAME = r"^...$"`` and ``NAME = re.compile(r"^...$", flags)``.
 
     Only a name the file binds exactly once is known. One bound again anywhere (reassigned, ``+=``, a branch, a
-    tuple target, a walrus, a ``match`` capture, ``global``, a parameter or local of the same name, a ``type`` alias) may hold another pattern where it
-    is used, so it is dropped and its calls are left alone. A ``from m import *`` may rebind any name, so after one
-    no pattern is known. Call :meth:`finish` after the visit.
+    tuple target, a walrus, a ``match`` capture, ``global``, a parameter, type parameter or local of the same name, a
+    ``type`` alias) may hold another pattern where it is used, so it is dropped and its calls are left alone. A
+    ``from m import *`` may rebind any name, so after one no pattern is known. Call :meth:`finish` after the visit.
     """
 
     def __init__(self, re_names: set[str]) -> None:
@@ -193,6 +193,9 @@ class _Patterns(cst.CSTVisitor):
 
     def visit_TypeAlias(self, node: cst.TypeAlias) -> None:  # type NAME = ...
         self._bind(node.name)
+
+    def visit_TypeParam(self, node: cst.TypeParam) -> None:  # def f[NAME](), class C[*NAME], type T[**NAME] = ...
+        self._bind(node.param.name)
 
     def visit_Param(self, node: cst.Param) -> None:
         self._bind(node.name)

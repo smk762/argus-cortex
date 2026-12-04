@@ -116,24 +116,28 @@ class Setting:
             if value is not None:
                 _one_line(value, f"{self.name}: {what}")
         for what, value in (("default", self.default), ("example", self.example)):
-            # The rendered line is NAME=value unquoted: refuse a value that would not read back as itself.
-            if value is not None and _settings.parse_env(f"{self.name}={value}")[0].get(self.name) != value.strip():
+            # The rendered line is NAME=value unquoted: refuse a value that would not read back as itself (surrounding
+            # whitespace included: get() returns the default as declared, but a value read back is stripped).
+            if value is not None and _settings.parse_env(f"{self.name}={value}")[0].get(self.name) != value:
                 raise ValueError(f"{self.name}: {what} would not read back from .env.example as written")
 
     def _found(self) -> tuple[str, str, str] | None:
         """``(where, var, value)`` for the first of name and aliases set in the environment, else in the suite file.
 
         Every name is tried in the environment before any in the file, so the suite file never overrides a
-        variable the process was given, even under an old name.
+        variable the process was given, even under an old name. A value :func:`~argus_cortex.settings.apply` copied
+        into the environment from the file still counts as the file's.
         """
         names = (self.name, *self.aliases)
         for var in names:
             value = os.environ.get(var, "").strip()
-            if value:
+            if value and not _settings._applied_from_file(var):
                 return "env", var, value
         file = _settings.suite_settings()
         for var in names:
             value = file.get(var, "").strip()
+            if not value and _settings._applied_from_file(var):
+                value = os.environ.get(var, "").strip()
             if value:
                 return "file", var, value
         return None
@@ -174,7 +178,8 @@ def _comment(text: str) -> list[str]:
 
 
 def render_env_example(declared: Iterable[Setting], *, command: str, title: str = "") -> str:
-    """``.env.example`` for *declared*, in the order given, grouped by ``section`` in order of first appearance.
+    """``.env.example`` for *declared*, in the order given, grouped by ``section`` in order of first appearance (the
+    settings with no section first, so none of them sits under another section's heading).
 
     *command* regenerates the file and is named in its header. Raises ``ValueError`` when a name or alias is
     declared twice.
@@ -191,9 +196,12 @@ def render_env_example(declared: Iterable[Setting], *, command: str, title: str 
     _one_line(command, "command")
     _one_line(title, "title")
 
-    sections: dict[str, list[Setting]] = {}
+    # Settings with no section come first: after a "## heading" they would read as part of that section.
+    sections: dict[str, list[Setting]] = {"": []}
     for item in items:
         sections.setdefault(item.section, []).append(item)
+    if not sections[""]:
+        del sections[""]
 
     out = [f"# {title}" if title else "# Settings this service reads."]
     out += [
