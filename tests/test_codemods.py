@@ -119,6 +119,9 @@ def test_left_alone(code: str) -> None:
         'for PAT in (re.compile(r"a"),):\n    pass',
         "from patterns import *",  # may export another PAT
         "type PAT = str",
+        "def f[PAT](x: PAT) -> PAT:\n    return x",  # a type parameter
+        "class C[*PAT]:\n    pass",
+        "type T[**PAT] = int",
     ],
 )
 @pytest.mark.parametrize("first", [True, False])

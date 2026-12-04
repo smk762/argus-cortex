@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
   (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
 - **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
-  a binding.
+  a binding, as does a type parameter (`def f[PAT]()`).
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
   copy (`See the suite's [ADR-0001](…)`). The relative link was dead in every repo that copied the template from here.
 

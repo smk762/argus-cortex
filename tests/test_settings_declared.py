@@ -65,7 +65,7 @@ def test_declaration_is_checked() -> None:
     for brk in ("\n", "\r", "\v", "\f", "\x1c", "\x85", "\u2028", "\u2029"):
         with pytest.raises(ValueError, match="one line"):
             Setting(NEW, "help", default=f"fast{brk}ARGUS_X_TOKEN=leak")
-    for unreadable in ("a #b", '"quoted"', "'x"):
+    for unreadable in ("a #b", '"quoted"', "'x", " 50", "50 "):
         with pytest.raises(ValueError, match="read back"):
             Setting(NEW, "help", example=unreadable)
 
@@ -107,6 +107,21 @@ def test_an_old_name_in_the_environment_beats_the_new_name_in_the_suite_file(
     setting = Setting(NEW, "help", aliases=(OLD,))
     assert setting.get() == "http://env"
     assert setting.source() == f"env:{OLD}"
+
+
+def test_apply_does_not_turn_the_suite_file_into_the_environment(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After settings.apply(), a value it copied from the file still loses to an old name the process was given."""
+    suite.write_text(f"{NEW}=http://file\n", encoding="utf-8")
+    monkeypatch.setenv(OLD, "http://env")
+    monkeypatch.setattr(settings, "_applied", {})
+    monkeypatch.delenv(NEW, raising=False)
+    assert settings.apply([NEW]) == [NEW]
+    setting = Setting(NEW, "help", aliases=(OLD,))
+    assert setting.get() == "http://env"
+    assert setting.source() == f"env:{OLD}"
+    monkeypatch.delenv(OLD)
+    assert setting.get() == "http://file"
+    assert setting.source() == f"file:{NEW}"
 
 
 def test_the_suite_file_is_read_and_the_environment_wins(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -181,6 +196,13 @@ def test_every_rendered_variable_line_is_commented_out() -> None:
     assert values == {} and bad == []
 
 
+def test_settings_with_no_section_never_sit_under_a_heading() -> None:
+    rendered = render_env_example(
+        (Setting("ARGUS_ZZTEST_A", "A.", section="Limits"), Setting("ARGUS_ZZTEST_B", "B.")), command="make env"
+    )
+    assert rendered.index("# ARGUS_ZZTEST_B=") < rendered.index("## Limits") < rendered.index("# ARGUS_ZZTEST_A=")
+
+
 def test_a_name_declared_twice_is_refused() -> None:
     with pytest.raises(ValueError, match="declared twice"):
         render_env_example((Setting(NEW, "a"), Setting("ARGUS_ZZTEST_OTHER", "b", aliases=(NEW,))), command="x")
@@ -218,6 +240,13 @@ def test_cli_writes_and_checks(
     assert main(["--env-example", spec, "--out", str(out), "--check"]) == 0
     assert main(["--env-example", "zztest_declared_mod:NOT_SETTINGS", "--out", str(out)]) == 1
     assert main(["--env-example", "no_colon", "--out", str(out)]) == 1
+
+    # An absolute --out under the working directory is named relative to it, so the header is the same on any checkout.
+    monkeypatch.chdir(tmp_path)
+    assert main(["--env-example", spec, "--out", str(tmp_path / "sub" / ".env.example")]) == 0
+    assert "--out sub/.env.example`" in (tmp_path / "sub" / ".env.example").read_text(encoding="utf-8")
+    assert main(["--env-example", spec, "--out", str(tmp_path / ".env.example")]) == 0
+    assert "--out" not in (tmp_path / ".env.example").read_text(encoding="utf-8")
     sys.modules.pop("zztest_declared_mod", None)
 
 

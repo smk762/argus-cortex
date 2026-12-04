@@ -85,8 +85,11 @@ def test_get_int_warns_on_a_bad_value_by_name_never_by_value(
     bad: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("CORTEX_T_BAD", bad)
+    monkeypatch.setattr(settings, "_not_int", set())
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         assert settings.get_int("CORTEX_T_BAD", 7) == 7
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7  # warned once, not on every read
+    assert len(caplog.records) == 1
     assert "CORTEX_T_BAD" in caplog.text
     assert bad not in caplog.text
 
