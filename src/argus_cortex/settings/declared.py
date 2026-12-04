@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -62,6 +63,8 @@ def service_env(service: str, name: str) -> str:
 
     *service* is the package name without ``argus-`` (lower case, single hyphens); *name* is upper-case.
     """
+    if service.startswith("argus-"):
+        raise ValueError(f"pass the service without its argus- prefix: {service.removeprefix('argus-')!r}")
     if not _SERVICE.fullmatch(service):
         raise ValueError(f"not a service name: {service!r} (lower-case letters, digits and single hyphens)")
     if not _VAR.fullmatch(name):
@@ -73,7 +76,8 @@ def service_env(service: str, name: str) -> str:
 
 
 def _one_line(value: str, what: str) -> None:
-    if "\n" in value or "\r" in value:
+    # str.splitlines (which parse_env uses) also breaks on \v, \f, \x1c-\x1e, \x85, \u2028 and \u2029.
+    if value.splitlines() not in ([], [value]):
         raise ValueError(f"{what} must be one line")
 
 
@@ -98,6 +102,7 @@ class Setting:
     def __post_init__(self) -> None:
         if isinstance(self.aliases, str):  # aliases=("X") is a common slip; it is a string, not a tuple
             raise TypeError(f"{self.name}: aliases must be a tuple of names, not a string")
+        object.__setattr__(self, "aliases", tuple(self.aliases))  # a list would leave the frozen Setting unhashable
         for var in (self.name, *self.aliases):
             if not _VAR.fullmatch(var):
                 raise ValueError(f"not a variable name: {var!r} (upper-case letters, digits and underscores)")
@@ -110,22 +115,36 @@ class Setting:
         for what, value in (("default", self.default), ("example", self.example), ("section", self.section)):
             if value is not None:
                 _one_line(value, f"{self.name}: {what}")
+        for what, value in (("default", self.default), ("example", self.example)):
+            # The rendered line is NAME=value unquoted: refuse a value that would not read back as itself.
+            if value is not None and _settings.parse_env(f"{self.name}={value}")[0].get(self.name) != value.strip():
+                raise ValueError(f"{self.name}: {what} would not read back from .env.example as written")
 
-    def _found(self) -> tuple[str, str] | None:
-        """The first of name and aliases that is set, with its value."""
-        for var in (self.name, *self.aliases):
-            value = _settings.get(var)
-            if value is not None:
-                return var, value
+    def _found(self) -> tuple[str, str, str] | None:
+        """``(where, var, value)`` for the first of name and aliases set in the environment, else in the suite file.
+
+        Every name is tried in the environment before any in the file, so the suite file never overrides a
+        variable the process was given, even under an old name.
+        """
+        names = (self.name, *self.aliases)
+        for var in names:
+            value = os.environ.get(var, "").strip()
+            if value:
+                return "env", var, value
+        file = _settings.suite_settings()
+        for var in names:
+            value = file.get(var, "").strip()
+            if value:
+                return "file", var, value
         return None
 
     def get(self) -> str | None:
-        """The value: from *name*, else the first alias set, else *default*. Each level reads the environment
-        first and the suite file second, and treats blank as unset."""
+        """The value: from *name*, else the first alias set, else *default*. The environment is read first (name,
+        then aliases), then the suite file the same way; blank is unset."""
         found = self._found()
         if found is None:
             return self.default
-        var, value = found
+        _, var, value = found
         if var != self.name:
             _warn_once(var, f"{var} is an old name for {self.name}; it is still read, but rename it")
         else:
@@ -139,8 +158,8 @@ class Setting:
         found = self._found()
         if found is None:
             return "default" if self.default is not None else None
-        var = found[0]
-        return f"{_settings.source(var)}:{var}"
+        where, var, _ = found
+        return f"{where}:{var}"
 
 
 def _warn_once(var: str, message: str) -> None:

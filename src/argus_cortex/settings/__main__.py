@@ -205,7 +205,7 @@ def _env_example(spec: str, out: Path, *, title: str, check: bool) -> int:
         declared = load_declared(spec)
         command = f"python -m argus_cortex.settings --env-example {spec}"
         if out != Path(".env.example"):
-            command += f" --out {out}"
+            command += f" --out {shlex.quote(str(out))}"
         if title:
             command += f" --title {shlex.quote(title)}"
         rendered = render_env_example(declared, command=command, title=title)

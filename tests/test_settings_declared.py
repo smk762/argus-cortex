@@ -37,7 +37,14 @@ def _fresh_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_service_env_builds_the_convention() -> None:
     assert service_env("lens", "CORS_ORIGINS") == "ARGUS_LENS_CORS_ORIGINS"
     assert service_env("agent-composer", "READ_ONLY") == "ARGUS_AGENT_COMPOSER_READ_ONLY"
-    for service, name in (("Lens", "X"), ("lens", "cors"), ("lens_x", "X"), ("lens", "ARGUS_LENS_X"), ("", "X")):
+    for service, name in (
+        ("Lens", "X"),
+        ("lens", "cors"),
+        ("lens_x", "X"),
+        ("lens", "ARGUS_LENS_X"),
+        ("", "X"),
+        ("argus-lens", "X"),
+    ):
         with pytest.raises(ValueError):
             service_env(service, name)
 
@@ -55,8 +62,18 @@ def test_declaration_is_checked() -> None:
         Setting(NEW, "help", secret=True, default="x")
     with pytest.raises(ValueError, match="secret"):
         Setting(NEW, "help", secret=True, example="x")
-    with pytest.raises(ValueError, match="one line"):
-        Setting(NEW, "help", default="a\nB=b")
+    for brk in ("\n", "\r", "\v", "\f", "\x1c", "\x85", "\u2028", "\u2029"):
+        with pytest.raises(ValueError, match="one line"):
+            Setting(NEW, "help", default=f"fast{brk}ARGUS_X_TOKEN=leak")
+    for unreadable in ("a #b", '"quoted"', "'x"):
+        with pytest.raises(ValueError, match="read back"):
+            Setting(NEW, "help", example=unreadable)
+
+
+def test_aliases_given_as_a_list_become_a_tuple() -> None:
+    setting = Setting(NEW, "help", aliases=[OLD])  # type: ignore[arg-type]
+    assert setting.aliases == (OLD,)
+    assert hash(setting)
 
 
 def test_name_then_aliases_then_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,6 +96,17 @@ def test_no_default_and_nothing_set_is_none() -> None:
     setting = Setting(NEW, "help")
     assert setting.get() is None
     assert setting.source() is None
+
+
+def test_an_old_name_in_the_environment_beats_the_new_name_in_the_suite_file(
+    suite: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The suite file never overrides a variable the process was given, whatever name it was given under."""
+    suite.write_text(f"{NEW}=http://file\n", encoding="utf-8")
+    monkeypatch.setenv(OLD, "http://env")
+    setting = Setting(NEW, "help", aliases=(OLD,))
+    assert setting.get() == "http://env"
+    assert setting.source() == f"env:{OLD}"
 
 
 def test_the_suite_file_is_read_and_the_environment_wins(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
