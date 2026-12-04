@@ -75,6 +75,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Link a package (a post, a card, a README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Write another helper, or a naive local time. |
+| Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes to record or compare | `argus_cortex.sha256_hex` | Write another helper. |
 | Demote a resident model to CPU, or load it | `argus_cortex.admin_evict` / `admin_wake` | Copy those handlers. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |

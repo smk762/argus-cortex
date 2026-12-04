@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
 ### Added
 - **Declared settings** (#209 section 5, [ADR-0010](docs/adr/0010-name-service-variables-argus-service-and-declare-them.md)):
   `settings.Setting` declares one variable a service reads (name, help, default or example, `secret`, `section`, and
-  old names as `aliases`). `Setting.get()` reads the name, then each alias, then the default, each through `settings`
-  (environment, then suite file); a value found under an old name logs a deprecation warning once, naming the
+  old names as `aliases`). `Setting.get()` tries the name and then each alias in the environment, then the same in
+  the suite file, then the default, so the suite file never overrides a variable the process was given under any of
+  its names; a value found under an old name logs a deprecation warning once, naming the
   variables and never the value. `service_env("lens", "CORS_ORIGINS")` gives the convention's name,
   `ARGUS_LENS_CORS_ORIGINS`. `render_env_example()` and `sync_env_example()` turn a service's list into its
   `.env.example`, every line commented out so a copy changes nothing, and
@@ -29,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copies in argus-echo's Whisper server and agent-composer.
 
 ### Changed
+- **Suite file quoting** (`settings.parse_env`). **Check your suite file when you upgrade.** A value that opens with a
+  quote now ends at the matching quote, so `KEY="abc" # note` reads `abc` (0.18 kept the quotes and the comment).
+  Anything after the closing quote but a ` #` comment, or no closing quote, makes the line bad. A bad line is skipped
+  with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
+  (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
+- **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
+  a binding.
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
   copy (`See the suite's [ADR-0001](…)`). The relative link was dead in every repo that copied the template from here.
 
@@ -750,7 +760,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0
