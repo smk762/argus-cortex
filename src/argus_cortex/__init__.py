@@ -1,4 +1,9 @@
-"""argus-cortex — Shared foundation for the Argus suite: taxonomy, versioned wire-schema tooling, and the local/remote AI backend contract"""
+"""argus-cortex — Shared foundation for the Argus suite: taxonomy, versioned wire-schema tooling, and the local/remote AI backend contract
+
+Optional extras (httpx, starlette, psycopg, qdrant, minio, ...) are imported inside the function that needs them, which
+raises ``ImportError`` naming ``pip install argus-cortex[<extra>]`` when one is missing. Never hoist one to module
+level: ``import argus_cortex`` loads none of them.
+"""
 
 from __future__ import annotations
 
