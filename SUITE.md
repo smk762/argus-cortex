@@ -58,9 +58,9 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml` | Keep your own idle-unload or keep-alive policy. |
-| Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload` | Invent lifecycle routes or an idle timer iris can't see. |
+| Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rule handrolled-health; suite rule service-peer-label |
-| A setting several services share | The suite file, `argus_cortex.settings.get` | Copy the value into each repo's `.env`. |
+| A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
 | The URL of another service | `argus_cortex.peers.peer_url` | suite rule peer-url-fallback |
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
@@ -74,7 +74,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Read an audio clip from a client or a folder | `argus_cortex.limits.open_audio` | Trust a header's length. |
 | Link a package (a post, a card, a README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
-| Stamp a record with the current time | `argus_cortex.utc_now_iso` | Write another helper, or a naive local time. |
+| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Write another helper, or a naive local time. |
 | Hash bytes to record or compare | `argus_cortex.sha256_hex` | Write another helper. |
 | Demote a resident model to CPU, or load it | `argus_cortex.admin_evict` / `admin_wake` | Copy those handlers. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
