@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [dev, main]
 
+# Both reusable workflows below declare contents: read; this caps the token at that whatever the repo default is.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
