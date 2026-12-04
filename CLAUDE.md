@@ -67,6 +67,7 @@ import or API) belongs in argus-ci's `suite-rules/` catalogue rather than a test
 | The directory overriding a variable, or being asked when `discover` is not set | `test_peers::test_a_variable_wins_over_the_directory_and_off_stops_before_it`, `::test_discovery_is_opt_in_and_asks_with_the_caller_token` |
 | `RemoteBackend` sending its token or cookies to a per-call `base_url` on another origin, or an error echoing that URL | `test_backends::test_the_token_goes_only_to_the_configured_origin`, `::test_a_lease_url_that_is_not_plain_http_is_refused_without_echoing_it`, `::test_a_bad_status_from_a_lease_url_does_not_name_the_url` |
 | `bearer()` leaving a route open when its token is unset, unless the route passes `open_when_unset=True` | `test_auth::test_unset_token_closes_the_route`, `::test_open_when_unset_is_explicit_and_logged` |
+| SUITE.md growing past its byte budget (every repo's CLAUDE.md imports it), a repo row argus-ci can't parse or longer than a sentence, a "Use" cell turning into a manual, or a cortex module or function it names not existing | `test_suite_map::test_the_map_fits_its_budget`, `::test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses`, `::test_every_use_cell_routes_without_a_manual`, `::test_every_cortex_name_the_map_cites_exists` |
 
 ## Facts the code doesn't make obvious
 
