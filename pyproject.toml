@@ -64,6 +64,8 @@ dev = [
     "minio>=7.2",
     "starlette>=0.37",
     "httpx>=0.27",
+    # Not a typo: starlette >= 1.3's TestClient imports httpx2 (github.com/pydantic/httpx2, by httpx's author)
+    # and deprecates httpx. uv.lock pins it by hash.
     "httpx2>=2.7",
     "pillow>=10.0",
     "soundfile>=0.12",
