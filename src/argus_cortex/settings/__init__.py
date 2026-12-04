@@ -11,7 +11,8 @@ detector servers are, store credentials) goes in one **suite file** instead of a
 ``get(name)`` reads the process environment first and the suite file second, so anything set for one service still
 wins. Everything cortex itself reads (``gpu``, ``store``, ``auth``, ``server.env_flag``, ``peers``) goes through it,
 so a service picks the file up with no code change. ``apply()`` copies the file's values into ``os.environ`` for
-code that reads the environment directly (a service's own settings, ``HF_TOKEN``).
+code that reads the environment directly (a service's own settings, ``HF_TOKEN``). A service declares what it reads
+as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also render its ``.env.example``.
 
 * **Where.** ``ARGUS_ENV_FILE`` names the file (``off`` or ``none`` disables it). Unset, the first of
   ``$XDG_CONFIG_HOME/argus/suite.env`` (``~/.config/argus/suite.env``) and ``/etc/argus/suite.env`` that exists.
@@ -46,19 +47,25 @@ from pathlib import Path
 
 __all__ = [
     "ENV_FILE_VAR",
+    "EnvExampleSync",
     "MAX_FILE_BYTES",
     "SUITE_GID",
     "SUITE_GROUP",
+    "Setting",
     "SettingsRefused",
     "apply",
     "environ",
     "get",
+    "get_int",
     "parse_env",
     "read_suite_file",
+    "render_env_example",
+    "service_env",
     "source",
     "suite_file",
     "suite_file_candidates",
     "suite_settings",
+    "sync_env_example",
 ]
 
 _log = logging.getLogger(__name__)
@@ -80,6 +87,9 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + ENV_FILE_VAR + ")")
 
 
+_TRAILING_COMMENT = re.compile(r"\s+#.*")
+
+
 class SettingsRefused(ValueError):
     """The suite file exists but will not be read. The message names the file and the reason, never a value."""
 
@@ -87,9 +97,10 @@ class SettingsRefused(ValueError):
 def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
     """Parse ``NAME=value`` lines into a dict, with the 1-based numbers of the lines that were not understood.
 
-    Blank lines and ``#`` comments are skipped, a leading ``export`` is allowed, and one pair of matching quotes
-    around a value is removed. There is no interpolation, escaping or line continuation: a value is literal. An
-    unquoted value ends at `` #``. A later line wins.
+    Blank lines and ``#`` comments are skipped, and a leading ``export`` is allowed. A value that opens with a quote
+    is the text up to the matching closing quote, which may be followed only by a `` #`` comment; anything else
+    after it, or no closing quote, makes the line bad. There is no interpolation, escaping or line continuation: a
+    value is literal. An unquoted value ends at `` #``. A later line wins.
     """
     values: dict[str, str] = {}
     bad: list[int] = []
@@ -104,8 +115,13 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
             bad.append(number)
             continue
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        if value[:1] in ("'", '"'):
+            close = value.find(value[0], 1)
+            rest = value[close + 1 :] if close > 0 else ""
+            if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
+                bad.append(number)
+                continue
+            value = value[1:close]
         else:
             value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
         values[name] = value
@@ -239,6 +255,28 @@ def get(name: str, default: str | None = None) -> str | None:
     return value or default
 
 
+def get_int(name: str, default: int) -> int:
+    """The setting *name* as an ``int``, read as :func:`get` reads it; *default* when it is unset or blank.
+
+    A value that is not a base-10 integer logs a warning naming the variable (never the value) and gives *default*,
+    so a typo is visible in the logs instead of crashing the import that reads it. Bound the result yourself
+    (``max(1, get_int(...))``) where zero or a negative number makes no sense.
+    """
+    raw = get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw, 10)
+    except ValueError:
+        if name not in _not_int:  # once per name: a caller may read it on every request
+            _not_int.add(name)
+            _log.warning("setting %s is not an integer; using the default %d", name, default)
+        return default
+
+
+_not_int: set[str] = set()
+
+
 def source(name: str) -> str | None:
     """Where :func:`get` finds *name*: ``"env"``, ``"file"`` or ``None``."""
     if os.environ.get(name, "").strip():
@@ -287,5 +325,25 @@ def apply(names: Collection[str] | None = None) -> list[str]:
             _log.warning("suite settings: %s is not applied to the environment from a file", name)
             continue
         os.environ[name] = value.strip()
+        _applied[name] = value.strip()
         applied.append(name)
     return sorted(applied)
+
+
+_applied: dict[str, str] = {}  # what apply() put into os.environ, so a declared Setting still reads it as the file's
+
+
+def _applied_from_file(name: str) -> bool:
+    """Whether *name*'s environment value is the one :func:`apply` copied there from the suite file, unchanged."""
+    value = _applied.get(name)
+    return value is not None and os.environ.get(name, "").strip() == value
+
+
+# At the end: declared.py reads get() and source() from this module.
+from argus_cortex.settings.declared import (  # noqa: E402
+    EnvExampleSync,
+    Setting,
+    render_env_example,
+    service_env,
+    sync_env_example,
+)

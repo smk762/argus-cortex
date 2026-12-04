@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
+### Added
+- **Declared settings** (#209 section 5, [ADR-0010](docs/adr/0010-name-service-variables-argus-service-and-declare-them.md)):
+  `settings.Setting` declares one variable a service reads (name, help, default or example, `secret`, `section`, and
+  old names as `aliases`). `Setting.get()` tries the name and then each alias in the environment, then the same in
+  the suite file, then the default, so the suite file never overrides a variable the process was given under any of
+  its names; a value found under an old name logs a deprecation warning once, naming the
+  variables and never the value. `service_env("lens", "CORS_ORIGINS")` gives the convention's name,
+  `ARGUS_LENS_CORS_ORIGINS`. `render_env_example()` and `sync_env_example()` turn a service's list into its
+  `.env.example`, every line commented out so a copy changes nothing, and
+  `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
+- **`utc_now()`**: the current time as an aware UTC `datetime`, beside `utc_now_iso()`, for code that compares or
+  subtracts times. Replaces the `utcnow()` / `_now()` copies in iris, survey, forge, mask and scout.
+- **`resident.ModelState`**: the resident contract's `model_state` as a `StrEnum` (`unloaded`, `loading`, `cpu`,
+  `gpu`, `error`), held equal to `gpu_wire.ResidentState` by a test. Replaces the `TTSState` / `State` enums in
+  argus-echo's engines and voluptas.
+- **`clamp01()`** (`argus_cortex.numeric`): a score limited to `[0, 1]`, replacing the `_clamp01` copies in
+  argus-echo's Miso, Qwen and XTTS servers and voluptas. NaN gives `0.0`; the copies gave `1.0`, so a reference clip
+  whose SNR could not be measured ranked as the best one.
+- **`settings.get_int(name, default)`**: an integer setting, read through the suite file like `get`. A value that is
+  not an integer logs a warning naming the variable (never the value) and gives the default. Replaces the `_env_int`
+  copies in argus-echo's Whisper server and agent-composer.
+
+### Changed
+- **Suite file quoting** (`settings.parse_env`). **Check your suite file when you upgrade.** A value that opens with a
+  quote now ends at the matching quote, so `KEY="abc" # note` reads `abc` (0.18 kept the quotes and the comment).
+  Anything after the closing quote but a ` #` comment, or no closing quote, makes the line bad. A bad line is skipped
+  with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
+  (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
+- **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
+  a binding, as does a type parameter (`def f[PAT]()`).
+- **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
+  copy (`See the suite's [ADR-0001](…)`). The relative link was dead in every repo that copied the template from here.
+
 ## [0.18.1] - 2026-12-01
 
 ### Added
@@ -725,7 +760,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0

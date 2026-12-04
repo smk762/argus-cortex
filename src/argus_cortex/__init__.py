@@ -52,6 +52,7 @@ from argus_cortex.moderation import (
     NudeNetClient,
     SingGuardClient,
 )
+from argus_cortex.numeric import clamp01
 from argus_cortex.provenance import (
     CLEARED_KINDS,
     PROVENANCE_KINDS,
@@ -60,7 +61,7 @@ from argus_cortex.provenance import (
     ProvenanceKind,
     provenance_schema,
 )
-from argus_cortex.resident import admin_evict, admin_wake
+from argus_cortex.resident import ModelState, admin_evict, admin_wake
 from argus_cortex.service import DependencyCheck, ServiceHealth, install_health, service_health_schema
 from argus_cortex.store import (
     IMAGE_COLLECTION,
@@ -87,7 +88,7 @@ from argus_cortex.store import (
     open_vector_store,
 )
 from argus_cortex.taxonomy import TargetCategory, TargetProfile, TargetStyle, taxonomy_schema
-from argus_cortex.timestamps import utc_now_iso
+from argus_cortex.timestamps import utc_now, utc_now_iso
 from argus_cortex.wire import (
     SchemaSync,
     VersionError,
@@ -200,6 +201,7 @@ __all__ = [
     "install_health",
     "service_health_schema",
     # resident admin (evict / wake)
+    "ModelState",
     "admin_evict",
     "admin_wake",
     # embedding spaces (names and facts, no model loading)
@@ -212,6 +214,9 @@ __all__ = [
     "embedding_space",
     # hashing
     "sha256_hex",
+    # numeric
+    "clamp01",
     # timestamps
+    "utc_now",
     "utc_now_iso",
 ]

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from enum import Enum
+from typing import get_args
 
 import pytest
 
 import argus_cortex
-from argus_cortex import admin_evict, admin_wake
+from argus_cortex import ModelState, admin_evict, admin_wake
+from argus_cortex.gpu_wire import ResidentState
 
 
 class State(Enum):
@@ -107,3 +109,28 @@ def test_exported_at_the_top_level() -> None:
     assert argus_cortex.admin_evict is admin_evict
     assert argus_cortex.admin_wake is admin_wake
     assert {"admin_evict", "admin_wake"} <= set(argus_cortex.__all__)
+
+
+def test_model_state_is_the_wire_resident_state() -> None:
+    """The enum and gpu_wire's Literal must not drift: a member iris can't parse would fail every /health."""
+    assert [m.value for m in ModelState] == list(get_args(ResidentState))
+
+
+def test_model_state_is_its_wire_string() -> None:
+    assert ModelState.GPU == "gpu"
+    assert str(ModelState.CPU) == "cpu"
+    assert f"{ModelState.LOADING}" == "loading"
+
+
+async def test_model_state_answers_through_admin_replies() -> None:
+    class EnumManager:
+        state = ModelState.GPU
+
+        async def demote_to_cpu(self) -> None:
+            self.state = ModelState.CPU
+
+    assert await admin_evict(EnumManager()) == {"status": "evicted", "model_state": "cpu"}
+
+
+def test_model_state_exported_at_the_top_level() -> None:
+    assert "ModelState" in argus_cortex.__all__

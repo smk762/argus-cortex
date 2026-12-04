@@ -77,8 +77,9 @@ class _Patterns(cst.CSTVisitor):
     """Module-level ``NAME = r"^...$"`` and ``NAME = re.compile(r"^...$", flags)``.
 
     Only a name the file binds exactly once is known. One bound again anywhere (reassigned, ``+=``, a branch, a
-    tuple target, a walrus, a ``match`` capture, ``global``, a parameter or local of the same name) may hold another pattern where it
-    is used, so it is dropped and its calls are left alone. Call :meth:`finish` after the visit.
+    tuple target, a walrus, a ``match`` capture, ``global``, a parameter, type parameter or local of the same name, a
+    ``type`` alias) may hold another pattern where it is used, so it is dropped and its calls are left alone. A
+    ``from m import *`` may rebind any name, so after one no pattern is known. Call :meth:`finish` after the visit.
     """
 
     def __init__(self, re_names: set[str]) -> None:
@@ -88,6 +89,7 @@ class _Patterns(cst.CSTVisitor):
         self.depth = 0
         self._bound: dict[str, int] = {}
         self._via: dict[str, tuple[str, int]] = {}  # NAME = re.compile(OTHER, flags), resolved in finish()
+        self._star = False  # a ``from m import *`` binds names this file never spells
 
     def _bind(self, target: cst.CSTNode | None, times: int = 1) -> None:
         if isinstance(target, cst.Name):
@@ -99,7 +101,7 @@ class _Patterns(cst.CSTVisitor):
             self._bind(target.value)
 
     def finish(self) -> None:
-        once = {name for name, n in self._bound.items() if n == 1}
+        once = set() if self._star else {name for name, n in self._bound.items() if n == 1}
         self.strings = {k: v for k, v in self.strings.items() if k in once}
         self.compiled = {k: v for k, v in self.compiled.items() if k in once}
         for name, (pattern_name, flags) in self._via.items():
@@ -184,6 +186,16 @@ class _Patterns(cst.CSTVisitor):
             while isinstance(name, cst.Attribute):  # import a.b binds a
                 name = name.value
             self._bind(name)
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
+        if isinstance(node.names, cst.ImportStar):
+            self._star = True
+
+    def visit_TypeAlias(self, node: cst.TypeAlias) -> None:  # type NAME = ...
+        self._bind(node.name)
+
+    def visit_TypeParam(self, node: cst.TypeParam) -> None:  # def f[NAME](), class C[*NAME], type T[**NAME] = ...
+        self._bind(node.param.name)
 
     def visit_Param(self, node: cst.Param) -> None:
         self._bind(node.name)

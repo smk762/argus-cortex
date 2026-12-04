@@ -47,6 +47,13 @@ def test_parse_env() -> None:
     assert bad == [10, 11]
 
 
+def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
+    text = 'A="abc" # prod key\nB=\'x y\'   # note\nC="a" x "b"\nD="unclosed\nE=\'a\'b\nF=""\nG="#" # c\n'
+    values, bad = settings.parse_env(text)
+    assert values == {"A": "abc", "B": "x y", "F": "", "G": "#"}
+    assert bad == [3, 4, 5]
+
+
 def test_values_are_literal_no_interpolation() -> None:
     values, _ = settings.parse_env("A=$HOME/${USER}\nB=`id`\n")
     assert values == {"A": "$HOME/${USER}", "B": "`id`"}
@@ -61,6 +68,30 @@ def test_the_environment_wins_and_blank_falls_through(suite: Path, monkeypatch: 
     assert settings.get("ARGUS_BLANK") is None and settings.get("ARGUS_BLANK", "d") == "d"
     assert settings.get("ARGUS_MISSING") is None and settings.source("ARGUS_MISSING") is None
     assert settings.environ["ARGUS_Y"] == "from-file" and "ARGUS_BLANK" not in settings.environ
+
+
+def test_get_int_reads_the_env_then_the_file_and_falls_back(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    suite.write_text("CORTEX_T_FROM_FILE=12\n", encoding="utf-8")
+    monkeypatch.setenv("CORTEX_T_FROM_ENV", " -3 ")
+    monkeypatch.setenv("CORTEX_T_BLANK", "")
+    assert settings.get_int("CORTEX_T_FROM_ENV", 5) == -3
+    assert settings.get_int("CORTEX_T_FROM_FILE", 5) == 12
+    assert settings.get_int("CORTEX_T_BLANK", 5) == 5
+    assert settings.get_int("CORTEX_T_UNSET", 5) == 5
+
+
+@pytest.mark.parametrize("bad", [SECRET, "1.5", "0x10", "ten"])
+def test_get_int_warns_on_a_bad_value_by_name_never_by_value(
+    bad: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("CORTEX_T_BAD", bad)
+    monkeypatch.setattr(settings, "_not_int", set())
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7  # warned once, not on every read
+    assert len(caplog.records) == 1
+    assert "CORTEX_T_BAD" in caplog.text
+    assert bad not in caplog.text
 
 
 def test_no_file_is_no_settings(
