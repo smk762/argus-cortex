@@ -87,7 +87,7 @@ from argus_cortex.store import (
     open_vector_store,
 )
 from argus_cortex.taxonomy import TargetCategory, TargetProfile, TargetStyle, taxonomy_schema
-from argus_cortex.timestamps import utc_now_iso
+from argus_cortex.timestamps import utc_now, utc_now_iso
 from argus_cortex.wire import (
     SchemaSync,
     VersionError,
@@ -213,5 +213,6 @@ __all__ = [
     # hashing
     "sha256_hex",
     # timestamps
+    "utc_now",
     "utc_now_iso",
 ]
