@@ -23,9 +23,25 @@ propagates.
 from __future__ import annotations
 
 from collections.abc import Callable
+from enum import StrEnum
 from typing import Any
 
-__all__ = ["admin_evict", "admin_wake"]
+__all__ = ["ModelState", "admin_evict", "admin_wake"]
+
+
+class ModelState(StrEnum):
+    """Where a resident's model is: the ``model_state`` its ``/health`` and admin replies carry.
+
+    The members are :data:`argus_cortex.gpu_wire.ResidentState`'s values, for a manager that tracks its state as an
+    enum (``state.value`` is the wire string, and a member compares equal to it).
+    """
+
+    UNLOADED = "unloaded"
+    LOADING = "loading"
+    CPU = "cpu"
+    GPU = "gpu"
+    ERROR = "error"
+
 
 ErrorHandler = Callable[[BaseException], Any]
 Errors = type[BaseException] | tuple[type[BaseException], ...]

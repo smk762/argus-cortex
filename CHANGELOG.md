@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
 - **`utc_now()`**: the current time as an aware UTC `datetime`, beside `utc_now_iso()`, for code that compares or
   subtracts times. Replaces the `utcnow()` / `_now()` copies in iris, survey, forge, mask and scout.
+- **`resident.ModelState`**: the resident contract's `model_state` as a `StrEnum` (`unloaded`, `loading`, `cpu`,
+  `gpu`, `error`), held equal to `gpu_wire.ResidentState` by a test. Replaces the `TTSState` / `State` enums in
+  argus-echo's engines and voluptas.
 
 ### Changed
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's

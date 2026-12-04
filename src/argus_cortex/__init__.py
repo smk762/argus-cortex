@@ -60,7 +60,7 @@ from argus_cortex.provenance import (
     ProvenanceKind,
     provenance_schema,
 )
-from argus_cortex.resident import admin_evict, admin_wake
+from argus_cortex.resident import ModelState, admin_evict, admin_wake
 from argus_cortex.service import DependencyCheck, ServiceHealth, install_health, service_health_schema
 from argus_cortex.store import (
     IMAGE_COLLECTION,
@@ -200,6 +200,7 @@ __all__ = [
     "install_health",
     "service_health_schema",
     # resident admin (evict / wake)
+    "ModelState",
     "admin_evict",
     "admin_wake",
     # embedding spaces (names and facts, no model loading)
