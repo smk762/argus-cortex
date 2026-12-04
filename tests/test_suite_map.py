@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "SUITE.md"
 PKG = ROOT / "src" / "argus_cortex"
 
-BUDGET = 16_000          # bytes, the whole file
-PURPOSE_WORDS = 25       # a repo row's "what it is for"
-USE_WORDS = 30           # a "Need it? Use it" row's Use cell
+BUDGET = 16_000  # bytes, the whole file
+PURPOSE_WORDS = 25  # a repo row's "what it is for"
+USE_WORDS = 30  # a "Need it? Use it" row's Use cell
 ROW = re.compile(r"^\| \*\*(?P<repo>[a-z0-9-]+)\*\* \| (?P<kind>[^|]+) \| (?P<port>[^|]+) \| (?P<purpose>.*?)(?: \|)?$")
 CITED = re.compile(r"argus_cortex(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
@@ -26,7 +26,7 @@ def _section(name: str) -> list[str]:
     lines = SUITE.read_text(encoding="utf-8").splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith(f"## {name}"))
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return lines[start + 1:end]
+    return lines[start + 1 : end]
 
 
 def _words(cell: str) -> int:
@@ -35,8 +35,10 @@ def _words(cell: str) -> int:
 
 def test_the_map_fits_its_budget() -> None:
     size = len(SUITE.read_bytes())
-    assert size <= BUDGET, (f"SUITE.md is {size} bytes (budget {BUDGET}); every agent session in the suite loads it. "
-                            "Put a repo's detail in its README and a lintable rule in argus-ci's suite rules.")
+    assert size <= BUDGET, (
+        f"SUITE.md is {size} bytes (budget {BUDGET}); every agent session in the suite loads it. "
+        "Put a repo's detail in its README and a lintable rule in argus-ci's suite rules."
+    )
 
 
 def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
@@ -44,14 +46,20 @@ def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
     assert len(rows) >= 20
     bad = [ln[:60] for ln in rows if not ROW.match(ln)]
     assert not bad, f"rows argus-ci's adr/decisions.py can't parse (| **repo** | kind | port | purpose |): {bad}"
-    long = [(m["repo"], _words(m["purpose"])) for ln in rows if (m := ROW.match(ln))
-            and _words(m["purpose"]) > PURPOSE_WORDS]
+    long = [
+        (m["repo"], _words(m["purpose"]))
+        for ln in rows
+        if (m := ROW.match(ln)) and _words(m["purpose"]) > PURPOSE_WORDS
+    ]
     assert not long, f"repo rows over {PURPOSE_WORDS} words (the detail belongs in the repo's README): {long}"
 
 
 def test_every_use_cell_routes_without_a_manual() -> None:
-    rows = [ln for ln in _section("Need it? Use it") if ln.startswith("| ") and not ln.startswith("| Need")
-            and not ln.startswith("|---")]
+    rows = [
+        ln
+        for ln in _section("Need it? Use it")
+        if ln.startswith("| ") and not ln.startswith("| Need") and not ln.startswith("|---")
+    ]
     assert len(rows) >= 20
     long = []
     for ln in rows:
@@ -85,7 +93,7 @@ def _resolves(dotted: str) -> bool:
             continue
         if (path / f"{part}.py").exists():
             path = path / f"{part}.py"
-            rest = parts[i + 1:]
+            rest = parts[i + 1 :]
             return not rest or rest[0] in _defined(ast.parse(path.read_text(encoding="utf-8")))
         init = path / "__init__.py"
         return init.exists() and part in _defined(ast.parse(init.read_text(encoding="utf-8")))

@@ -70,6 +70,27 @@ def test_the_environment_wins_and_blank_falls_through(suite: Path, monkeypatch: 
     assert settings.environ["ARGUS_Y"] == "from-file" and "ARGUS_BLANK" not in settings.environ
 
 
+def test_get_int_reads_the_env_then_the_file_and_falls_back(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    suite.write_text("CORTEX_T_FROM_FILE=12\n", encoding="utf-8")
+    monkeypatch.setenv("CORTEX_T_FROM_ENV", " -3 ")
+    monkeypatch.setenv("CORTEX_T_BLANK", "")
+    assert settings.get_int("CORTEX_T_FROM_ENV", 5) == -3
+    assert settings.get_int("CORTEX_T_FROM_FILE", 5) == 12
+    assert settings.get_int("CORTEX_T_BLANK", 5) == 5
+    assert settings.get_int("CORTEX_T_UNSET", 5) == 5
+
+
+@pytest.mark.parametrize("bad", [SECRET, "1.5", "0x10", "ten"])
+def test_get_int_warns_on_a_bad_value_by_name_never_by_value(
+    bad: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("CORTEX_T_BAD", bad)
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7
+    assert "CORTEX_T_BAD" in caplog.text
+    assert bad not in caplog.text
+
+
 def test_no_file_is_no_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

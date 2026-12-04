@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ARGUS_LENS_CORS_ORIGINS`. `render_env_example()` and `sync_env_example()` turn a service's list into its
   `.env.example`, every line commented out so a copy changes nothing, and
   `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
+- **`utc_now()`**: the current time as an aware UTC `datetime`, beside `utc_now_iso()`, for code that compares or
+  subtracts times. Replaces the `utcnow()` / `_now()` copies in iris, survey, forge, mask and scout.
+- **`resident.ModelState`**: the resident contract's `model_state` as a `StrEnum` (`unloaded`, `loading`, `cpu`,
+  `gpu`, `error`), held equal to `gpu_wire.ResidentState` by a test. Replaces the `TTSState` / `State` enums in
+  argus-echo's engines and voluptas.
+- **`clamp01()`** (`argus_cortex.numeric`): a score limited to `[0, 1]`, replacing the `_clamp01` copies in
+  argus-echo's Miso, Qwen and XTTS servers and voluptas. NaN gives `0.0`; the copies gave `1.0`, so a reference clip
+  whose SNR could not be measured ranked as the best one.
+- **`settings.get_int(name, default)`**: an integer setting, read through the suite file like `get`. A value that is
+  not an integer logs a warning naming the variable (never the value) and gives the default. Replaces the `_env_int`
+  copies in argus-echo's Whisper server and agent-composer.
 
 ### Changed
 - **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
