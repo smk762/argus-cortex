@@ -802,7 +802,7 @@ class BrokerCoordinator:
                 except Exception:  # noqa: BLE001 - a dead heartbeat must not skip the release or replace the result
                     _log.warning("GPU broker heartbeat for %s ended with an error", handle.lease_id, exc_info=True)
                 finally:
-                    await self._arelease(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
+                    await self._arelease_to_the_end(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
 
     async def _asend(self, call: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -865,7 +865,7 @@ class BrokerCoordinator:
         except BaseException as exc:  # see _acquire: never leave the request in the queue
             if status.state == "queued":
                 with contextlib.suppress(Exception):
-                    await asyncio.shield(self._arelease(client, status.lease_id, "cancelled", None, _gave_up(exc)))
+                    await self._arelease_to_the_end(client, status.lease_id, "cancelled", None, _gave_up(exc))
             raise
         return self._granted_or_raise(status)
 
@@ -905,6 +905,28 @@ class BrokerCoordinator:
                 _log.debug("GPU broker heartbeat for %s failed: %s", handle.lease_id, exc)
             except Exception:  # noqa: BLE001 - one odd reply must not end the heartbeat for the rest of the lease
                 _log.warning("GPU broker heartbeat for %s failed", handle.lease_id, exc_info=True)
+
+    async def _arelease_to_the_end(
+        self, client: Any, lease_id: str | None, outcome: ReleaseOutcome, peak_vram_mb: int | None, detail: str | None
+    ) -> None:
+        """:meth:`_arelease`, finished even if this task is cancelled again meanwhile, then that cancel re-raised.
+
+        A bare ``asyncio.shield`` is not enough: the caller's ``async with`` closes *client* as soon as the await
+        raises, which kills the shielded POST too, and an anyio cancel scope cancels every await until it exits. The
+        POST is bounded by ``request_timeout_s``.
+        """
+        release = asyncio.ensure_future(self._arelease(client, lease_id, outcome, peak_vram_mb, detail))
+        cancelled: asyncio.CancelledError | None = None
+        while not release.done():
+            try:
+                await asyncio.shield(release)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+            except Exception:  # noqa: BLE001 - the release is done; result() below raises it unless a cancel wins
+                break
+        if cancelled is not None:
+            raise cancelled
+        release.result()
 
     async def _arelease(
         self, client: Any, lease_id: str | None, outcome: ReleaseOutcome, peak_vram_mb: int | None, detail: str | None
