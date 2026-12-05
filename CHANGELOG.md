@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported by line number. The caller sees a value it does not recognise: `env_flag` and `get_int` warn, a guard
   like forge's stays on, a token fails to match. A `Setting` default or example that would parse as a bad line is
   refused.
+- **`FOO= # note` in the suite file leaves `FOO` blank.** It used to set `FOO` to `# note`: the value was stripped
+  before the comment was split off, so the space that marks ` #` as a comment was gone. `FOO=#x` is still the
+  literal `#x`.
+- **An async GPU broker lease is released even if the task is cancelled again during the release.** A second cancel
+  (a `wait_for` timeout, shutdown, or an anyio cancel scope, which cancels every await) abandoned the release POST,
+  so the broker held the VRAM until the lease's TTL ran out. The release now finishes, bounded by
+  `request_timeout_s`, before the cancel goes on; the same holds for giving up a queued request.
 
 ## [0.19.0] - 2026-12-04
 
