@@ -168,6 +168,7 @@ class Directory:
 def broker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "http://iris.test:8120/")
     monkeypatch.setenv("ARGUS_GPU_BROKER_TOKEN", TOKEN)
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "iris.test:8120")  # a LAN broker on plain http, allowed
 
 
 def test_committed_directory_schema_is_current() -> None:
@@ -209,6 +210,27 @@ def test_no_token_means_no_discovery(monkeypatch: pytest.MonkeyPatch, caplog: py
         for _ in range(3):
             assert resolve_peer("nudenet", discover=True, transport=directory.transport) is None
     assert not directory.requests and caplog.text.count("ARGUS_GPU_BROKER_TOKEN is not set") == 1
+
+
+def test_a_plain_http_directory_nobody_allowed_never_gets_the_token(
+    broker: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The token would cross the LAN in cleartext: discovery is off, said once, and the token is never logged."""
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    directory = Directory(entry())
+    with caplog.at_level("WARNING"):
+        for _ in range(3):
+            assert resolve_peer("nudenet", discover=True, transport=directory.transport) is None
+    assert not directory.requests
+    assert caplog.text.count("ARGUS_PLAIN_HTTP_KEY_HOSTS") == 1 and TOKEN not in caplog.text
+
+
+def test_an_https_directory_needs_no_allow_list(broker: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "https://iris.test:8120")
+    directory = Directory(entry())
+    assert resolve_peer("nudenet", discover=True, transport=directory.transport) is not None
+    assert directory.requests
 
 
 def test_a_found_peer_is_cached_and_the_default_fills_a_miss(broker: None) -> None:
