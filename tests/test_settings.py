@@ -50,8 +50,24 @@ def test_parse_env() -> None:
 def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
     text = 'A="abc" # prod key\nB=\'x y\'   # note\nC="a" x "b"\nD="unclosed\nE=\'a\'b\nF=""\nG="#" # c\n'
     values, bad = settings.parse_env(text)
-    assert values == {"A": "abc", "B": "x y", "F": "", "G": "#"}
+    assert values == {"A": "abc", "B": "x y", "C": '"a" x "b"', "D": '"unclosed', "E": "'a'b", "F": "", "G": "#"}
     assert bad == [3, 4, 5]
+
+
+def test_a_mistyped_quote_reaches_the_caller_as_an_unrecognised_value_not_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # argus-forge turns read-only on for any value it does not recognise: an unclosed quote must not switch it off.
+    path = tmp_path / "suite.env"
+    path.write_text('MADE_UP_GUARD="true\nMADE_UP_PORT="80\n')
+    path.chmod(0o600)
+    monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
+    with caplog.at_level("WARNING"):
+        assert settings.get("MADE_UP_GUARD") == '"true'
+        assert env_flag("MADE_UP_GUARD") is False
+        assert settings.get_int("MADE_UP_PORT", 7) == 7
+    assert "lines that are not NAME=value: 1, 2" in caplog.text
+    assert "MADE_UP_GUARD" in caplog.text and "MADE_UP_PORT" in caplog.text
 
 
 def test_values_are_literal_no_interpolation() -> None:
