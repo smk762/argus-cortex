@@ -15,7 +15,7 @@ GitHub: `smk762/<repo>`. Ports are each service's default.
 | **argus-cortex** | library | n/a | Shared foundation every Python service imports: contracts, schemas, guards, GPU leasing, moderation clients, settings, paved-road helpers and brand. |
 | **argus-quarry** | service | 8102 | Acquire public-domain and CC0 images with licence and provenance into a category-sorted raw pool. |
 | **argus-curator** | service | 8101 | Decide which images or speech clips belong in a training set, and export them ranked and split. |
-| **argus-lens** | service | 8100 (8080 standalone) | Structured, category-bucketed captions, `.txt` sidecars and XMP keywords for images. |
+| **argus-lens** | service | 8100 (8080 standalone) | Structured, category-bucketed captions (tags + prose, LLM-refined, prose claims checked against tags, OCR and pose), `.txt` sidecars and XMP keywords for images. |
 | **argus-forge** | service | 8103 | Turn a curated, captioned export into runnable LoRA training configs, and run training on a trusted host. |
 | **argus-proof** | service | 8104 | Evaluate a trained LoRA or voice fine-tune against its dataset with sample grids, scores and a pass/fail verdict. |
 | **argus-atlas** | service | 8105 | Bake georeferenced fantasy-map overlays from real terrain into GeoTIFF and PMTiles. |
@@ -57,7 +57,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml` | Keep your own idle-unload or keep-alive policy. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml`; a call to an Ollama iris serves leases `ollama:<model>` and goes to the grant's `base_url` (darkroom `expand`, lens `prose`/`refine`/`verify`) | Keep your own idle-unload or keep-alive policy, or call a GPU-backed Ollama unleased. |
 | Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rule handrolled-health; suite rule service-peer-label |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
@@ -86,7 +86,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score, dedupe, rank or split images or speech clips | **curator** `POST /export` | Re-rank or re-split a curated set yourself. |
 | Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose` | Load a pose model in your stage. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
-| Caption or keyword images | **lens** `POST /caption` | |
+| Caption or keyword images | **lens** `POST /caption` | Prompt your own VLM for training captions. |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
