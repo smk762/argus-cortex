@@ -84,7 +84,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | The training target (modality, style, category) | `argus_cortex.taxonomy` `TargetProfile` | Copy the literals. |
 | Acquire or search public-domain photos with provenance | **quarry** `GET /archives/{name}/search`, `quarry export` | Scrape inside another stage. |
 | Score, dedupe, rank or split images or speech clips | **curator** `POST /export` | Re-rank or re-split a curated set yourself. |
-| Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose` | Load a pose model in your stage. |
+| Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose`; read its replies with `argus_cortex.pose_wire` | Load a pose model, or parse pose JSON by hand. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
 | Caption or keyword images | **lens** `POST /caption` | |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |

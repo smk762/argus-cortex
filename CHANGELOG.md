@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`argus_cortex.pose_wire`: argus-puppet's body-pose wire contract** (`puppet_version` 1.4), moved from
+  argus-puppet's `models.py` unchanged, so curator, proof, lens, darkroom and mint validate puppet's replies with one
+  set of models instead of five hand parsers (argus-puppet#1). The committed `puppet-wire-schema.json` is
+  byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
+
 ### Fixed
 - **A mistyped quote in the suite file no longer switches a setting off.** In 0.19.0 a bad line (an unclosed quote,
   or text after the closing quote) was skipped, so its variable read as unset; for a guard that turns on at any value
