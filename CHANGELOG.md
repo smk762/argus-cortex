@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A mistyped quote in the suite file no longer switches a setting off.** In 0.19.0 a bad line (an unclosed quote,
+  or text after the closing quote) was skipped, so its variable read as unset; for a guard that turns on at any value
+  it does not recognise, such as argus-forge's `ARGUS_FORGE_READONLY`, `ARGUS_FORGE_READONLY="true` meant read-only
+  off. A bad line whose name is valid now sets that name to its whole value text, quotes included, and is still
+  reported by line number. The caller sees a value it does not recognise: `env_flag` and `get_int` warn, a guard
+  like forge's stays on, a token fails to match. A `Setting` default or example that would parse as a bad line is
+  refused.
+
 ## [0.19.0] - 2026-12-04
 
 ### Added

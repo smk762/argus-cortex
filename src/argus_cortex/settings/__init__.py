@@ -101,6 +101,10 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
     is the text up to the matching closing quote, which may be followed only by a `` #`` comment; anything else
     after it, or no closing quote, makes the line bad. There is no interpolation, escaping or line continuation: a
     value is literal. An unquoted value ends at `` #``. A later line wins.
+
+    A bad line whose name is valid still sets that name, to the line's whole value text, quotes included. A typo then
+    reaches the caller as a value it does not recognise, which it refuses or warns about, rather than as unset, which
+    for a protection flag or a token can mean switched off.
     """
     values: dict[str, str] = {}
     bad: list[int] = []
@@ -120,8 +124,8 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
             rest = value[close + 1 :] if close > 0 else ""
             if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
                 bad.append(number)
-                continue
-            value = value[1:close]
+            else:
+                value = value[1:close]
         else:
             value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
         values[name] = value
@@ -175,7 +179,8 @@ def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -
 
 def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
     """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
-    cannot be opened. Lines that do not parse are skipped with a warning that gives their numbers."""
+    cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
+    :func:`parse_env` for what a bad line still sets."""
     path = Path(path)
     with open(path, "rb") as handle:
         # Checked on the open descriptor, so the file that was checked is the file that is read.
@@ -189,7 +194,7 @@ def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
         raise SettingsRefused(f"{path} is not UTF-8 text") from exc
     values, bad = parse_env(text)
     if bad:
-        _warn_once(path, f"skipped lines that are not NAME=value: {', '.join(map(str, bad))}")
+        _warn_once(path, f"lines that are not NAME=value: {', '.join(map(str, bad))}")
     return values
 
 

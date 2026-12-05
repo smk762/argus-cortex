@@ -118,7 +118,10 @@ class Setting:
         for what, value in (("default", self.default), ("example", self.example)):
             # The rendered line is NAME=value unquoted: refuse a value that would not read back as itself (surrounding
             # whitespace included: get() returns the default as declared, but a value read back is stripped).
-            if value is not None and _settings.parse_env(f"{self.name}={value}")[0].get(self.name) != value:
+            if value is None:
+                continue
+            parsed, bad = _settings.parse_env(f"{self.name}={value}")
+            if bad or parsed.get(self.name) != value:
                 raise ValueError(f"{self.name}: {what} would not read back from .env.example as written")
 
     def _found(self) -> tuple[str, str, str] | None:
