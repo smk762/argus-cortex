@@ -1,4 +1,4 @@
-"""Checks behind CLAUDE.md's "Must never happen" table that belong to no single module."""
+"""Checks behind INVARIANTS.md rows that belong to no single module."""
 
 from __future__ import annotations
 
