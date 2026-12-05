@@ -24,11 +24,16 @@ these in the consuming package; this module stays domain-agnostic.
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import time
 from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
+
+from argus_cortex import settings
+from argus_cortex.net import _allowed
 
 T = TypeVar("T")
 
@@ -161,11 +166,45 @@ REMOTE_PROVIDER_URLS: dict[RemoteProvider, str | None] = {
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
+#: Suite-wide allow-list of plain-``http://`` hosts a :class:`RemoteBackend` may send credentials to, comma-separated
+#: ``host`` or ``host:port`` (as :mod:`argus_cortex.net`'s *allow_hosts*), e.g. a LAN Ollama that takes a key.
+PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
+
+_log = logging.getLogger(__name__)
+
 
 def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _plaintext_host(url: str) -> str | None:
+    """``host:port`` when *url* is plain ``http://`` to a host neither loopback nor allow-listed, else ``None``.
+
+    Credentials sent there cross the network in cleartext. The allow-list is :data:`PLAIN_HTTP_KEY_HOSTS_VAR`, read
+    through :mod:`argus_cortex.settings`.
+    """
+    parts = urlsplit(url)
+    if parts.scheme.lower() != "http":
+        return None
+    host = (parts.hostname or "").lower().rstrip(".")
+    try:
+        port = parts.port or 80
+    except ValueError:
+        return host or "?"
+    if _is_loopback(host) or _allowed(host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
+        return None
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def _checked_target(url: str) -> str:
@@ -190,7 +229,10 @@ class RemoteBackend(Backend):
     Point it at a service by ``base_url``, by ``host``/``port`` via
     :meth:`from_host`, or at a known provider via :meth:`from_provider`. An
     ``api_key`` becomes a bearer ``Authorization`` header unless one is already
-    supplied. httpx is imported lazily (``argus-cortex[remote]``); an injected
+    supplied. Credentials (that header, ``Cookie``, ``Proxy-Authorization``) are
+    never sent over plain ``http://`` to a host that is not loopback or listed in
+    :data:`PLAIN_HTTP_KEY_HOSTS_VAR`: they are dropped with a warning naming that
+    variable, so a keyless LAN host keeps working and a keyed one answers 401. httpx is imported lazily (``argus-cortex[remote]``); an injected
     ``_http`` client (tests) bypasses the import.
 
     Each call takes an optional ``base_url`` naming another server for that call
@@ -218,7 +260,21 @@ class RemoteBackend(Backend):
         self.headers = dict(headers or {})
         if api_key and not any(k.lower() == "authorization" for k in self.headers):
             self.headers["Authorization"] = f"Bearer {api_key}"
+        self._drop_plaintext_credentials()
         self._http = None  # lazily-created httpx.Client (or an injected fake)
+
+    def _drop_plaintext_credentials(self) -> None:
+        credentials = [k for k in self.headers if k.lower() in _CREDENTIAL_HEADERS]
+        target = _plaintext_host(self.base_url) if credentials and self.base_url else None
+        if target is None:
+            return
+        for name in credentials:
+            del self.headers[name]
+        _log.warning(
+            "RemoteBackend: not sending credentials to %s over plain http; use https, or add the host to %s",
+            target,
+            PLAIN_HTTP_KEY_HOSTS_VAR,
+        )
 
     @classmethod
     def from_host(cls, host: str, port: int, *, scheme: str = "http", **kwargs: object) -> RemoteBackend:

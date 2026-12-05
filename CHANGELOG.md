@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **`RemoteBackend` no longer sends its key over plain `http://` to a host nobody allowed** (#287). An `api_key`
+  (or an `Authorization`, `Cookie` or `Proxy-Authorization` header) aimed at an `http://` URL whose host is not
+  loopback is dropped, with a warning that names the host and the variable to set, never the key. **Upgrading:** a
+  LAN model server that takes a key over plain http (a keyed Ollama or llama.cpp by IP) needs its `host` or
+  `host:port` in the new suite-wide `ARGUS_PLAIN_HTTP_KEY_HOSTS` (comma-separated, read through `settings`, the same
+  form as `net`'s allow-list), or it answers 401. `https://`, loopback and keyless hosts are unchanged.
 - **A mistyped quote in the suite file no longer switches a setting off.** In 0.19.0 a bad line (an unclosed quote,
   or text after the closing quote) was skipped, so its variable read as unset; for a guard that turns on at any value
   it does not recognise, such as argus-forge's `ARGUS_FORGE_READONLY`, `ARGUS_FORGE_READONLY="true` meant read-only
