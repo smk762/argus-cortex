@@ -70,6 +70,13 @@ def test_a_mistyped_quote_reaches_the_caller_as_an_unrecognised_value_not_unset(
     assert "MADE_UP_GUARD" in caplog.text and "MADE_UP_PORT" in caplog.text
 
 
+def test_a_blank_value_with_a_comment_is_blank_not_the_comment() -> None:
+    # "FOO= # optional" leaves FOO blank with a note; a "#" right after "=" is part of the value.
+    values, bad = settings.parse_env("A= # optional\nB=\t  # note\nC=#literal\nD=  x # c\n")
+    assert values == {"A": "", "B": "", "C": "#literal", "D": "x"}
+    assert bad == []
+
+
 def test_values_are_literal_no_interpolation() -> None:
     values, _ = settings.parse_env("A=$HOME/${USER}\nB=`id`\n")
     assert values == {"A": "$HOME/${USER}", "B": "`id`"}
