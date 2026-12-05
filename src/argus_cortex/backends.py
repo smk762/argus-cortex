@@ -24,7 +24,6 @@ these in the consuming package; this module stays domain-agnostic.
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import time
 from collections.abc import Callable
@@ -32,8 +31,8 @@ from enum import StrEnum
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
-from argus_cortex import settings
-from argus_cortex.net import _allowed
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
+from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
 T = TypeVar("T")
 
@@ -166,9 +165,6 @@ REMOTE_PROVIDER_URLS: dict[RemoteProvider, str | None] = {
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
-#: Suite-wide allow-list of plain-``http://`` hosts a :class:`RemoteBackend` may send credentials to, comma-separated
-#: ``host`` or ``host:port`` (as :mod:`argus_cortex.net`'s *allow_hosts*), e.g. a LAN Ollama that takes a key.
-PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
 
 _log = logging.getLogger(__name__)
 
@@ -177,34 +173,6 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _plaintext_host(url: str) -> str | None:
-    """``host:port`` when *url* is plain ``http://`` to a host neither loopback nor allow-listed, else ``None``.
-
-    Credentials sent there cross the network in cleartext. The allow-list is :data:`PLAIN_HTTP_KEY_HOSTS_VAR`, read
-    through :mod:`argus_cortex.settings`.
-    """
-    parts = urlsplit(url)
-    if parts.scheme.lower() != "http":
-        return None
-    host = (parts.hostname or "").lower().rstrip(".")
-    try:
-        port = parts.port or 80
-    except ValueError:
-        return host or "?"
-    if _is_loopback(host) or _allowed(host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
-        return None
-    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def _checked_target(url: str) -> str:

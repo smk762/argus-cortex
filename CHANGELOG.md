@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **The GPU broker client and peer discovery no longer send tokens over plain `http://` to a host nobody allowed**
+  (#289), the rule #287 gave `RemoteBackend`. With an `http://` `ARGUS_GPU_BROKER_URL` whose host is neither
+  loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`: a broker token is never sent and the broker counts as unreachable,
+  so leases come from `ARGUS_GPU_BROKER_FALLBACK`; without a broker token, registrations go without the service's
+  admin token (`X-Argus-Admin-Token`, which opens its `/admin/*` routes), so the broker can't unload its models; and
+  peer discovery is off. Each says so once in a warning naming the variable, never a token. The shared check is
+  `net.plaintext_credential_host` (with `net.PLAIN_HTTP_KEY_HOSTS_VAR`). **Upgrading:** a broker on plain http needs
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS=<GPU_HOST>:8120` in the suite file, or iris served over https, before services bump.
 - **`RemoteBackend` no longer sends its key over plain `http://` to a host nobody allowed** (#287). An `api_key`
   (or an `Authorization`, `Cookie` or `Proxy-Authorization` header) aimed at an `http://` URL whose host is not
   loopback is dropped, with a warning that names the host and the variable to set, never the key. **Upgrading:** a

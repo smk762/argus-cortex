@@ -56,6 +56,7 @@ from argus_cortex.gpu_wire import (
     ReleaseOutcome,
     TenantManifest,
 )
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 from argus_cortex.wire import VersionError
 
 if TYPE_CHECKING:
@@ -236,6 +237,25 @@ class BrokerCoordinator:
         self.min_poll_s = min_poll_s
         self.request_timeout_s = request_timeout_s
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # A token over plain http to a host nobody allowed: never sent. With a broker token the broker counts as
+        # unreachable (every lease falls back); with only an admin token, registrations go without it.
+        plaintext = plaintext_credential_host(self.url) if token or admin_token else None
+        self._plaintext_refused = plaintext if token else None
+        if plaintext and not token:
+            _log.warning(
+                "GPU broker at %s is plain http: registering without this service's admin token, so the broker can't "
+                "unload its models; use https, or add the host to %s",
+                plaintext,
+                PLAIN_HTTP_KEY_HOSTS_VAR,
+            )
+            admin_token = None
+        elif plaintext:
+            _log.warning(
+                "GPU broker at %s is plain http: not sending ARGUS_GPU_BROKER_TOKEN, leases use the fallback "
+                "coordinator; use https, or add the host to %s",
+                plaintext,
+                PLAIN_HTTP_KEY_HOSTS_VAR,
+            )
         self._transport = transport
         self._async_transport = async_transport
         self._registered_at: float | None = None  # time.monotonic() of the last POST /tenants; None: post it next
@@ -626,7 +646,12 @@ class BrokerCoordinator:
                     lease_id = handle.lease_id
                 self._release(client, lease_id, outcome, handle.peak_vram_mb, detail)
 
+    def _refuse_plaintext(self) -> None:
+        if self._plaintext_refused:
+            raise _Unreachable(f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}")
+
     def _send(self, call: Any, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_plaintext()
         try:
             return call(*args, **kwargs)
         except self._transport_errors() as exc:
@@ -805,6 +830,7 @@ class BrokerCoordinator:
                     await self._arelease_to_the_end(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
 
     async def _asend(self, call: Any, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_plaintext()
         try:
             return await call(*args, **kwargs)
         except self._transport_errors() as exc:

@@ -104,6 +104,12 @@ MANIFEST = TenantManifest.model_validate(
 )
 
 
+@pytest.fixture(autouse=True)
+def _lan_broker_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The test brokers are plain-http LAN hosts, allowed as a deployment would; the plaintext tests clear it."""
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "iris:8120,broker.test")
+
+
 def _coordinator(broker: FakeBroker, **kwargs: Any) -> BrokerCoordinator:
     transport = httpx.MockTransport(broker)
     options = {
@@ -906,6 +912,79 @@ def test_lease_time_registration_carries_the_headers_too() -> None:
     coordinator = _coordinator(broker, tenant="argus-lens", manifest=LENS, admin_token="adm1n", container_id=CID)
     with coordinator.lease(caller="x", min_vram_mb=0):
         pass
+    assert broker.tenant_headers[0]["x-argus-admin-token"] == "adm1n"
+
+
+@pytest.mark.parametrize("url", ["http://iris:8120", "http://203.0.113.9:8120"])
+async def test_a_broker_token_is_never_sent_over_plain_http_to_a_host_nobody_allowed(
+    url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Counted as unreachable: every lease falls back, and nothing (so no token) reaches the broker."""
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    broker = FakeBroker()
+    transport = httpx.MockTransport(broker)
+    with caplog.at_level("WARNING"):
+        coordinator = BrokerCoordinator(
+            url,
+            tenant="argus-lens",
+            token="br0ker-secret",
+            manifest=LENS,
+            admin_token="adm1n",
+            transport=transport,
+            async_transport=transport,
+            fallback=NullCoordinator(),
+            detect_container=False,
+        )
+        assert coordinator.register() is False
+        with coordinator.lease(caller="x", min_vram_mb=1) as handle:
+            assert handle.via == "fallback"
+        async with coordinator.alease(caller="x", min_vram_mb=1) as handle:
+            assert handle.via == "fallback"
+        assert coordinator.unregister() is False
+    assert not broker.requests and not broker.tenants and not broker.deletes
+    assert "ARGUS_PLAIN_HTTP_KEY_HOSTS" in caplog.text
+    assert "br0ker-secret" not in caplog.text and "adm1n" not in caplog.text
+
+
+def test_an_admin_token_is_not_sent_over_plain_http_but_registration_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without a broker token the broker still works; only the admin token, which opens /admin/*, stays home."""
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    broker = FakeBroker()
+    with caplog.at_level("WARNING"):
+        coordinator = _coordinator(broker, tenant="argus-lens", manifest=LENS, admin_token="adm1n", container_id=CID)
+        assert coordinator.register() is True
+        with coordinator.lease(caller="x", min_vram_mb=0) as handle:
+            assert handle.via == "broker"
+    assert all("x-argus-admin-token" not in h for h in broker.tenant_headers)
+    assert broker.tenant_headers[0]["x-argus-container-id"] == CID
+    assert "ARGUS_PLAIN_HTTP_KEY_HOSTS" in caplog.text and "adm1n" not in caplog.text
+
+
+@pytest.mark.parametrize(("url", "allow"), [("http://127.0.0.1:8120", ""), ("http://iris:8120", "iris:8120")])
+def test_loopback_and_allow_listed_brokers_get_their_tokens(url: str, allow: str, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", allow)
+    seen: list[httpx.Request] = []
+    broker = FakeBroker()
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return broker(request)
+
+    transport = httpx.MockTransport(record)
+    coordinator = BrokerCoordinator(
+        url,
+        tenant="argus-lens",
+        token="tok",
+        manifest=LENS,
+        admin_token="adm1n",
+        transport=transport,
+        detect_container=False,
+    )
+    with coordinator.lease(caller="x", min_vram_mb=0) as handle:
+        assert handle.via == "broker"
+    assert seen and all(r.headers["authorization"] == "Bearer tok" for r in seen)
     assert broker.tenant_headers[0]["x-argus-admin-token"] == "adm1n"
 
 
