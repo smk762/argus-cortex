@@ -118,7 +118,7 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
         if not sep or not _NAME.fullmatch(name) or "\x00" in value:
             bad.append(number)
             continue
-        value = value.strip()
+        unstripped, value = value, value.strip()
         if value[:1] in ("'", '"'):
             close = value.find(value[0], 1)
             rest = value[close + 1 :] if close > 0 else ""
@@ -127,7 +127,8 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
             else:
                 value = value[1:close]
         else:
-            value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
+            # Split before stripping, so the space in "FOO= # note" still marks a comment and FOO is blank.
+            value = re.split(r"\s+#", unstripped, maxsplit=1)[0].strip()
         values[name] = value
     return values, bad
 
