@@ -634,6 +634,37 @@ async def test_async_cancel_while_queued_gives_the_place_up() -> None:
     assert broker.releases["L1"]["outcome"] == "cancelled"
 
 
+async def test_async_release_survives_a_second_cancel() -> None:
+    """A cancel landing while the release POST is in flight (a wait_for timeout, shutdown) must not abandon it:
+    the broker would hold the VRAM until the lease's TTL ran out."""
+    broker = FakeBroker()
+    releasing = asyncio.Event()
+
+    async def slow_release(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/release"):
+            releasing.set()
+            await asyncio.sleep(0.1)
+        return broker(request)
+
+    coordinator = _coordinator(broker)
+    coordinator._async_transport = httpx.MockTransport(slow_release)
+    held = asyncio.Event()
+
+    async def take() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            held.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(take())
+    await held.wait()
+    task.cancel()
+    await releasing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
 async def test_async_heartbeat_sets_should_yield() -> None:
     broker = FakeBroker(ttl_s=0.06, yield_after_beats=1)
     async with _coordinator(broker, ttl_s=0.06).alease(caller="x", min_vram_mb=1) as handle:
