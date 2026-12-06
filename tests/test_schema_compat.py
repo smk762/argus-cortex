@@ -121,8 +121,9 @@ NO_DEFAULT = "(no default)"
 
 def _objects(node: Any, path: str) -> Any:  # noqa: ANN401
     """Every ``(path, schema)`` under *node* that has ``properties``: models in ``$defs`` (or draft-07
-    ``definitions``) at the path ``Model``, the root at ``$``, and inline objects inside properties, ``items``,
-    ``additionalProperties`` and ``anyOf``/``allOf``/``oneOf`` at a path below their parent."""
+    ``definitions``) at the path ``Model``, the root at ``$``, and inline objects inside properties, ``items``
+    (one schema, or draft-07's list of positions), ``prefixItems``, ``additionalProperties``, ``dependentSchemas``,
+    ``anyOf``/``allOf``/``oneOf``, ``not`` and ``if``/``then``/``else`` at a path below their parent."""
     if not isinstance(node, dict):
         return
     if "properties" in node:
@@ -132,8 +133,19 @@ def _objects(node: Any, path: str) -> Any:  # noqa: ANN401
             yield from _objects(sub, name)
     for name, sub in node.get("properties", {}).items():
         yield from _objects(sub, f"{path}.{name}")
-    for key in ("items", "additionalProperties"):
-        yield from _objects(node.get(key), f"{path}[]" if key == "items" else f"{path}{{*}}")
+    for name, sub in node.get("dependentSchemas", {}).items():
+        yield from _objects(sub, f"{path}<if {name}>")
+    items = node.get("items")
+    if isinstance(items, list):  # draft-07 tuple validation: one schema per position
+        for i, sub in enumerate(items):
+            yield from _objects(sub, f"{path}[{i}]")
+    else:
+        yield from _objects(items, f"{path}[]")
+    for i, sub in enumerate(node.get("prefixItems", [])):
+        yield from _objects(sub, f"{path}[{i}]")
+    yield from _objects(node.get("additionalProperties"), f"{path}{{*}}")
+    for key in ("not", "if", "then", "else"):
+        yield from _objects(node.get(key), f"{path}<{key}>")
     for key in ("anyOf", "allOf", "oneOf"):
         for i, sub in enumerate(node.get(key, [])):
             yield from _objects(sub, f"{path}<{key}{i}>")
@@ -429,3 +441,39 @@ def test_wire_versions_are_found_inside_inline_objects_and_draft_07_definitions(
     assert wire_majors(schema) == {"2"}
     moved = {**schema, "properties": {**schema["properties"], "meta": obj({"schema_version": {**v, "default": "2.2"}})}}
     assert version_moves(schema, moved, "v0.8.0", "0.8.1")[0].startswith("$.meta.schema_version: 2.1 -> 2.2")
+
+
+def test_wire_versions_are_found_in_tuple_positions_and_conditional_subschemas() -> None:
+    v = {"type": "string", "default": "3.0"}
+    schema = {
+        "properties": {
+            "pair": {"type": "array", "prefixItems": [{"type": "integer"}, obj({"p_version": v})]},
+            "old_pair": {"type": "array", "items": [obj({"t_version": v})]},
+            "cond": {"if": obj({"i_version": v}), "then": obj({"th_version": v}), "else": obj({"e_version": v})},
+            "neg": {"not": obj({"n_version": v})},
+            "dep": {"dependentSchemas": {"x": obj({"d_version": v})}},
+        },
+    }
+    assert wire_versions(schema) == {
+        "$.pair[1].p_version": "3.0",
+        "$.old_pair[0].t_version": "3.0",
+        "$.cond<if>.i_version": "3.0",
+        "$.cond<then>.th_version": "3.0",
+        "$.cond<else>.e_version": "3.0",
+        "$.neg<not>.n_version": "3.0",
+        "$.dep<if x>.d_version": "3.0",
+    }
+
+
+def test_a_pydantic_tuple_field_is_walked() -> None:
+    from pydantic import BaseModel
+
+    class Inner(BaseModel):
+        inner_version: str = "4.0"
+
+    class Outer(BaseModel):
+        pair: tuple[int, Inner]
+
+    assert "Inner.inner_version" in wire_versions(Outer.model_json_schema())
+    inline = {"properties": {"pair": {"prefixItems": [{"type": "integer"}, Inner.model_json_schema()]}}}
+    assert wire_versions(inline) == {"$.pair[1].inner_version": "4.0"}

@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tests.** `test_schema_compat` finds `*_version` fields inside inline objects, `items`, `anyOf` and draft-07
   `definitions`, and catches one removed in a patch release; `test_suite_map` counts only real bindings
   (`obj.attr = 1` defines nothing) and fails on a table without its separator.
+- **`pose_wire.PoseAdherence.distance` and `mean_distance` must be the largest and the mean of the matched
+  distances**, not only null exactly when nothing matched (argus-puppet already computes them so).
+- **A GPU lease heartbeat survives any `ttl_s` the broker answers.** The interval, a third of the TTL, is kept within
+  0.5 s to 20 min (`MIN_BEAT_S`, `MAX_BEAT_S`): `ttl_s: Infinity` raised in `Event.wait` and ended the heartbeat
+  thread, so the broker expired a lease still in use, and a tiny one posted heartbeats in a busy loop.
+- **`BrokerCoordinator.unregister()` is True on a 404**: the broker had already forgotten the tenant, which is what
+  the goodbye asks. A 405 (a broker without the route) is still False.
+- **`settings.parse_env` accepts any whitespace after `export`**, a tab included; `export\tFOO=1` was a bad line.
+- **The release checks the wheel's version against the tag** before publishing: a tag that PEP 440 normalises
+  (`v1.0.0-rc.1`) built another version, which PyPI took, and `dispatch-stages` then waited 10 minutes for a wheel
+  that never came. The release workflow's actions are pinned by commit SHA, as CI's are.
+- `SUITE.md`: the local checkout paths are for reading a sibling's docs, never a dependency (`sibling-checkout-read`),
+  and an `argus-cortex` clone needs an `argus-core` link for the import block.
+- **Tests.** `test_schema_compat` walks draft-07 tuple `items`, `prefixItems`, `not`, `if`/`then`/`else` and
+  `dependentSchemas`; `test_suite_map` keeps a data row shaped like a separator and counts names bound by `except*`
+  and `match`; the pose_wire `oneOf` helper skips an absent optional property and fails on what it cannot check.
 - **Dependabot waits 7 days** after an action's release before proposing it (`cooldown`).
 - **`pose_wire` refuses documents its own field docs call impossible.** A path field (`PoseResult.image`,
   `ImageOutcome.image`, `PoseLibraryEntry.source_image`, `ScanRequest.path`, `PoseSetSource.path`) with a leading `/`
@@ -47,8 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confines `path` with `safe_join`; this makes every reader do so). `PoseSetItem.cluster` and `xy` are set exactly
   when the item is usable; `DistanceQuantiles` must be finite and ordered (`p01 <= p10 <= p50 <= p90`);
   `AdherenceMatch` is never both `close` and `mirrored`, a `mirrored` match carries its `mirrored_distance`, and an
-  unmatched one has none. argus-puppet already produces only documents that pass. No field changed, so
-  `puppet_version` and the schema are unchanged.
+  unmatched one has none. argus-puppet already produces only documents that pass. No field was added, removed or
+  renamed, so `puppet_version` stays 1.4, but the committed schema did change: the path fields gain a `pattern` and
+  the two sources a `oneOf`, so it is stricter than the copy puppet commits at 1.4, which argus-puppet regenerates
+  when it moves to this release. Nothing here was in a cortex release before, so there is no earlier cortex schema
+  for `test_schema_compat` to break.
 - **A GPU lease request whose first POST is lost twice is cancelled**, not left queued at the broker. `request_id`
   makes a third, non-waiting POST answer with the lease the broker queued, which is then released `cancelled` before
   the caller falls back; before, the broker could grant it later and hold VRAM until its TTL ran out.

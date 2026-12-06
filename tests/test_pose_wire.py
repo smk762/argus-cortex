@@ -226,8 +226,13 @@ def test_cluster_and_xy_are_set_exactly_when_usable() -> None:
 
 def test_quantiles_are_ordered_and_finite() -> None:
     assert DistanceQuantiles(n=4, p01=0.1, p10=0.1, p50=0.2, p90=0.3).p50 == 0.2
-    with pytest.raises(ValidationError, match="p01 <= p10"):
-        DistanceQuantiles(n=4, p01=0.1, p10=0.3, p50=0.2, p90=0.4)
+    for bad in (
+        {"p01": 0.3, "p10": 0.1, "p50": 0.2, "p90": 0.4},  # p01 > p10
+        {"p01": 0.1, "p10": 0.3, "p50": 0.2, "p90": 0.4},  # p10 > p50
+        {"p01": 0.1, "p10": 0.2, "p50": 0.5, "p90": 0.4},  # p50 > p90
+    ):
+        with pytest.raises(ValidationError, match=r"p01 <= p10 <= p50 <= p90, got \(" + str(bad["p01"])):
+            DistanceQuantiles(n=4, **bad)
     with pytest.raises(ValidationError, match="finite"):
         DistanceQuantiles(n=4, p01=0.1, p10=0.2, p50=0.3, p90=float("inf"))
 
@@ -294,6 +299,8 @@ def test_an_adherence_verdict_agrees_with_its_counts_and_matches() -> None:
         ({"distance": None}, "null exactly when nothing matched"),
         (dict(empty, distance=0.3), "null exactly when nothing matched"),
         ({"threshold": 0.05}, "close disagrees with distance"),
+        ({"distance": 0.05}, "not the largest matched distance"),
+        ({"mean_distance": 0.2}, "not the mean matched distance"),
     ):
         with pytest.raises(ValidationError, match=why):
             PoseAdherence.model_validate(_adherence() | bad)
@@ -307,16 +314,51 @@ def test_mirrored_agrees_with_the_threshold() -> None:
     missed = doc | {"matches": [held_flipped | {"close": False, "mirrored": False}, doc["matches"][1]]}
     with pytest.raises(ValidationError, match="mirrored disagrees"):
         PoseAdherence.model_validate(missed)
+    # close is the as-posed distance (0.5) against the threshold, so it stays False while the mirror image holds.
+    # A mirror image that is not within the threshold either is not mirrored.
+    too_far = held_flipped | {"mirrored_distance": 0.3, "close": False, "mirrored": True}
+    with pytest.raises(ValidationError, match="mirrored disagrees"):
+        PoseAdherence.model_validate(doc | {"matches": [too_far, doc["matches"][1]]})
+
+
+def test_distance_and_mean_distance_summarise_the_matched_distances() -> None:
+    second = {"target": 1, "output": 1, "distance": 0.2, "shared_joints": 12, "close": True}
+    doc = _adherence(output_people=2, comparable=2, matched=2, close=2, distance=0.2, mean_distance=0.15)
+    doc["matches"] = [doc["matches"][0], second]
+    assert PoseAdherence.model_validate(doc).mean_distance == 0.15
+    for bad in ({"distance": 0.1}, {"mean_distance": 0.2}, {"distance": 0.1, "mean_distance": 0.3}):
+        with pytest.raises(ValidationError, match="matched distance"):
+            PoseAdherence.model_validate(doc | bad)
+
+
+_JSON_TYPES = {"array": list, "string": str, "object": dict, "boolean": bool, "null": type(None)}
 
 
 def _one_of_matches(schema: dict, doc: dict) -> int:
-    """How many of PoseSetSource's oneOf branches *doc* satisfies (only the keywords those branches use)."""
-    types = {"array": list, "string": str}
-    return sum(
-        all(k in doc for k in b["required"])
-        and all(isinstance(doc.get(k), types[v["type"]]) for k, v in b["properties"].items())
-        for b in schema["oneOf"]
-    )
+    """How many of *schema*'s oneOf branches *doc* satisfies. It reads ``required`` and each property's ``type``,
+    and fails on any other keyword or type, so a schema change cannot quietly turn a branch into a match."""
+
+    def holds(branch: dict) -> bool:
+        assert set(branch) <= {"required", "properties"}, f"_one_of_matches cannot check {sorted(branch)}"
+        if not all(k in doc for k in branch.get("required", [])):
+            return False
+        for k, v in branch.get("properties", {}).items():
+            assert set(v) == {"type"} and v["type"] in _JSON_TYPES, f"_one_of_matches cannot check {k}: {v}"
+            if k in doc and not isinstance(doc[k], _JSON_TYPES[v["type"]]):  # an absent optional property passes
+                return False
+        return True
+
+    return sum(holds(b) for b in schema["oneOf"])
+
+
+def test_one_of_matches_skips_an_absent_optional_property_and_refuses_what_it_cannot_check() -> None:
+    branch = {"required": ["a"], "properties": {"a": {"type": "string"}, "b": {"type": "array"}}}
+    assert _one_of_matches({"oneOf": [branch]}, {"a": "x"}) == 1
+    assert _one_of_matches({"oneOf": [branch]}, {"a": "x", "b": "not a list"}) == 0
+    with pytest.raises(AssertionError, match="cannot check"):
+        _one_of_matches({"oneOf": [{"properties": {"n": {"type": "integer"}}}]}, {"n": 1})
+    with pytest.raises(AssertionError, match="cannot check"):
+        _one_of_matches({"oneOf": [{"required": ["a"], "minProperties": 1}]}, {"a": 1})
 
 
 @pytest.mark.parametrize(

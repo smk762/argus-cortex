@@ -110,6 +110,12 @@ def _lan_broker_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "iris:8120,broker.test")
 
 
+@pytest.fixture(autouse=True)
+def _fast_heartbeats(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The heartbeat tests run on TTLs of tens of milliseconds, below the floor a real lease beats at."""
+    monkeypatch.setattr(gpu_broker, "MIN_BEAT_S", 0.005)
+
+
 def _coordinator(broker: FakeBroker, **kwargs: Any) -> BrokerCoordinator:
     transport = httpx.MockTransport(broker)
     options = {
@@ -1079,6 +1085,33 @@ def test_bad_container_id_is_refused() -> None:
         _coordinator(FakeBroker(), container_id="argus-lens")
 
 
+def test_the_heartbeat_interval_stays_bounded_whatever_ttl_the_broker_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "MIN_BEAT_S", 0.5)
+    interval = gpu_broker._beat_interval
+    assert interval(60.0) == 20.0
+    assert interval(float("inf")) == interval(float("nan")) == interval(1e12) == gpu_broker.MAX_BEAT_S
+    assert interval(1e-9) == 0.5
+
+
+def test_a_heartbeat_reply_with_an_infinite_ttl_does_not_end_the_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "MAX_BEAT_S", 0.02)
+    broker = FakeBroker(ttl_s=0.06)
+    coordinator = _coordinator(broker, ttl_s=0.06)
+    real = coordinator._beat
+
+    def infinite_ttl(*args: Any, **kwargs: Any) -> Any:
+        reply = real(*args, **kwargs)
+        return None if reply is None else reply.model_copy(update={"ttl_s": float("inf")})
+
+    monkeypatch.setattr(coordinator, "_beat", infinite_ttl)
+    with coordinator.lease(caller="x", min_vram_mb=1):
+        for _ in range(200):
+            if len(broker.beats) >= 3:
+                break
+            time.sleep(0.005)
+    assert len(broker.beats) >= 3
+
+
 def test_unregister_deletes_the_tenant() -> None:
     broker = FakeBroker()
     coordinator = _coordinator(broker, manifest=MANIFEST, container_id=CID, admin_token="adm1n")
@@ -1087,7 +1120,9 @@ def test_unregister_deletes_the_tenant() -> None:
     assert path == "argus-darkroom"
     assert headers["x-argus-container-id"] == CID
     assert "x-argus-admin-token" not in headers
-    assert _coordinator(FakeBroker(status_code=404), manifest=MANIFEST).unregister() is False
+    assert _coordinator(FakeBroker(status_code=404), manifest=MANIFEST).unregister() is True  # already gone
+    assert _coordinator(FakeBroker(status_code=405), manifest=MANIFEST).unregister() is False  # no such route
+    assert _coordinator(FakeBroker(status_code=403), manifest=MANIFEST).unregister() is False
     assert _coordinator(FakeBroker(down=True), manifest=MANIFEST).unregister() is False
 
 
