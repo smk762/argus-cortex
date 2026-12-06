@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
+  service package (`no-sibling-argus-packages`: a library imports no service) and keeps
+  `argus_cortex.server` off the library modules (`entrypoints-on-top`). `make imports` runs them.
+  CI calls argus-ci's `import-contracts.yml@v1`. NudeNet stays on the ruff `TID251` ban.
 - **`argus_cortex.pose_wire`: argus-puppet's body-pose wire contract** (`puppet_version` 1.4), moved from
   argus-puppet's `models.py` unchanged, so curator, proof, lens, darkroom and mint validate puppet's replies with one
   set of models instead of five hand parsers (argus-puppet#1). The committed `puppet-wire-schema.json` is
