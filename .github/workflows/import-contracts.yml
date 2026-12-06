@@ -20,4 +20,4 @@ jobs:
     # and server stays off the library modules (entrypoints-on-top).
     # Its own workflow, same call as the jobs in ci.yml. A missing reusable workflow then
     # fails this file only, and lint, tests and suite rules still run.
-    uses: smk762/argus-ci/.github/workflows/import-contracts.yml@v1
+    uses: smk762/argus-ci/.github/workflows/import-contracts.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
