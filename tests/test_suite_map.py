@@ -50,7 +50,7 @@ def _table_rows(section: str, text: str | None = None) -> list[str]:
     assert len(rows) >= 2 and separator.fullmatch(rows[1]), (
         f"the {section!r} table needs a header row then a |---| separator, so no data row is mistaken for either"
     )
-    return [ln for ln in rows[2:] if not separator.fullmatch(ln)]
+    return rows[2:]
 
 
 def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
@@ -122,8 +122,14 @@ def _defined(tree: ast.Module) -> set[str]:
                     names |= _targets(item.optional_vars)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update((a.asname or a.name).split(".")[0] for a in node.names)
-        if isinstance(node, ast.Try):
+        if isinstance(node, (ast.Try, ast.TryStar)):
             names.update(h.name for h in node.handlers if h.name)
+        if isinstance(node, ast.Match):
+            for case in node.cases:
+                for p in ast.walk(case.pattern):
+                    bound = p.rest if isinstance(p, ast.MatchMapping) else getattr(p, "name", None)
+                    if bound:
+                        names.add(bound)
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             for child in ast.iter_child_nodes(node):
                 if not isinstance(child, ast.stmt):
@@ -173,6 +179,23 @@ def test_a_malformed_repo_row_is_still_checked() -> None:
     text = "## Repos\n\n| Repo | Kind | Port | What it is for |\n|---|---|---|---|\n| argus-x | lib | n/a | Plain. |\n"
     assert _table_rows("Repos", text) == ["| argus-x | lib | n/a | Plain. |"]
     assert not ROW.match(_table_rows("Repos", text)[0])
+
+
+def test_a_separator_shaped_data_row_is_still_a_row() -> None:
+    text = "## Repos\n\n| Repo | Kind |\n|---|---|\n| --- | --- |\n| argus-x | lib |\n"
+    assert _table_rows("Repos", text) == ["| --- | --- |", "| argus-x | lib |"]
+
+
+def test_names_bound_by_except_star_and_match_count_as_defined() -> None:
+    src = (
+        "try:\n    pass\nexcept* ValueError as group:\n    pass\n"
+        "match cfg:\n    case {'a': first, **others}:\n        pass\n"
+        "    case [head, *tail]:\n        pass\n    case Point(x=px) | Point(y=px):\n        pass\n"
+        "    case _:\n        pass\n"
+    )
+    names = _defined(ast.parse(src))
+    assert {"group", "first", "others", "head", "tail", "px"} <= names
+    assert "_" not in names
 
 
 def test_an_attribute_or_subscript_target_binds_nothing() -> None:

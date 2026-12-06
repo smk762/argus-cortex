@@ -128,10 +128,15 @@ stay `proposed` until a person accepts. An accepted ADR is never edited: superse
 ## Local checkouts
 
 The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, with two exceptions:
-- cortex is `../argus-core`;
+- cortex is `../argus-core`, the path the import block below reads. A clone named after the repo, `argus-cortex`,
+  needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
 
 Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
+
+These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
+dependency: no code, test, build or CI step reads another repo's checkout. Code reaches a sibling over HTTP, a
+versioned wire schema or a published library (suite rule `sibling-checkout-read`).
 
 ## The import block (every repo's CLAUDE.md)
 

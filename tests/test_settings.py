@@ -47,6 +47,12 @@ def test_parse_env() -> None:
     assert bad == [10, 11]
 
 
+def test_export_may_be_followed_by_any_whitespace() -> None:
+    values, bad = settings.parse_env("export\tA=1\nexport  B=2\n export \t C=3\nexportD=4\nE=export F\n")
+    assert values == {"A": "1", "B": "2", "C": "3", "exportD": "4", "E": "export F"}
+    assert bad == []
+
+
 def test_a_nul_in_a_value_still_sets_the_name_to_a_value_nothing_accepts() -> None:
     # Unset can mean switched off for a protection flag, so a corrupted line still overrides the earlier one.
     values, bad = settings.parse_env("GUARD=on\nGUARD=tr\x00ue\nTOKEN='ab\x00c'\n")

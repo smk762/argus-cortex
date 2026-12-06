@@ -88,6 +88,7 @@ _NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + EN
 
 
 _TRAILING_COMMENT = re.compile(r"\s+#.*")
+_EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab included)
 
 
 class SettingsRefused(ValueError):
@@ -113,7 +114,7 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        line = line.removeprefix("export ").lstrip()
+        line = _EXPORT.sub("", line, count=1)
         name, sep, value = line.partition("=")
         name = name.strip()
         if not sep or not _NAME.fullmatch(name):

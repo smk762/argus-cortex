@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import re
 import threading
 import time
@@ -68,6 +69,10 @@ DEFAULT_POLL_WAIT_S = 20.0
 DEFAULT_MIN_POLL_S = 0.5
 DEFAULT_REQUEST_TIMEOUT_S = 10.0
 DEFAULT_TTL_S = 60.0
+# A heartbeat goes every third of the lease's TTL, kept within these bounds whatever ttl_s the broker answers: the
+# longest TTL a lease may ask for is 3600 s, and a TTL far below a second would beat in a busy loop.
+MIN_BEAT_S = 0.5
+MAX_BEAT_S = 1200.0
 # The broker keeps tenants in memory, so the manifest is posted again this often (and at once after the broker was
 # unreachable or forgot a lease): a restarted broker would otherwise never learn it from a long-lived client.
 REREGISTER_S = 300.0
@@ -173,6 +178,16 @@ def _heartbeat_body(handle: GpuLease) -> dict[str, Any]:
         )
         beat = Heartbeat(peak_vram_mb=handle.peak_vram_mb)
     return beat.model_dump(mode="json")
+
+
+def _beat_interval(ttl_s: float) -> float:
+    """A third of the lease's TTL, the broker's ``ttl_s`` included, kept within [:data:`MIN_BEAT_S`,
+    :data:`MAX_BEAT_S`]: a TTL of ``inf`` or NaN (``threading.Event.wait`` raises on ``inf``) or a huge one still beats,
+    and a tiny one does not post heartbeats in a busy loop."""
+    third = ttl_s / 3
+    if not math.isfinite(third) or third > MAX_BEAT_S:
+        return MAX_BEAT_S
+    return max(third, MIN_BEAT_S)
 
 
 class _Ending:
@@ -406,7 +421,7 @@ class BrokerCoordinator:
     def _after_beat(self, reply: HeartbeatReply | None, handle: GpuLease, lost: list[bool]) -> float:
         """Apply a heartbeat reply to the handle; return the next interval."""
         if reply is None:
-            return self.ttl_s / 3
+            return _beat_interval(self.ttl_s)
         if reply.yield_requested and not handle.should_yield():
             _log.info("GPU broker asks lease %s to yield: %s", handle.lease_id, reply.reason or "higher priority work")
             handle._yield.set()
@@ -415,7 +430,7 @@ class BrokerCoordinator:
                 "GPU broker reports lease %s %s (%s); the work continues", handle.lease_id, reply.state, reply.reason
             )
             lost[0] = True
-        return reply.ttl_s / 3
+        return _beat_interval(reply.ttl_s)
 
     # --- registration --------------------------------------------------------------------------------------------
 
@@ -472,13 +487,17 @@ class BrokerCoordinator:
 
     def _note_unregistered(self, code: int) -> bool:
         self._forget_registration()
-        if code < 400 or code in (404, 405):  # 404/405: already gone, or a broker without the route
-            return code < 400
+        if code < 400 or code == 404:  # 404: the broker had already forgotten the tenant, which is what we asked
+            return True
+        if code == 405:  # a broker without the route: nothing to undo, and nothing acknowledged
+            return False
         _log.warning("GPU broker refused to unregister tenant %s (%d)", self.tenant, code)
         return False
 
     def unregister(self) -> bool:
-        """Tell the broker this process is going away (``DELETE /tenants/{tenant}``). True when it acknowledged."""
+        """Tell the broker this process is going away (``DELETE /tenants/{tenant}``). True when it acknowledged, or
+        answered 404 because it had already forgotten the tenant; False otherwise (a broker without the route
+        answers 405, which is not warned about)."""
         if self._registration() is None:
             return False
         try:
@@ -759,7 +778,7 @@ class BrokerCoordinator:
     ) -> None:
         httpx = _httpx()
         lost = [False]
-        interval = ttl_s / 3
+        interval = _beat_interval(ttl_s)
         with httpx.Client(transport=self._transport, timeout=self.request_timeout_s, **self._client_kwargs()) as client:
             while not stop.wait(interval):
                 try:
@@ -957,7 +976,7 @@ class BrokerCoordinator:
 
     async def _aheartbeat_loop(self, client: Any, req: LeaseRequest, handle: GpuLease, ttl_s: float) -> None:
         lost = [False]
-        interval = ttl_s / 3
+        interval = _beat_interval(ttl_s)
         while True:
             await asyncio.sleep(interval)
             try:

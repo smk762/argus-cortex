@@ -951,6 +951,13 @@ class PoseAdherence(_Versioned):
             raise ValueError("adheres means at least one comparable target person and every one of them close")
         if (self.distance is None) != (self.matched == 0) or (self.mean_distance is None) != (self.matched == 0):
             raise ValueError("distance and mean_distance are null exactly when nothing matched")
+        if found:
+            dists = [m.distance for m in found if m.distance is not None]
+            if not math.isclose(self.distance or 0.0, max(dists), rel_tol=1e-9, abs_tol=1e-12):
+                raise ValueError(f"distance {self.distance} is not the largest matched distance, {max(dists)}")
+            mean = sum(dists) / len(dists)
+            if not math.isclose(self.mean_distance or 0.0, mean, rel_tol=1e-9, abs_tol=1e-12):
+                raise ValueError(f"mean_distance {self.mean_distance} is not the mean matched distance, {mean}")
         for m in found:  # AdherenceMatch keeps distance set exactly when output is
             if m.close != (m.distance is not None and m.distance < self.threshold):
                 raise ValueError(f"target {m.target}: close disagrees with distance against the threshold")
