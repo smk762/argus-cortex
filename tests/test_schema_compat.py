@@ -4,7 +4,8 @@ Each committed ``*-schema.json`` is compared with the same file at the latest ``
 difference passes only when the release is a major one: the newest version heading in CHANGELOG.md
 (the release being prepared) has a higher major than the tag. A schema that carries a ``*_version``
 field (the GPU wire models) must also move that wire major, because that is what ``check_version``
-refuses downstream.
+refuses downstream. Moving a ``*_version`` at all (a new minor: a widened field, a new one) needs at
+least a minor release: a reader pinned to the previous patch of the same minor must never meet it.
 
 Breaking: a schema file, model or field removed, a field newly required, a type narrowed, an enum value
 or a ``null`` branch removed, a bound or pattern tightened, ``additionalProperties`` closed or its value
@@ -128,8 +129,37 @@ def wire_majors(schema: dict[str, Any]) -> set[str]:
     }
 
 
+def wire_versions(schema: dict[str, Any]) -> dict[str, str]:
+    """Every ``*_version`` field's default in *schema*, keyed ``Model.field`` (``$.field`` for the root model)."""
+    models = {"$": schema, **schema.get("$defs", {})}
+    return {
+        f"{model}.{name}": str(p["default"])
+        for model, d in models.items()
+        for name, p in d.get("properties", {}).items()
+        if name.endswith("_version") and "default" in p
+    }
+
+
 def _major(version: str) -> int:
     return int(version.lstrip("v").split(".")[0])
+
+
+def _minor(version: str) -> tuple[int, int]:
+    major, minor = version.lstrip("v").split(".")[:2]
+    return int(major), int(minor)
+
+
+def version_moves(old: dict[str, Any], new: dict[str, Any], tag: str, releasing: str | None) -> list[str]:
+    """A ``*_version`` that changed since *tag*: allowed only when *releasing* is at least a new minor."""
+    if releasing is not None and _minor(releasing) > _minor(tag):
+        return []
+    before, after = wire_versions(old), wire_versions(new)
+    return [
+        f"{field}: {before[field]} -> {after[field]} in a patch release after {tag} "
+        f"(CHANGELOG: {releasing or 'no new version heading'}); a wire version moves only in a minor or major"
+        for field in sorted(before.keys() & after.keys())
+        if before[field] != after[field]
+    ]
 
 
 def release_version(changelog: str) -> str | None:
@@ -190,7 +220,10 @@ def test_committed_schemas_break_only_in_a_major_release() -> None:
             old = json.loads(_git("show", f"{tag}:{path.name}"))
         except subprocess.CalledProcessError:
             continue  # new since the tag
-        problems += [f"{path.name}: {p}" for p in verdict(old, json.loads(path.read_text("utf-8")), tag, releasing)]
+        new = json.loads(path.read_text("utf-8"))
+        problems += [
+            f"{path.name}: {p}" for p in verdict(old, new, tag, releasing) + version_moves(old, new, tag, releasing)
+        ]
     assert not problems, "\n".join(problems)
 
 
@@ -327,3 +360,24 @@ def test_a_removed_or_renamed_schema_file_breaks_outside_a_major() -> None:
 def test_release_version_is_the_newest_dated_heading() -> None:
     assert release_version("# Changelog\n\n## [Unreleased]\n\n## [0.9.0] - 2026-12-01\n\n## [0.8.0]\n") == "0.9.0"
     assert release_version("## [Unreleased]\n") is None
+
+
+def test_a_wire_version_moves_only_in_a_minor_or_major_release() -> None:
+    v = {"type": "string", "default": "1.0"}
+    old = {"$defs": {"M": obj({"service_version": v, "c": STR})}}
+    widened = {
+        "$defs": {"M": obj({"service_version": {**v, "default": "1.1"}, "c": {"anyOf": [STR, {"type": "object"}]}})}
+    }
+    assert version_moves(old, widened, "v0.16.0", "0.16.1") == [
+        "M.service_version: 1.0 -> 1.1 in a patch release after v0.16.0 (CHANGELOG: 0.16.1); a wire version moves "
+        "only in a minor or major"
+    ]
+    assert version_moves(old, widened, "v0.16.0", None)
+    assert version_moves(old, widened, "v0.16.0", "0.17.0") == []
+    assert version_moves(old, widened, "v0.16.0", "1.0.0") == []
+    assert version_moves(old, old, "v0.16.0", "0.16.1") == []  # a patch that leaves the version alone
+
+
+def test_a_root_model_version_is_tracked_too() -> None:
+    v = {"type": "string", "default": "1.3"}
+    assert wire_versions(obj({"puppet_version": v, "x": STR})) == {"$.puppet_version": "1.3"}
