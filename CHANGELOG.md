@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **A suite file other users can read is refused, root-owned too** ([ADR-0011](docs/adr/0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md),
+  superseding the rule half of ADR-0009): a root-owned `0444` file put the broker token, admin token and store
+  credentials in reach of every local account. Only a root-owned file may be group-readable (`root:argus` 640).
+  **Upgrading:** a root-owned `0444` suite file is no longer read; `chown root:argus` it and `chmod 640`.
+- **A suite-file line whose value holds a NUL sets nothing**: it is still reported bad, and an earlier line for the
+  same name stays in force, so a corrupted `GUARD=...` no longer replaces a valid one with a value read as off.
+- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
+  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
+  now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 - **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
   rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
   the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,

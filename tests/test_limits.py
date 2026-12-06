@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import wave
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -233,18 +234,23 @@ def test_a_decompression_bomb_image_is_too_large_not_bad_input() -> None:
         open_image(buf.getvalue(), max_pixels=100_000_000)
 
 
-def test_max_pixels_above_pillows_own_limit_is_the_limit() -> None:
-    """Pillow refuses past 2 x ``MAX_IMAGE_PIXELS`` whatever the caller allows; ``max_pixels`` decides instead."""
+def test_max_pixels_above_pillows_own_limit_does_not_lift_it() -> None:
+    """Pillow refuses past 2 x ``MAX_IMAGE_PIXELS``; a larger *max_pixels* is capped there, and the process-wide
+    limit every other ``Image.open`` relies on is never raised."""
     buf = io.BytesIO()
     Image.new("1", (20_000, 10_000)).save(buf, "PNG")  # 200M pixels
     before = Image.MAX_IMAGE_PIXELS
     assert 2 * before < 20_000 * 10_000
-    assert open_image(buf.getvalue(), max_pixels=250_000_000).size == (20_000, 10_000)  # a large map tile
-    assert open_image(buf.getvalue(), max_pixels=200_000_000).size == (20_000, 10_000)  # exactly at the cap
-    with pytest.raises(TooLarge, match="199999999 pixels"):
-        open_image(buf.getvalue(), max_pixels=199_999_999)
-    with pytest.raises(BadInput):  # the limit is put back when the open fails, too
-        open_image(b"not an image", max_pixels=10**12)
+    seen: list[int | None] = []
+    real_open = Image.open
+
+    def spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        seen.append(Image.MAX_IMAGE_PIXELS)
+        return real_open(*args, **kwargs)
+
+    with mock.patch.object(Image, "open", spy), pytest.raises(TooLarge, match=f"{2 * before} pixels"):
+        open_image(buf.getvalue(), max_pixels=250_000_000)
+    assert seen == [before]
     assert before == Image.MAX_IMAGE_PIXELS
 
 
