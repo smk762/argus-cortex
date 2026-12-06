@@ -116,28 +116,43 @@ def schema_breaks(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return sorted(out + breaks(top_old, top_new))
 
 
-def wire_majors(schema: dict[str, Any]) -> set[str]:
-    """The majors of every ``*_version`` field's default in *schema* (empty when unversioned).
+NO_DEFAULT = "(no default)"
 
-    Both the root model's own fields and every model in ``$defs``: pydantic puts the root's fields at the top.
-    """
-    return {
-        str(p["default"]).split(".")[0]
-        for d in [schema, *schema.get("$defs", {}).values()]
-        for name, p in d.get("properties", {}).items()
-        if name.endswith("_version") and "default" in p
-    }
+
+def _objects(node: Any, path: str) -> Any:  # noqa: ANN401
+    """Every ``(path, schema)`` under *node* that has ``properties``: models in ``$defs`` (or draft-07
+    ``definitions``) at the path ``Model``, the root at ``$``, and inline objects inside properties, ``items``,
+    ``additionalProperties`` and ``anyOf``/``allOf``/``oneOf`` at a path below their parent."""
+    if not isinstance(node, dict):
+        return
+    if "properties" in node:
+        yield path, node
+    for key in ("$defs", "definitions"):
+        for name, sub in node.get(key, {}).items():
+            yield from _objects(sub, name)
+    for name, sub in node.get("properties", {}).items():
+        yield from _objects(sub, f"{path}.{name}")
+    for key in ("items", "additionalProperties"):
+        yield from _objects(node.get(key), f"{path}[]" if key == "items" else f"{path}{{*}}")
+    for key in ("anyOf", "allOf", "oneOf"):
+        for i, sub in enumerate(node.get(key, [])):
+            yield from _objects(sub, f"{path}<{key}{i}>")
 
 
 def wire_versions(schema: dict[str, Any]) -> dict[str, str]:
-    """Every ``*_version`` field's default in *schema*, keyed ``Model.field`` (``$.field`` for the root model)."""
-    models = {"$": schema, **schema.get("$defs", {})}
+    """Every ``*_version`` field in *schema*, wherever it sits, keyed ``Model.field`` (``$.field`` on the root
+    model, a longer path for an inline object), to its default, or :data:`NO_DEFAULT` when it has none."""
     return {
-        f"{model}.{name}": str(p["default"])
-        for model, d in models.items()
+        f"{path}.{name}": str(p["default"]) if "default" in p else NO_DEFAULT
+        for path, d in _objects(schema, "$")
         for name, p in d.get("properties", {}).items()
-        if name.endswith("_version") and "default" in p
+        if name.endswith("_version") and isinstance(p, dict)
     }
+
+
+def wire_majors(schema: dict[str, Any]) -> set[str]:
+    """The majors of every ``*_version`` field's default in *schema* (empty when unversioned)."""
+    return {v.split(".")[0] for v in wire_versions(schema).values() if v != NO_DEFAULT}
 
 
 def _major(version: str) -> int:
@@ -150,15 +165,17 @@ def _minor(version: str) -> tuple[int, int]:
 
 
 def version_moves(old: dict[str, Any], new: dict[str, Any], tag: str, releasing: str | None) -> list[str]:
-    """A ``*_version`` that changed since *tag*: allowed only when *releasing* is at least a new minor."""
+    """A ``*_version`` that changed or disappeared since *tag*: allowed only when *releasing* is at least a new
+    minor. One that is new since *tag* (a new versioned model) passes: no reader can have met it yet."""
     if releasing is not None and _minor(releasing) > _minor(tag):
         return []
     before, after = wire_versions(old), wire_versions(new)
+    why = f"in a patch release after {tag} (CHANGELOG: {releasing or 'no new version heading'})"
+    rule = "a wire version moves only in a minor or major"
     return [
-        f"{field}: {before[field]} -> {after[field]} in a patch release after {tag} "
-        f"(CHANGELOG: {releasing or 'no new version heading'}); a wire version moves only in a minor or major"
-        for field in sorted(before.keys() & after.keys())
-        if before[field] != after[field]
+        f"{field}: {before[field]} -> {after.get(field, 'removed')} {why}; {rule}"
+        for field in sorted(before)
+        if after.get(field) != before[field]
     ]
 
 
@@ -381,3 +398,34 @@ def test_a_wire_version_moves_only_in_a_minor_or_major_release() -> None:
 def test_a_root_model_version_is_tracked_too() -> None:
     v = {"type": "string", "default": "1.3"}
     assert wire_versions(obj({"puppet_version": v, "x": STR})) == {"$.puppet_version": "1.3"}
+
+
+def test_a_wire_version_removed_in_a_patch_release_is_caught_and_a_new_one_is_not() -> None:
+    v = {"type": "string", "default": "1.0"}
+    old = {"$defs": {"M": obj({"lease_version": v})}}
+    gone = {"$defs": {"M": obj({})}}
+    assert version_moves(old, gone, "v0.8.0", "0.8.1")[0].startswith("M.lease_version: 1.0 -> removed in a patch")
+    assert version_moves(gone, old, "v0.8.0", "0.8.1") == []
+
+
+def test_wire_versions_are_found_inside_inline_objects_and_draft_07_definitions() -> None:
+    v = {"type": "string", "default": "2.1"}
+    schema = {
+        "definitions": {"Old": obj({"old_version": v})},
+        "properties": {
+            "meta": obj({"schema_version": v}),
+            "list": {"type": "array", "items": obj({"item_version": v})},
+            "either": {"anyOf": [obj({"a_version": v}), {"type": "null"}]},
+            "unset_version": {"type": "string"},
+        },
+    }
+    assert wire_versions(schema) == {
+        "Old.old_version": "2.1",
+        "$.meta.schema_version": "2.1",
+        "$.list[].item_version": "2.1",
+        "$.either<anyOf0>.a_version": "2.1",
+        "$.unset_version": NO_DEFAULT,
+    }
+    assert wire_majors(schema) == {"2"}
+    moved = {**schema, "properties": {**schema["properties"], "meta": obj({"schema_version": {**v, "default": "2.2"}})}}
+    assert version_moves(schema, moved, "v0.8.0", "0.8.1")[0].startswith("$.meta.schema_version: 2.1 -> 2.2")

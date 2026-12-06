@@ -6,3 +6,6 @@ updates:
     schedule:
       interval: monthly
     target-branch: dev
+    # Wait a week after a release before proposing it: a hijacked or broken action version is usually yanked by then.
+    cooldown:
+      default-days: 7

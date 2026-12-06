@@ -22,6 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
+  rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
+  the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,
+  SingGuard or OCR server on a LAN host behind Basic auth needs that host in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, or https.
+- **A hung sync health check holds one worker thread, not one per refresh.** A timeout cannot stop a thread, so each
+  refresh after the TTL took another from the loop's default executor until `to_thread` stalled service-wide. While
+  the last call still blocks, a refresh now reports `timeout` at once.
+- **`pose_wire.PoseAdherence` agrees with itself**: `close <= matched <= comparable <= target_people`, one match per
+  target person, `adheres` exactly when at least one target person is comparable and every one is close, `distance`
+  and `mean_distance` null exactly when nothing matched, and each match's `close` and `mirrored` agree with its
+  distances against `threshold`. An `AdherenceMatch` with an `unusable_reason` has no matched output. The committed
+  schema states `PoseSetSource`'s (and `StatsRequest`'s) "exactly one of `results` or `path`" as a `oneOf`, so
+  argus-puppet regenerates its committed copy when it moves to this release.
+- **Tests.** `test_schema_compat` finds `*_version` fields inside inline objects, `items`, `anyOf` and draft-07
+  `definitions`, and catches one removed in a patch release; `test_suite_map` counts only real bindings
+  (`obj.attr = 1` defines nothing) and fails on a table without its separator.
+- **Dependabot waits 7 days** after an action's release before proposing it (`cooldown`).
 - **`pose_wire` refuses documents its own field docs call impossible.** A path field (`PoseResult.image`,
   `ImageOutcome.image`, `PoseLibraryEntry.source_image`, `ScanRequest.path`, `PoseSetSource.path`) with a leading `/`
   or `\`, a drive letter, a `..` segment or a NUL is refused, so no reader joins one outside its root (puppet already

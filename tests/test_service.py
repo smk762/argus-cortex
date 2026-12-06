@@ -430,3 +430,33 @@ def test_build_info_collector_matches_the_text() -> None:
     for label in ('service="argus-test"', 'version="1.2.3"', 'service_version="1.1"', 'build="abc"'):
         assert label in sample  # the same labels as the text form; the library sorts them
     assert sample.endswith("} 1.0") and "# TYPE argus_build_info gauge" in out
+
+
+async def test_a_hung_sync_check_holds_at_most_one_worker_thread() -> None:
+    """wait_for cannot stop a thread: refreshes while it still blocks report a timeout instead of taking more."""
+    import threading  # noqa: PLC0415
+
+    from argus_cortex.service import _CachedCheck  # noqa: PLC0415
+
+    calls = {"n": 0}
+    release = threading.Event()
+
+    def hung() -> bool:
+        calls["n"] += 1
+        release.wait(5)
+        return True
+
+    check = _CachedCheck("dep", hung, required=True, ttl_s=0, timeout_s=0.02)
+    try:
+        for _ in range(5):
+            result = await check.get()
+            assert not result.ok and result.detail == "timeout"
+        assert calls["n"] == 1
+    finally:
+        release.set()
+    for _ in range(100):  # the thread finishes; the next refresh runs the check again and sees it answer
+        await asyncio.sleep(0.01)
+        if check._worker is not None and check._worker.done():
+            break
+    check.timeout_s = 1
+    assert (await check.get()).ok and calls["n"] == 2
