@@ -38,7 +38,7 @@ GitHub: `smk762/<repo>`. Ports are each service's default.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and composite actions: CI, suite checks, docs checks, suite lint rules, demo deploys. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and composite actions: CI, suite checks, docs checks, suite lint rules, demo deploys. Released as immutable `v1.x.y` tags: pin one by SHA, and Dependabot bumps it. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
 **How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
@@ -105,7 +105,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 ## Shared rules
 
-Suite-level checks are argus-ci's `suite-rules.yml` rules (`@v1`). A rule that can't be a lint says which tests hold it
+Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, pinned by SHA). A rule that can't be a lint says which tests hold it
 (argus-ci#19).
 
 | Rule | Enforced by |
