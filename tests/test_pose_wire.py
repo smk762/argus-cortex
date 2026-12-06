@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from argus_cortex.pose_wire import (
     DistanceQuantiles,
     ImageOutcome,
     PersonPose,
+    PoseAdherence,
     PoseLibrary,
     PoseLibraryEntry,
     PoseResult,
@@ -26,6 +28,7 @@ from argus_cortex.pose_wire import (
     PoseSetSource,
     PoseSetStats,
     ScanRequest,
+    StatsRequest,
     pose_schema,
 )
 from argus_cortex.wire import VersionError
@@ -233,3 +236,92 @@ def test_an_adherence_match_is_close_or_mirrored_and_its_mirror_distance_agrees(
         AdherenceMatch(**matched, close=False, mirrored=True)
     with pytest.raises(ValidationError, match="no mirrored_distance"):
         AdherenceMatch(target=0, mirrored_distance=1.0, close=False)
+
+
+def test_an_unusable_target_person_has_no_matched_output() -> None:
+    with pytest.raises(ValidationError, match="unusable target person"):
+        AdherenceMatch(target=0, output=0, distance=0.1, shared_joints=12, close=True, unusable_reason="no_person")
+
+
+def _adherence(**over: object) -> dict:
+    """Two target people: the first held within the threshold, the second unusable (what puppet's adherence emits)."""
+    doc = {
+        "adheres": True,
+        "threshold": 0.25,
+        "primary_only": False,
+        "target_people": 2,
+        "output_people": 1,
+        "comparable": 1,
+        "matched": 1,
+        "close": 1,
+        "distance": 0.1,
+        "mean_distance": 0.1,
+        "matches": [
+            {"target": 0, "output": 0, "distance": 0.1, "mirrored_distance": 0.4, "shared_joints": 12, "close": True},
+            {"target": 1, "close": False, "unusable_reason": "too_few_joints"},
+        ],
+    }
+    return doc | over
+
+
+def test_an_adherence_verdict_agrees_with_its_counts_and_matches() -> None:
+    assert PoseAdherence.model_validate(_adherence()).adheres
+    nothing = {"target": 0, "close": False, "unusable_reason": "no_person"}
+    empty = _adherence(
+        adheres=False,
+        target_people=1,
+        comparable=0,
+        matched=0,
+        close=0,
+        distance=None,
+        mean_distance=None,
+        matches=[nothing],
+    )
+    assert not PoseAdherence.model_validate(empty).adheres
+    for bad, why in (
+        ({"adheres": False}, "adheres means"),
+        (dict(empty, adheres=True), "adheres means"),
+        ({"close": 2}, "close <= matched"),
+        ({"comparable": 2}, "comparable disagrees"),
+        ({"target_people": 3}, "3 target people"),
+        ({"close": 0, "adheres": False}, "matched and close disagree"),
+        ({"distance": None}, "null exactly when nothing matched"),
+        (dict(empty, distance=0.3), "null exactly when nothing matched"),
+        ({"threshold": 0.05}, "close disagrees with distance"),
+    ):
+        with pytest.raises(ValidationError, match=why):
+            PoseAdherence.model_validate(_adherence() | bad)
+
+
+def test_mirrored_agrees_with_the_threshold() -> None:
+    held_flipped = {"target": 0, "output": 0, "distance": 0.5, "mirrored_distance": 0.1, "shared_joints": 12}
+    doc = _adherence(adheres=False, close=0, distance=0.5, mean_distance=0.5)
+    ok = doc | {"matches": [held_flipped | {"close": False, "mirrored": True}, doc["matches"][1]]}
+    assert PoseAdherence.model_validate(ok).matches[0].mirrored
+    missed = doc | {"matches": [held_flipped | {"close": False, "mirrored": False}, doc["matches"][1]]}
+    with pytest.raises(ValidationError, match="mirrored disagrees"):
+        PoseAdherence.model_validate(missed)
+
+
+def _one_of_matches(schema: dict, doc: dict) -> int:
+    """How many of PoseSetSource's oneOf branches *doc* satisfies (only the keywords those branches use)."""
+    types = {"array": list, "string": str}
+    return sum(
+        all(k in doc for k in b["required"])
+        and all(isinstance(doc.get(k), types[v["type"]]) for k, v in b["properties"].items())
+        for b in schema["oneOf"]
+    )
+
+
+@pytest.mark.parametrize(
+    "doc", [{}, {"path": "set"}, {"results": []}, {"path": "set", "results": []}, {"path": None, "results": []}]
+)
+def test_the_schema_states_exactly_one_source_as_the_validator_does(doc: dict) -> None:
+    defs = json.loads(pose_schema())["$defs"]
+    for model in (PoseSetSource, StatsRequest):
+        try:
+            model.model_validate(doc)
+            accepted = True
+        except ValidationError:
+            accepted = False
+        assert (_one_of_matches(defs[model.__name__], doc) == 1) == accepted

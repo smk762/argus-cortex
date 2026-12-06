@@ -739,3 +739,29 @@ def test_ocr_url() -> None:
     with pytest.raises(ModerationConfigError) as exc:
         OcrClient("ftp://user:secret@ocr")
     assert "secret" not in str(exc.value)
+
+
+def test_url_credentials_never_cross_plain_http_to_a_host_nobody_allowed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
+    with caplog.at_level("WARNING"):
+        for _ in range(2):  # a host no other test uses, so the warn-once state is fresh
+            assert _http._split_credentials("http://u:hunter2@203.0.113.77:8080/infer") == (
+                "http://203.0.113.77:8080/infer",
+                {},
+            )
+    assert caplog.text.count("ARGUS_PLAIN_HTTP_KEY_HOSTS") == 1 and "hunter2" not in caplog.text
+
+
+def test_url_credentials_still_go_over_https_loopback_and_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
+    basic = {"Authorization": "Basic dTpw"}
+    assert _http._split_credentials("https://u:p@203.0.113.9/infer")[1] == basic
+    assert _http._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "203.0.113.9:8080")
+    assert _http._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic

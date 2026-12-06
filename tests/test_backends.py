@@ -456,16 +456,18 @@ def test_a_name_that_only_looks_like_localhost_gets_no_key_over_plain_http(url: 
 def test_a_backend_with_no_configured_url_calls_the_url_a_lease_names() -> None:
     import httpx
 
-    seen: list[str] = []
+    seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(str(request.url))
+        seen.append(request)
         return httpx.Response(200, json={"ok": True})
 
     b = RemoteBackend(api_key="tok")
     b._http = httpx.Client(headers=b.headers, transport=httpx.MockTransport(handler))
     assert b.post_json("/api/chat", {}, base_url="https://node:11434/") == {"ok": True}
-    assert seen == ["https://node:11434/api/chat"]
+    assert [str(r.url) for r in seen] == ["https://node:11434/api/chat"]
+    # No configured server, so no origin the key belongs to: the node a lease names never receives it.
+    assert "authorization" not in seen[0].headers
     with pytest.raises(BackendError, match="no base_url"):
         b.get_json("/api/tags")
 
@@ -526,6 +528,7 @@ def test_a_same_origin_call_on_plain_http_carries_no_key_either() -> None:
     b, seen = _recording_backend("http://203.0.113.9:8000", api_key="tok")
     b.post_json("/a", {}, base_url="http://203.0.113.9:8000/v2")
     b.post_json("/a", {})
+    assert len(seen) == 2  # both calls went out, so the check below is not vacuous
     assert all("authorization" not in r.headers for r in seen)
 
 

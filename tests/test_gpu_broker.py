@@ -228,19 +228,26 @@ async def test_async_a_first_post_lost_twice_cancels_the_request_the_broker_queu
 
 
 def test_a_broker_that_stays_silent_after_two_lost_posts_still_falls_back() -> None:
-    broker = FakeBroker()
+    """Every answer is lost, so the client never learns a lease id and has nothing to release. That is safe because
+    iris keeps one lease per request_id and drops a queued request nobody polls within about 2 x wait_s, and reclaims
+    a grant with no first heartbeat within 30 s (argus-iris DESIGN.md, "Liveness")."""
+    broker = FakeBroker(polls_before_grant=10**6)
     original = broker._handle
+    leases: dict[str, str] = {}
 
     def always_lost(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/leases":
-            original(request)
+            rid = json.loads(request.content)["request_id"]
+            if rid not in leases:  # one lease per request_id, as iris keeps
+                leases[rid] = original(request).json()["lease_id"]
             raise httpx.ReadTimeout("response lost", request=request)
         return original(request)
 
     broker._handle = always_lost  # type: ignore[method-assign]
     with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
         assert handle.via == "fallback"
-    assert len(broker.requests) == 3 and broker.releases == {}
+    assert len(broker.requests) == 1 and list(leases.values()) == ["L1"]  # three POSTs, one queued request
+    assert broker.releases == {}  # never answered: left to the broker's unpolled-request expiry, not leaked forever
 
 
 def test_refused_connection_is_not_retried() -> None:

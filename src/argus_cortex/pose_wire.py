@@ -31,7 +31,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from argus_cortex.wire import make_versioned_base, render_schema
 
@@ -811,6 +811,16 @@ class ScanRequest(BaseModel):
 class PoseSetSource(BaseModel):
     """A set of poses, given inline or as a folder of sidecars under the data root: exactly one of the two."""
 
+    # The schema states "exactly one" too (both or neither matches two or no branches), not only the validator.
+    model_config = ConfigDict(
+        json_schema_extra={
+            "oneOf": [
+                {"required": ["results"], "properties": {"results": {"type": "array"}}},
+                {"required": ["path"], "properties": {"path": {"type": "string"}}},
+            ]
+        }
+    )
+
     results: list[PoseResult] | None = Field(None, description="The poses themselves (e.g. sidecars a client read).")
     path: RelPath | None = Field(
         None, description="A folder relative to ARGUS_PUPPET_DATA_ROOT whose <stem>.pose.json sidecars are the set."
@@ -892,6 +902,8 @@ class AdherenceMatch(BaseModel):
             raise ValueError("mirrored means not close as posed: close and mirrored are never both true")
         if self.mirrored and self.mirrored_distance is None:
             raise ValueError("a mirrored match needs its mirrored_distance")
+        if self.unusable_reason is not None and self.output is not None:
+            raise ValueError("an unusable target person has no matched output person")
         return self
 
 
@@ -923,6 +935,29 @@ class PoseAdherence(_Versioned):
     estimator: EstimatorProvenance | None = Field(
         None, description="The estimator, when both poses are PoseResults naming the same one; else null."
     )
+
+    @model_validator(mode="after")
+    def _verdict_agrees(self) -> PoseAdherence:
+        if not self.close <= self.matched <= self.comparable <= self.target_people:
+            raise ValueError("counts must satisfy close <= matched <= comparable <= target_people")
+        if len(self.matches) != self.target_people:
+            raise ValueError(f"{len(self.matches)} matches for {self.target_people} target people")
+        found = [m for m in self.matches if m.output is not None]
+        if len(found) != self.matched or sum(m.close for m in self.matches) != self.close:
+            raise ValueError("matched and close disagree with the matches")
+        if sum(m.unusable_reason is None for m in self.matches) != self.comparable:
+            raise ValueError("comparable disagrees with the matches that have no unusable_reason")
+        if self.adheres != (self.comparable > 0 and self.close == self.comparable):
+            raise ValueError("adheres means at least one comparable target person and every one of them close")
+        if (self.distance is None) != (self.matched == 0) or (self.mean_distance is None) != (self.matched == 0):
+            raise ValueError("distance and mean_distance are null exactly when nothing matched")
+        for m in found:  # AdherenceMatch keeps distance set exactly when output is
+            if m.close != (m.distance is not None and m.distance < self.threshold):
+                raise ValueError(f"target {m.target}: close disagrees with distance against the threshold")
+            flipped = m.mirrored_distance is not None and m.mirrored_distance < self.threshold
+            if m.mirrored != (not m.close and flipped):
+                raise ValueError(f"target {m.target}: mirrored disagrees with mirrored_distance against the threshold")
+        return self
 
 
 class BarePose(BaseModel):

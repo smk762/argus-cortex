@@ -11,6 +11,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "SUITE.md"
 PKG = ROOT / "src" / "argus_cortex"
@@ -44,7 +46,11 @@ def test_the_map_fits_its_budget() -> None:
 def _table_rows(section: str, text: str | None = None) -> list[str]:
     """Every row of the section's table except its header and separator: a malformed row is still a row."""
     rows = [ln for ln in _section(section, text) if ln.lstrip().startswith("|")]
-    return [ln for ln in rows[2:] if not re.fullmatch(r"\s*\|[\s:|-]*", ln)]
+    separator = re.compile(r"\s*\|(?:\s*:?-+:?\s*\|)+\s*")
+    assert len(rows) >= 2 and separator.fullmatch(rows[1]), (
+        f"the {section!r} table needs a header row then a |---| separator, so no data row is mistaken for either"
+    )
+    return [ln for ln in rows[2:] if not separator.fullmatch(ln)]
 
 
 def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
@@ -88,7 +94,15 @@ def _module_level(body: list[ast.stmt]) -> list[ast.stmt]:
 
 
 def _targets(node: ast.AST) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    """The names *node* binds as an assignment target: a name, or the names in a tuple/list (through ``*rest``).
+    ``obj.attr = ...`` and ``data[key] = ...`` bind nothing; ``obj``, ``data`` and ``key`` are only read."""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Starred):
+        return _targets(node.value)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return set().union(*(_targets(e) for e in node.elts))
+    return set()
 
 
 def _defined(tree: ast.Module) -> set[str]:
@@ -159,3 +173,15 @@ def test_a_malformed_repo_row_is_still_checked() -> None:
     text = "## Repos\n\n| Repo | Kind | Port | What it is for |\n|---|---|---|---|\n| argus-x | lib | n/a | Plain. |\n"
     assert _table_rows("Repos", text) == ["| argus-x | lib | n/a | Plain. |"]
     assert not ROW.match(_table_rows("Repos", text)[0])
+
+
+def test_an_attribute_or_subscript_target_binds_nothing() -> None:
+    names = _defined(ast.parse("obj.attr = 1\ndata[key] = 2\na, (b, *c) = 1, (2, 3)\n"))
+    assert {"a", "b", "c"} <= names
+    assert not {"obj", "attr", "data", "key"} & names
+
+
+def test_a_table_without_its_separator_fails_loudly() -> None:
+    text = "## Repos\n\n| **argus-x** | lib | n/a | One. |\n| **argus-y** | lib | n/a | Two. |\n"
+    with pytest.raises(AssertionError, match="separator"):
+        _table_rows("Repos", text)
