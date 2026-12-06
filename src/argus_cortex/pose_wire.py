@@ -242,7 +242,7 @@ class PersonPose(BaseModel):
         kp[:, 2] = np.clip(np.nan_to_num(kp[:, 2], nan=0.0), 0.0, 1.0)
         return cls(
             bbox=tuple(float(v) for v in bbox),
-            det_score=float(min(max(det_score, 0.0), 1.0)),
+            det_score=float(np.clip(np.nan_to_num(float(det_score), nan=0.0), 0.0, 1.0)),
             keypoints=[(float(x), float(y), float(s)) for x, y, s in kp],
             primary=primary,
             part_scores=PartScores(**{name: float(kp[a:b, 2].mean()) for name, (a, b) in POSE_PARTS.items()}),

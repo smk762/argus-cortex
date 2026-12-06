@@ -84,6 +84,12 @@ def test_from_array_scores_each_part_and_clears_unplaced_points() -> None:
     assert person.keypoints_array().shape == (NUM_KEYPOINTS, 3)
 
 
+@pytest.mark.parametrize(("raw", "want"), [(float("nan"), 0.0), (float("inf"), 1.0), (float("-inf"), 0.0)])
+def test_from_array_clamps_a_non_finite_detector_score(raw: float, want: float) -> None:
+    person = PersonPose.from_array(np.zeros((NUM_KEYPOINTS, 3)), bbox=(0, 0, 1, 1), det_score=raw)
+    assert person.det_score == want
+
+
 def test_a_result_round_trips_and_stamps_the_version() -> None:
     result = PoseResult.model_validate(_result())
     assert result.puppet_version == PUPPET_VERSION
