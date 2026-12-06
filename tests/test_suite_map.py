@@ -22,8 +22,8 @@ ROW = re.compile(r"^\| \*\*(?P<repo>[a-z0-9-]+)\*\* \| (?P<kind>[^|]+) \| (?P<po
 CITED = re.compile(r"argus_cortex(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
 
-def _section(name: str) -> list[str]:
-    lines = SUITE.read_text(encoding="utf-8").splitlines()
+def _section(name: str, text: str | None = None) -> list[str]:
+    lines = (SUITE.read_text(encoding="utf-8") if text is None else text).splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith(f"## {name}"))
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return lines[start + 1 : end]
@@ -41,8 +41,14 @@ def test_the_map_fits_its_budget() -> None:
     )
 
 
+def _table_rows(section: str, text: str | None = None) -> list[str]:
+    """Every row of the section's table except its header and separator: a malformed row is still a row."""
+    rows = [ln for ln in _section(section, text) if ln.lstrip().startswith("|")]
+    return [ln for ln in rows[2:] if not re.fullmatch(r"\s*\|[\s:|-]*", ln)]
+
+
 def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
-    rows = [ln for ln in _section("Repos") if ln.startswith("| **")]
+    rows = _table_rows("Repos")
     assert len(rows) >= 20
     bad = [ln[:60] for ln in rows if not ROW.match(ln)]
     assert not bad, f"rows argus-ci's adr/decisions.py can't parse (| **repo** | kind | port | purpose |): {bad}"
@@ -55,11 +61,7 @@ def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
 
 
 def test_every_use_cell_routes_without_a_manual() -> None:
-    rows = [
-        ln
-        for ln in _section("Need it? Use it")
-        if ln.startswith("| ") and not ln.startswith("| Need") and not ln.startswith("|---")
-    ]
+    rows = _table_rows("Need it? Use it")
     assert len(rows) >= 20
     long = []
     for ln in rows:
@@ -69,16 +71,49 @@ def test_every_use_cell_routes_without_a_manual() -> None:
     assert not long, f"Use cells over {USE_WORDS} words (name the repo or module and its entry point): {long}"
 
 
+def _module_level(body: list[ast.stmt]) -> list[ast.stmt]:
+    """*body*'s statements and those nested in its if/try/with/for/while/match blocks, not in a def or class."""
+    out: list[ast.stmt] = []
+    for node in body:
+        out.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for name in ("body", "orelse", "finalbody"):
+            out += _module_level(getattr(node, name, []))
+        for handler in getattr(node, "handlers", []):
+            out += _module_level(handler.body)
+        for case in getattr(node, "cases", []):
+            out += _module_level(case.body)
+    return out
+
+
+def _targets(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
 def _defined(tree: ast.Module) -> set[str]:
+    """The names a module binds at its top level, including inside module-level compound statements."""
     names: set[str] = set()
-    for node in tree.body:
+    for node in _module_level(tree.body):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            for t in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                names.update(n.id for n in ast.walk(t) if isinstance(n, ast.Name))
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                names |= _targets(t)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+            names |= _targets(node.target)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    names |= _targets(item.optional_vars)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update((a.asname or a.name).split(".")[0] for a in node.names)
+        if isinstance(node, ast.Try):
+            names.update(h.name for h in node.handlers if h.name)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            for child in ast.iter_child_nodes(node):
+                if not isinstance(child, ast.stmt):
+                    names.update(w.target.id for w in ast.walk(child) if isinstance(w, ast.NamedExpr))
     return names
 
 
@@ -105,3 +140,22 @@ def test_every_cortex_name_the_map_cites_exists() -> None:
     assert cited, "the map should route to cortex modules"
     stale = [c for c in cited if not _resolves(c)]
     assert not stale, f"SUITE.md names cortex modules or functions that don't exist: {stale}"
+
+
+def test_a_name_bound_inside_a_module_level_block_counts_as_defined() -> None:
+    src = (
+        "try:\n    import yaml\nexcept ImportError as missing:\n    yaml = None\n"
+        "if TYPE_CHECKING:\n    from x import Y\nelse:\n    Z = 1\n"
+        "with open('f') as fh:\n    W = 2\nfor i in range(1):\n    V = 3\n"
+        "if (n := 4):\n    pass\n"
+        "def f():\n    hidden = 1\nclass C:\n    inner = 2\n"
+    )
+    names = _defined(ast.parse(src))
+    assert {"yaml", "missing", "Y", "Z", "fh", "W", "i", "V", "n", "f", "C"} <= names
+    assert not {"hidden", "inner"} & names
+
+
+def test_a_malformed_repo_row_is_still_checked() -> None:
+    text = "## Repos\n\n| Repo | Kind | Port | What it is for |\n|---|---|---|---|\n| argus-x | lib | n/a | Plain. |\n"
+    assert _table_rows("Repos", text) == ["| argus-x | lib | n/a | Plain. |"]
+    assert not ROW.match(_table_rows("Repos", text)[0])

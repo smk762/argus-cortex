@@ -14,11 +14,18 @@ from argus_cortex.pose_wire import (
     NUM_KEYPOINTS,
     POSE_PARTS,
     PUPPET_VERSION,
+    AdherenceMatch,
     BarePose,
+    DistanceQuantiles,
+    ImageOutcome,
     PersonPose,
     PoseLibrary,
+    PoseLibraryEntry,
     PoseResult,
+    PoseSetItem,
+    PoseSetSource,
     PoseSetStats,
+    ScanRequest,
     pose_schema,
 )
 from argus_cortex.wire import VersionError
@@ -134,3 +141,95 @@ def test_library_entry_ids_are_unique() -> None:
     entry["keypoints"] = [(1.0, 1.0, 1.0)] * NUM_KEYPOINTS
     with pytest.raises(ValidationError, match="duplicate"):
         PoseLibrary.model_validate({"entries": [entry, entry]})
+
+
+_STATS = {
+    "count": 3,
+    "usable": 1,
+    "comparable_pairs": 0,
+    "comparable_share": 0.0,
+    "diversity": 0.0,
+    "mean_pairwise_distance": 0.0,
+    "cluster_count": 0,
+    "largest_cluster_share": 0.0,
+    "params": {},
+}
+
+
+def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
+    # Before puppet_version 1.2 there were no reasons: an empty map with unusable images is not a miscount.
+    old = PoseSetStats.model_validate(_STATS | {"puppet_version": "1.1"})
+    assert old.unusable_reasons == {} and old.count - old.usable == 2
+
+
+def test_a_reason_count_is_never_negative() -> None:
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        PoseSetStats.model_validate(_STATS | {"unusable_reasons": {"no_person": 5, "scale_too_small": -3}})
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../x.jpg",
+        "a/../../x.jpg",
+        "/etc/passwd",
+        "C:/x.jpg",
+        "c:x.jpg",
+        "..\\x.jpg",
+        "\\\\host\\share\\x.jpg",
+        "a\x00b.jpg",
+    ],
+)
+def test_a_path_field_refuses_anything_outside_its_root(path: str) -> None:
+    keypoints = [(1.0, 1.0, 1.0)] * NUM_KEYPOINTS
+    entry = {"id": "a", "source_sha256": SHA, "width": 8, "height": 8, "keypoints": keypoints}
+    with pytest.raises(ValidationError, match="relative path"):
+        PoseResult.model_validate(_result(image=path))
+    with pytest.raises(ValidationError, match="relative path"):
+        ImageOutcome.model_validate({"image": path, "status": "written"})
+    with pytest.raises(ValidationError, match="relative path"):
+        PoseLibraryEntry.model_validate(entry | {"source_image": path})
+    with pytest.raises(ValidationError, match="relative path"):
+        ScanRequest(path=path)
+    with pytest.raises(ValidationError, match="relative path"):
+        PoseSetSource(path=path)
+
+
+@pytest.mark.parametrize("path", ["a.jpg", "set/sub/a b.jpg", "", ".", "a..b.jpg", "...", "./a.jpg"])
+def test_a_relative_path_passes(path: str) -> None:
+    assert PoseResult.model_validate(_result(image=path)).image == path
+    assert ScanRequest(path=path).path == path
+
+
+def test_cluster_and_xy_are_set_exactly_when_usable() -> None:
+    assert PoseSetItem(image="a", usable=True, cluster=0, xy=(0.0, 1.0)).cluster == 0
+    assert PoseSetItem(image="a", usable=False, unusable_reason="no_person").xy is None
+    for bad in (
+        {"usable": True},
+        {"usable": True, "cluster": 0},
+        {"usable": True, "xy": (0.0, 0.0)},
+        {"usable": False, "cluster": 3},
+        {"usable": False, "xy": (0.0, 0.0)},
+    ):
+        with pytest.raises(ValidationError, match="cluster and xy"):
+            PoseSetItem(image="a", **bad)
+
+
+def test_quantiles_are_ordered_and_finite() -> None:
+    assert DistanceQuantiles(n=4, p01=0.1, p10=0.1, p50=0.2, p90=0.3).p50 == 0.2
+    with pytest.raises(ValidationError, match="p01 <= p10"):
+        DistanceQuantiles(n=4, p01=0.1, p10=0.3, p50=0.2, p90=0.4)
+    with pytest.raises(ValidationError, match="finite"):
+        DistanceQuantiles(n=4, p01=0.1, p10=0.2, p50=0.3, p90=float("inf"))
+
+
+def test_an_adherence_match_is_close_or_mirrored_and_its_mirror_distance_agrees() -> None:
+    matched = {"target": 0, "output": 1, "distance": 0.5, "shared_joints": 12}
+    assert AdherenceMatch(**matched, mirrored_distance=0.1, close=False, mirrored=True).mirrored
+    assert AdherenceMatch(**matched, mirrored_distance=None, close=True).close
+    with pytest.raises(ValidationError, match="never both"):
+        AdherenceMatch(**matched, mirrored_distance=0.1, close=True, mirrored=True)
+    with pytest.raises(ValidationError, match="needs its mirrored_distance"):
+        AdherenceMatch(**matched, close=False, mirrored=True)
+    with pytest.raises(ValidationError, match="no mirrored_distance"):
+        AdherenceMatch(target=0, mirrored_distance=1.0, close=False)

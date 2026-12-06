@@ -187,6 +187,62 @@ def test_lost_post_response_is_retried_once_with_the_same_request_id() -> None:
     assert broker.requests[0]["request_id"] == broker.requests[1]["request_id"]
 
 
+def _queues_then_loses_two_responses(broker: FakeBroker) -> list[str]:
+    """The broker queues the request (one lease per request_id, as iris does) but the first two answers are lost."""
+    broker.polls_before_grant = 10**6
+    original = broker._handle
+    leases: dict[str, httpx.Response] = {}
+    posts: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/leases":
+            return original(request)
+        rid = json.loads(request.content)["request_id"]
+        posts.append(rid)
+        if rid not in leases:
+            leases[rid] = original(request)
+        if len(posts) <= 2:
+            raise httpx.ReadTimeout("response lost", request=request)
+        return leases[rid]
+
+    broker._handle = handle  # type: ignore[method-assign]
+    return posts
+
+
+def test_a_first_post_lost_twice_cancels_the_request_the_broker_queued() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_loses_two_responses(broker)
+    with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1  # the same request_id, so the broker answers with its lease
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
+async def test_async_a_first_post_lost_twice_cancels_the_request_the_broker_queued() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_loses_two_responses(broker)
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
+def test_a_broker_that_stays_silent_after_two_lost_posts_still_falls_back() -> None:
+    broker = FakeBroker()
+    original = broker._handle
+
+    def always_lost(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/leases":
+            original(request)
+            raise httpx.ReadTimeout("response lost", request=request)
+        return original(request)
+
+    broker._handle = always_lost  # type: ignore[method-assign]
+    with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(broker.requests) == 3 and broker.releases == {}
+
+
 def test_refused_connection_is_not_retried() -> None:
     broker = FakeBroker(down=True)
     calls = []

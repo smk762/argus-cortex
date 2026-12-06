@@ -172,7 +172,11 @@ _log = logging.getLogger(__name__)
 def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+    try:
+        port = parts.port  # raises on a non-numeric or out-of-range port
+    except ValueError:
+        raise BackendError("a base_url has a port that is not a number in 0-65535") from None
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:
@@ -282,9 +286,8 @@ class RemoteBackend(Backend):
                 import httpx
             except ImportError as exc:
                 raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
-            if not self.base_url:
-                raise BackendError("remote backend has no base_url")
-            self._http = httpx.Client(base_url=self.base_url, timeout=self.timeout, headers=self.headers)
+            # Without a configured base_url every call must name its own (a lease's): _request checks that.
+            self._http = httpx.Client(base_url=self.base_url or "", timeout=self.timeout, headers=self.headers)
         return self._http
 
     @staticmethod
@@ -339,8 +342,10 @@ class RemoteBackend(Backend):
         On another origin the client's credential headers (``Authorization``, ``Cookie``) are left
         off, so a token meant for the configured server never reaches a node a broker picked.
         """
-        client = self._client()
         target = _checked_target(base_url) if base_url else None
+        if target is None and not self.base_url:
+            raise BackendError("remote backend has no base_url")
+        client = self._client()
         if target is None or target == self.base_url:
             return getattr(client, method.lower())(path, **kwargs)
         request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)

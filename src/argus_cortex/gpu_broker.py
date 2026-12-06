@@ -689,7 +689,24 @@ class BrokerCoordinator:
             if not isinstance(exc.__cause__, _httpx().TimeoutException):
                 raise
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
-            return self._post_lease(client, req)
+            try:
+                return self._post_lease(client, req)
+            except _Unreachable as again:
+                if isinstance(again.__cause__, _httpx().TimeoutException):
+                    self._cancel_unanswered(client, req)
+                raise
+
+    def _cancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
+        """Both POSTs timed out, so the broker may hold *req* queued under a lease id we never saw. Ask once more
+        without waiting (``request_id`` answers with that same lease) and cancel it, or the broker could grant it
+        later and hold VRAM nobody uses. Best effort: the caller is on its way to the fallback either way."""
+        try:
+            status = self._post_lease(client, req.model_copy(update={"wait_s": 0.0}))
+        except (_Unreachable, BrokerError) as exc:
+            _log.debug("GPU broker still unanswered for request %s (%s); its TTL will expire it", req.request_id, exc)
+            return
+        if status.state in ("queued", "granted"):
+            self._release(client, status.lease_id, "cancelled", None, "the lease request went unanswered")
 
     def _acquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s
@@ -864,7 +881,25 @@ class BrokerCoordinator:
             if not isinstance(exc.__cause__, _httpx().TimeoutException):
                 raise
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
-            return await self._apost_lease(client, req)
+            try:
+                return await self._apost_lease(client, req)
+            except _Unreachable as again:
+                if isinstance(again.__cause__, _httpx().TimeoutException):
+                    with contextlib.suppress(Exception):
+                        await self._acancel_unanswered(client, req)
+                raise
+
+    async def _acancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
+        """:meth:`_cancel_unanswered`, async."""
+        try:
+            status = await self._apost_lease(client, req.model_copy(update={"wait_s": 0.0}))
+        except (_Unreachable, BrokerError) as exc:
+            _log.debug("GPU broker still unanswered for request %s (%s); its TTL will expire it", req.request_id, exc)
+            return
+        if status.state in ("queued", "granted"):
+            await self._arelease_to_the_end(
+                client, status.lease_id, "cancelled", None, "the lease request went unanswered"
+            )
 
     async def _aacquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s

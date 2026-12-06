@@ -22,6 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **`pose_wire` refuses documents its own field docs call impossible.** A path field (`PoseResult.image`,
+  `ImageOutcome.image`, `PoseLibraryEntry.source_image`, `ScanRequest.path`, `PoseSetSource.path`) with a leading `/`
+  or `\`, a drive letter, a `..` segment or a NUL is refused, so no reader joins one outside its root (puppet already
+  confines `path` with `safe_join`; this makes every reader do so). `PoseSetItem.cluster` and `xy` are set exactly
+  when the item is usable; `DistanceQuantiles` must be finite and ordered (`p01 <= p10 <= p50 <= p90`);
+  `AdherenceMatch` is never both `close` and `mirrored`, a `mirrored` match carries its `mirrored_distance`, and an
+  unmatched one has none. argus-puppet already produces only documents that pass. No field changed, so
+  `puppet_version` and the schema are unchanged.
+- **A GPU lease request whose first POST is lost twice is cancelled**, not left queued at the broker. `request_id`
+  makes a third, non-waiting POST answer with the lease the broker queued, which is then released `cancelled` before
+  the caller falls back; before, the broker could grant it later and hold VRAM until its TTL ran out.
+- **`RemoteBackend` without a configured `base_url` can call the URL a lease names** (`base_url=` per call); a call
+  with neither still raises `BackendError`. A configured `base_url` with a bad port (`:abc`, `:99999`) raises a
+  `BackendError` naming the port problem instead of a bare `ValueError`.
+- **Only `localhost` itself counts as loopback for the plain-http key check**, not every `*.localhost` name: nothing
+  is resolved there, and not every resolver keeps those names on loopback. **Upgrading:** a `http://<name>.localhost`
+  endpoint that takes a key needs `<name>.localhost` in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+- **Tests.** `test_schema_compat` refuses a wire `*_version` that moves in a patch release (0.16.1 moved
+  `service_version` to 1.1, which readers on 0.16.0 refuse); `test_suite_map` checks every table row, not only
+  rows that already start `| **`, and resolves names bound inside module-level `if`/`try`/`with`/`for` blocks.
 - **The GPU broker client and peer discovery no longer send tokens over plain `http://` to a host nobody allowed**
   (#289), the rule #287 gave `RemoteBackend`. With an `http://` `ARGUS_GPU_BROKER_URL` whose host is neither
   loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`: a broker token is never sent and the broker counts as unreachable,

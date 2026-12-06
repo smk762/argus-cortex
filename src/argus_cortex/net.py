@@ -174,7 +174,9 @@ PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
 
 
 def _is_loopback(host: str) -> bool:
-    if host == "localhost" or host.endswith(".localhost"):
+    # Only "localhost" itself: nothing is resolved here, and not every resolver keeps "*.localhost" on loopback
+    # (RFC 6761 asks it to; musl and plain /etc/hosts setups can send it to DNS). List such a name in the allow-list.
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback

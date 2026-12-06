@@ -439,10 +439,54 @@ def test_credentials_are_not_sent_over_plain_http_to_a_host_nobody_allowed(
 @pytest.mark.usefixtures("no_plain_http_allow")
 @pytest.mark.parametrize(
     "url",
-    ["http://127.0.0.1:11434", "http://127.9.9.9", "http://[::1]:8080", "http://localhost:1", "http://a.localhost"],
+    ["http://127.0.0.1:11434", "http://127.9.9.9", "http://[::1]:8080", "http://localhost:1", "http://LOCALHOST."],
 )
 def test_loopback_keeps_the_key_over_plain_http(url: str) -> None:
     assert RemoteBackend(url, api_key="tok").headers["Authorization"] == "Bearer tok"
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+@pytest.mark.parametrize("url", ["http://a.localhost", "http://evil.localhost:8080", "http://localhost.example.com"])
+def test_a_name_that_only_looks_like_localhost_gets_no_key_over_plain_http(url: str) -> None:
+    # Nothing is resolved, and a resolver may send "*.localhost" to DNS: only "localhost" itself counts as loopback.
+    assert "Authorization" not in RemoteBackend(url, api_key="tok").headers
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_a_backend_with_no_configured_url_calls_the_url_a_lease_names() -> None:
+    import httpx
+
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"ok": True})
+
+    b = RemoteBackend(api_key="tok")
+    b._http = httpx.Client(headers=b.headers, transport=httpx.MockTransport(handler))
+    assert b.post_json("/api/chat", {}, base_url="https://node:11434/") == {"ok": True}
+    assert seen == ["https://node:11434/api/chat"]
+    with pytest.raises(BackendError, match="no base_url"):
+        b.get_json("/api/tags")
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx")
+def test_the_real_client_builds_without_a_configured_url() -> None:
+    b = RemoteBackend()
+    try:
+        assert b._client() is not None
+    finally:
+        b.unload()
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+@pytest.mark.parametrize("configured", ["http://configured:abc", "http://configured:99999"])
+def test_a_configured_url_with_a_bad_port_is_a_clean_backend_error(configured: str) -> None:
+    b, seen = _recording_backend("http://configured:8000")
+    b.base_url = configured  # as if configured so; httpx itself never sees it, the client is injected
+    with pytest.raises(BackendError, match="port"):
+        b.post_json("/a", {}, base_url="http://other:1")
+    assert seen == []
 
 
 @pytest.mark.parametrize(

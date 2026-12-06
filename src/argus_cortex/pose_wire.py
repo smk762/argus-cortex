@@ -26,6 +26,7 @@ when they are called.
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
@@ -122,6 +123,21 @@ def _check_bbox(box: tuple[float, float, float, float]) -> tuple[float, float, f
         raise ValueError("bbox width and height must be >= 0")
     return box
 
+
+_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+def _check_relative(path: str) -> str:
+    # Lexical only: a reader that joins this onto a root still confines it (argus_cortex.fs.safe_join). A backslash
+    # counts as a separator here, so a Windows-style ..\x or \\host\share is caught.
+    parts = path.replace("\\", "/").split("/")
+    if "\x00" in path or path.startswith(("/", "\\")) or _DRIVE.match(path) or ".." in parts:
+        raise ValueError("must be a relative path inside its root: no leading '/', drive letter or '..' segment")
+    return path
+
+
+# A path relative to a root (the scanned folder, the data root, a library's root), or an upload's name.
+RelPath = Annotated[str, AfterValidator(_check_relative)]
 
 Keypoint = tuple[float, float, float]
 Keypoints = Annotated[
@@ -240,7 +256,7 @@ class PersonPose(BaseModel):
 class PoseResult(_Versioned):
     """One image's poses: the sidecar ``<stem>.pose.json`` and the body of ``POST /pose``."""
 
-    image: str = Field(..., description="Path relative to the scanned root ('/' separators), or the upload's name.")
+    image: RelPath = Field(..., description="Path relative to the scanned root ('/' separators), or the upload's name.")
     image_sha256: Sha256 = Field(..., description="SHA-256 of the image file's bytes.")
     width: int = Field(..., ge=1, description="Image width in pixels, after EXIF orientation.")
     height: int = Field(..., ge=1, description="Image height in pixels, after EXIF orientation.")
@@ -325,6 +341,9 @@ class PoseSetItem(BaseModel):
     def _reason_agrees(self) -> PoseSetItem:
         if self.usable and self.unusable_reason is not None:
             raise ValueError("a usable item has no unusable_reason")
+        placed = (self.cluster is not None, self.xy is not None)
+        if placed != (self.usable, self.usable):
+            raise ValueError("cluster and xy are set exactly when the item is usable")
         return self
 
 
@@ -454,6 +473,15 @@ class DistanceQuantiles(BaseModel):
     p10: float = Field(..., ge=0.0, description="10th percentile.")
     p50: float = Field(..., ge=0.0, description="Median.")
     p90: float = Field(..., ge=0.0, description="90th percentile.")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> DistanceQuantiles:
+        qs = (self.p01, self.p10, self.p50, self.p90)
+        if not all(math.isfinite(q) for q in qs):
+            raise ValueError("quantiles must be finite")
+        if not self.p01 <= self.p10 <= self.p50 <= self.p90:
+            raise ValueError(f"quantiles must satisfy p01 <= p10 <= p50 <= p90, got {qs}")
+        return self
 
 
 class PoseMatch(BaseModel):
@@ -643,7 +671,7 @@ class PoseLibraryEntry(BaseModel):
     """One pose in a library: its keypoints and where they came from."""
 
     id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", description="Unique within the library.")
-    source_image: str = Field(..., description="The image the pose was extracted from, relative to its root.")
+    source_image: RelPath = Field(..., description="The image the pose was extracted from, relative to its root.")
     source_sha256: Sha256 = Field(..., description="SHA-256 of the source image.")
     width: int = Field(..., ge=1, description="Source width in pixels; the keypoints' coordinate frame.")
     height: int = Field(..., ge=1, description="Source height in pixels.")
@@ -728,7 +756,7 @@ SKIP_MAX_IMAGES = "max_images"
 class ImageOutcome(BaseModel):
     """What happened to one image of a folder run."""
 
-    image: str = Field(..., description="Path relative to the scanned root ('/' separators).")
+    image: RelPath = Field(..., description="Path relative to the scanned root ('/' separators).")
     status: ScanStatus
     reason: str | None = Field(
         None,
@@ -775,7 +803,7 @@ class ScanSummary(_Versioned):
 class ScanRequest(BaseModel):
     """``POST /pose/scan``: a folder under the data root to pose into sidecars."""
 
-    path: str = Field(..., description="Folder (or one image) relative to ARGUS_PUPPET_DATA_ROOT.")
+    path: RelPath = Field(..., description="Folder (or one image) relative to ARGUS_PUPPET_DATA_ROOT.")
     recursive: bool = Field(False, description="Include subfolders.")
     overwrite: bool = Field(False, description="Re-pose images that already have a sidecar.")
 
@@ -784,7 +812,7 @@ class PoseSetSource(BaseModel):
     """A set of poses, given inline or as a folder of sidecars under the data root: exactly one of the two."""
 
     results: list[PoseResult] | None = Field(None, description="The poses themselves (e.g. sidecars a client read).")
-    path: str | None = Field(
+    path: RelPath | None = Field(
         None, description="A folder relative to ARGUS_PUPPET_DATA_ROOT whose <stem>.pose.json sidecars are the set."
     )
     recursive: bool = Field(True, description="With path: include sidecars in subfolders.")
@@ -858,6 +886,12 @@ class AdherenceMatch(BaseModel):
             raise ValueError("output, distance and shared_joints are all set or all null")
         if self.output is None and (self.close or self.mirrored):
             raise ValueError("a target person with no matched output person is neither close nor mirrored")
+        if self.output is None and self.mirrored_distance is not None:
+            raise ValueError("a target person with no matched output person has no mirrored_distance")
+        if self.close and self.mirrored:
+            raise ValueError("mirrored means not close as posed: close and mirrored are never both true")
+        if self.mirrored and self.mirrored_distance is None:
+            raise ValueError("a mirrored match needs its mirrored_distance")
         return self
 
 
