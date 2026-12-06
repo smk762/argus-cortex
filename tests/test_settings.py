@@ -47,6 +47,13 @@ def test_parse_env() -> None:
     assert bad == [10, 11]
 
 
+def test_a_nul_in_a_value_still_sets_the_name_to_a_value_nothing_accepts() -> None:
+    # Unset can mean switched off for a protection flag, so a corrupted line still overrides the earlier one.
+    values, bad = settings.parse_env("GUARD=on\nGUARD=tr\x00ue\nTOKEN='ab\x00c'\n")
+    assert values == {"GUARD": "tr\ufffdue", "TOKEN": "ab\ufffdc"}
+    assert bad == [2, 3]
+
+
 def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
     text = 'A="abc" # prod key\nB=\'x y\'   # note\nC="a" x "b"\nD="unclosed\nE=\'a\'b\nF=""\nG="#" # c\n'
     values, bad = settings.parse_env(text)

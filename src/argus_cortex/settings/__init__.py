@@ -104,7 +104,8 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
 
     A bad line whose name is valid still sets that name, to the line's whole value text, quotes included. A typo then
     reaches the caller as a value it does not recognise, which it refuses or warns about, rather than as unset, which
-    for a protection flag or a token can mean switched off.
+    for a protection flag or a token can mean switched off. A NUL in a value makes the line bad too, and becomes U+FFFD,
+    because the environment cannot hold one.
     """
     values: dict[str, str] = {}
     bad: list[int] = []
@@ -115,15 +116,19 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
         line = line.removeprefix("export ").lstrip()
         name, sep, value = line.partition("=")
         name = name.strip()
-        if not sep or not _NAME.fullmatch(name) or "\x00" in value:
+        if not sep or not _NAME.fullmatch(name):
             bad.append(number)
             continue
+        if "\x00" in value:
+            bad.append(number)
+            value = value.replace("\x00", "\ufffd")
         unstripped, value = value, value.strip()
         if value[:1] in ("'", '"'):
             close = value.find(value[0], 1)
             rest = value[close + 1 :] if close > 0 else ""
             if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
-                bad.append(number)
+                if not bad or bad[-1] != number:
+                    bad.append(number)
             else:
                 value = value[1:close]
         else:
