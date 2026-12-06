@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: help install lint format test schema build clean
+.PHONY: help install lint format imports test schema build clean
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -12,6 +12,9 @@ install:  ## Create venv and install with test extras
 lint:  ## Ruff check + format check
 	$(UV)x ruff@0.15.16 check src/ tests/
 	$(UV)x ruff@0.15.16 format --check src/ tests/
+
+imports:  ## Import contracts (.importlinter)
+	PYTHONPATH=src $(UV)x --from 'import-linter==2.17' lint-imports --no-cache
 
 format:  ## Ruff autoformat + autofix
 	$(UV)x ruff@0.15.16 format src/ tests/

@@ -160,7 +160,8 @@ store.ensure_schema()                 # idempotent bootstrap of the lineage tabl
 # one atomic unit — the asset + caption + edit commit together or not at all
 with store.transaction():
     asset_id = store.record_asset(SourceAsset(uri="immich://…", sha256="…"))
-    # lens emits a CaptionResult; cortex ingests it (cortex never imports lens)
+    # lens emits a CaptionResult; cortex ingests it (cortex never imports lens;
+    # .importlinter contract no-sibling-argus-packages)
     cap_id = store.record_caption(asset_id, Caption.from_caption_result(result, profile={...}))
     store.record_edit(cap_id, HumanEdit(edited_caption="…", editor="alice"))
 
