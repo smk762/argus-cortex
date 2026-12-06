@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+
 ### Added
 - **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
   service package (`no-sibling-argus-packages`: a library imports no service) and keeps
