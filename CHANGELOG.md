@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
+  (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 
 ### Added

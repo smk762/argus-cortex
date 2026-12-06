@@ -57,6 +57,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
+| Get a retina `/infer` read ahead of queued batch work | `X-Argus-Priority` (a class from `argus_cortex.gpu_wire.PRIORITY_CLASSES`; none is `interactive`) on **retina** `POST /infer`; `/health`'s `queued` counts the waiting calls | Run your own detector to skip the queue, or send `realtime` for bulk work. |
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml`; a call to an Ollama iris serves leases `ollama:<model>` and goes to the grant's `base_url` (darkroom `expand`, lens `prose`/`refine`/`verify`) | Keep your own idle-unload or keep-alive policy, or call a GPU-backed Ollama unleased. |
 | Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rule handrolled-health; suite rule service-peer-label |
