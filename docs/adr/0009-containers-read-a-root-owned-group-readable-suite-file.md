@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 deciders: [smk762]
 supersedes: []
-superseded-by: []
+superseded-by: [11]
 tags: [security, cortex, settings, containers]
 ---
 

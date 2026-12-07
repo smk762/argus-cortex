@@ -24,8 +24,8 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
   container's user before you start it.
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
-  group or others, and must not be readable by them unless root owns it (a root-owned ``0444`` secret mount is the
-  one accepted exception). A refused, unreadable or missing file is the same as no file: a warning, then every
+  group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
+  by its group (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
   feature it would have configured is off, and a token it would have supplied leaves its route closed.
 * **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
   nothing else.
@@ -105,8 +105,9 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
 
     A bad line whose name is valid still sets that name, to the line's whole value text, quotes included. A typo then
     reaches the caller as a value it does not recognise, which it refuses or warns about, rather than as unset, which
-    for a protection flag or a token can mean switched off. A NUL in a value makes the line bad too, and becomes U+FFFD,
-    because the environment cannot hold one.
+    for a protection flag or a token can mean switched off. A line whose value holds a NUL is the exception: it is
+    bad and sets nothing, so an earlier line for that name stays in force (the environment cannot hold a NUL, and a
+    corrupted line must not replace a value that was valid).
     """
     values: dict[str, str] = {}
     bad: list[int] = []
@@ -122,7 +123,7 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
             continue
         if "\x00" in value:
             bad.append(number)
-            value = value.replace("\x00", "\ufffd")
+            continue
         unstripped, value = value, value.strip()
         if value[:1] in ("'", '"'):
             close = value.find(value[0], 1)
@@ -180,8 +181,11 @@ def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -
         )
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: chmod 600 {path}")
-    if st.st_uid != 0 and mode & (stat.S_IRGRP | stat.S_IROTH):
-        raise SettingsRefused(f"{path} is readable by group or others (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IROTH:
+        fix = f"chmod 640 {path} (root:{SUITE_GROUP})" if st.st_uid == 0 else f"chmod 600 {path}"
+        raise SettingsRefused(f"{path} is readable by others (mode {mode:o}); run: {fix}")
+    if st.st_uid != 0 and mode & stat.S_IRGRP:
+        raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: chmod 600 {path}")
 
 
 def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:

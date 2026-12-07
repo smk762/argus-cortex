@@ -53,10 +53,10 @@ def test_export_may_be_followed_by_any_whitespace() -> None:
     assert bad == []
 
 
-def test_a_nul_in_a_value_still_sets_the_name_to_a_value_nothing_accepts() -> None:
-    # Unset can mean switched off for a protection flag, so a corrupted line still overrides the earlier one.
+def test_a_nul_line_is_bad_and_leaves_an_earlier_value_in_force() -> None:
+    # A corrupted line must not replace a protection flag or a token that an earlier line set to a valid value.
     values, bad = settings.parse_env("GUARD=on\nGUARD=tr\x00ue\nTOKEN='ab\x00c'\n")
-    assert values == {"GUARD": "tr\ufffdue", "TOKEN": "ab\ufffdc"}
+    assert values == {"GUARD": "on"}
     assert bad == [2, 3]
 
 
@@ -163,8 +163,9 @@ def test_a_file_others_can_read_or_write_is_not_read(suite: Path, mode: int, cap
 
 
 @posix_only
-def test_root_owned_read_only_mount_is_accepted_but_never_a_writable_one(suite: Path, monkeypatch) -> None:
-    """A root-owned 0444 file is how a container secret is mounted. Group- or world-writable is refused for anyone."""
+def test_root_owned_group_file_is_accepted_but_never_a_world_readable_or_writable_one(suite: Path, monkeypatch) -> None:
+    """A root-owned file may be readable by its group (root:argus 640), never by others (ADR-0011), and group- or
+    world-writable is refused for anyone."""
     real = os.fstat
 
     def as_root(mode: int):
@@ -175,8 +176,13 @@ def test_root_owned_read_only_mount_is_accepted_but_never_a_writable_one(suite: 
         return fake
 
     suite.write_text("ARGUS_X=1\n", encoding="utf-8")
-    monkeypatch.setattr(os, "fstat", as_root(0o444))
-    assert settings.read_suite_file(suite) == {"ARGUS_X": "1"}
+    for mode in (0o640, 0o440, 0o600, 0o400):
+        monkeypatch.setattr(os, "fstat", as_root(mode))
+        assert settings.read_suite_file(suite) == {"ARGUS_X": "1"}
+    for mode in (0o444, 0o644, 0o604):
+        monkeypatch.setattr(os, "fstat", as_root(mode))
+        with pytest.raises(settings.SettingsRefused, match="readable by others .*chmod 640"):
+            settings.read_suite_file(suite)
     monkeypatch.setattr(os, "fstat", as_root(0o664))
     with pytest.raises(settings.SettingsRefused, match="writable"):
         settings.read_suite_file(suite)
