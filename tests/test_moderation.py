@@ -765,3 +765,20 @@ def test_url_credentials_still_go_over_https_loopback_and_allowed_hosts(monkeypa
     assert _http._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "203.0.113.9:8080")
     assert _http._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://203.0.113.9/infer", "data:,{}"])
+def test_request_helpers_refuse_a_url_that_is_not_http(url: str) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415 - the private helpers under test
+
+    with pytest.raises(ModerationConfigError, match="http"):
+        _http.get_json(url, 5, "OCR", OcrCheckFailed)
+    with pytest.raises(ModerationConfigError, match="http"):
+        _http.post_json(url, b"", "text/plain", 5, "OCR", OcrCheckFailed)
+
+
+def test_the_opener_has_no_handler_for_another_scheme() -> None:
+    """A redirect to ftp: or file: finds no handler, so it fails instead of being followed."""
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    assert set(_http._OPENER.handle_open) <= {"http", "https"}
