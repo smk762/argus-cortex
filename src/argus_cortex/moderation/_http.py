@@ -16,8 +16,18 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 
 # Ignore HTTP(S)_PROXY: images go straight to the configured server, never
-# through whatever proxy happens to be in the environment.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# through whatever proxy happens to be in the environment. Only the http(s)
+# handlers are registered (no file:, ftp: or data:), so a redirect cannot
+# switch the request to another scheme either.
+_OPENER = urllib.request.OpenerDirector()
+for _handler in (
+    urllib.request.HTTPHandler,
+    urllib.request.HTTPSHandler,
+    urllib.request.HTTPDefaultErrorHandler,
+    urllib.request.HTTPRedirectHandler,
+    urllib.request.HTTPErrorProcessor,
+):
+    _OPENER.add_handler(_handler())
 
 
 class ModerationConfigError(ValueError):
@@ -147,6 +157,8 @@ def _request_json(
     *,
     missing_ok: bool = False,
 ) -> object:
+    if urlsplit(url).scheme not in {"http", "https"}:
+        raise ModerationConfigError(f"the {service} URL must be an http(s) URL")
     url, auth = _split_credentials(url)
     req = urllib.request.Request(url, data=body, headers={**headers, **auth}, method=method)
     try:
