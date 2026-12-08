@@ -171,7 +171,7 @@ def test_root_owned_group_file_is_accepted_but_never_a_world_readable_or_writabl
     def as_root(mode: int):
         def fake(fd: int):
             st = real(fd)
-            return os.stat_result((0o100000 | mode, *st[1:4], 0, *st[5:]))
+            return os.stat_result((0o100000 | mode, *st[1:4], 0, settings.SUITE_GID, *st[6:]))  # root:argus
 
         return fake
 
@@ -297,6 +297,23 @@ def test_one_root_owned_group_file_serves_root_and_non_root_images_and_a_host_us
     assert "another user" in (_refusal_for(path, mine, 0, []) or "")  # root can open it, and still must not trust it
     # The group may read, never write.
     assert "writable" in (_refusal_for(path, _stat(0, settings.SUITE_GID, 0o660), 10001, [settings.SUITE_GID]) or "")
+
+
+@posix_only
+def test_a_root_owned_file_is_readable_only_by_the_suite_group() -> None:
+    path = Path(settings.SYSTEM_SUITE_FILE)
+    settings._check_owner_only(path, _stat(0, settings.SUITE_GID, 0o640))
+    settings._check_owner_only(path, _stat(0, 4242, 0o600))  # the group cannot read it, so its gid does not matter
+    for broad in (100, 4242):  # users, or any other group
+        with pytest.raises(settings.SettingsRefused, match=f"chown root:{settings.SUITE_GROUP}"):
+            settings._check_owner_only(path, _stat(0, broad, 0o640))
+
+
+def test_only_cr_and_lf_end_a_line() -> None:
+    text = "A=one\x0ctwo\nB='x\u2028y'\r\nC=a\x85b\rbad line\nD=4\n"
+    values, bad = settings.parse_env(text)
+    assert values == {"A": "one\x0ctwo", "B": "x\u2028y", "C": "a\x85b", "D": "4"}
+    assert bad == [4]  # the number an editor shows
 
 
 @posix_only

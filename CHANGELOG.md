@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Upgrading:** a root-owned `0444` suite file is no longer read; `chown root:argus` it and `chmod 640`.
 - **A suite-file line whose value holds a NUL sets nothing**: it is still reported bad, and an earlier line for the
   same name stays in force, so a corrupted `GUARD=...` no longer replaces a valid one with a value read as off.
+- **A root-owned, group-readable suite file must belong to group `argus`** (gid 8120, or the host's `argus` group;
+  ADR-0011's layout): a `root:users` or `root:adm` 640 file handed its secrets to every member of that group.
+  **Upgrading:** a root-owned 640 suite file in any other group is no longer read; `chown root:argus` it.
+- **A suite file's lines end only at `\n`, `\r\n` or `\r`**: a form feed, `\x85`, U+2028 or U+2029 in a value no longer
+  cuts it short or shifts the line numbers a warning reports.
 - **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
   it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
   now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.

@@ -130,10 +130,26 @@ def _defined(tree: ast.Module) -> set[str]:
                     bound = p.rest if isinstance(p, ast.MatchMapping) else getattr(p, "name", None)
                     if bound:
                         names.add(bound)
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             for child in ast.iter_child_nodes(node):
-                if not isinstance(child, ast.stmt):
-                    names.update(w.target.id for w in ast.walk(child) if isinstance(w, ast.NamedExpr))
+                # A handler's or case's body is reached through _module_level; only its own expression is scanned.
+                if isinstance(child, ast.ExceptHandler):
+                    child = child.type
+                elif isinstance(child, ast.match_case):
+                    child = child.guard
+                if child is not None and not isinstance(child, ast.stmt):
+                    names |= _walrus_targets(child)
+    return names
+
+
+def _walrus_targets(node: ast.AST) -> set[str]:
+    """The names ``:=`` binds in expression *node*'s scope. A lambda is a scope of its own; a comprehension's
+    walrus binds in the enclosing scope (PEP 572), so it counts."""
+    if isinstance(node, ast.Lambda):
+        return set()
+    names = {node.target.id} if isinstance(node, ast.NamedExpr) else set()
+    for child in ast.iter_child_nodes(node):
+        names |= _walrus_targets(child)
     return names
 
 
@@ -196,6 +212,18 @@ def test_names_bound_by_except_star_and_match_count_as_defined() -> None:
     names = _defined(ast.parse(src))
     assert {"group", "first", "others", "head", "tail", "px"} <= names
     assert "_" not in names
+
+
+def test_a_walrus_in_a_nested_scope_is_not_module_level() -> None:
+    src = (
+        "try:\n    pass\nexcept ValueError:\n    def f():\n        (in_handler := 1)\n"
+        "match cfg:\n    case 1 if (guarded := 2):\n        def g():\n            (in_case := 3)\n"
+        "h = lambda: (in_lambda := 4)\n"
+        "squares = [last := i for i in range(3)]\n"
+    )
+    names = _defined(ast.parse(src))
+    assert {"guarded", "last", "h", "squares"} <= names
+    assert not {"in_handler", "in_case", "in_lambda"} & names
 
 
 def test_an_attribute_or_subscript_target_binds_nothing() -> None:

@@ -25,7 +25,7 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
   group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
-  by its group (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
+  by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
   feature it would have configured is off, and a token it would have supplied leaves its route closed.
 * **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
   nothing else.
@@ -88,6 +88,9 @@ _NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + EN
 
 
 _TRAILING_COMMENT = re.compile(r"\s+#.*")
+# Only \r\n, \r and \n end a line: str.splitlines also breaks on \f, \v, \x1c-\x1e, \x85, U+2028 and U+2029, which
+# would cut a literal value short and shift every line number reported after it.
+_LINE_END = re.compile(r"\r\n|\r|\n")
 _EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab included)
 
 
@@ -111,7 +114,7 @@ def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
     """
     values: dict[str, str] = {}
     bad: list[int] = []
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in enumerate(_LINE_END.split(text), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -186,6 +189,23 @@ def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -
         raise SettingsRefused(f"{path} is readable by others (mode {mode:o}); run: {fix}")
     if st.st_uid != 0 and mode & stat.S_IRGRP:
         raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IRGRP and st.st_gid not in _suite_gids():
+        # Root-owned and group-readable: only the suite group may read it (ADR-0011), not users, staff or adm.
+        raise SettingsRefused(
+            f"{path} is readable by group {st.st_gid}, not {SUITE_GROUP} ({SUITE_GID}); "
+            f"run: chown root:{SUITE_GROUP} {path} (or chmod 600 {path})"
+        )
+
+
+def _suite_gids() -> frozenset[int]:
+    """The gids that may read a root-owned suite file: :data:`SUITE_GID`, and the host's ``argus`` group if its gid
+    differs. A container usually has no ``argus`` group name, only the gid from ``group_add``."""
+    gids = {SUITE_GID}
+    with contextlib.suppress(ImportError, KeyError):
+        import grp  # POSIX only, and only reached on POSIX
+
+        gids.add(grp.getgrnam(SUITE_GROUP).gr_gid)
+    return frozenset(gids)
 
 
 def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
