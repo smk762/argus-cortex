@@ -76,7 +76,8 @@ def service_env(service: str, name: str) -> str:
 
 
 def _one_line(value: str, what: str) -> None:
-    # str.splitlines (which parse_env uses) also breaks on \v, \f, \x1c-\x1e, \x85, \u2028 and \u2029.
+    # parse_env ends a line only at \r or \n, but editors and other .env readers may also break on what
+    # str.splitlines does: \v, \f, \x1c-\x1e, \x85, \u2028 and \u2029.
     if value.splitlines() not in ([], [value]):
         raise ValueError(f"{what} must be one line")
 
