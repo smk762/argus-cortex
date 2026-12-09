@@ -42,6 +42,7 @@ import os
 import re
 import stat
 import threading
+import types
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 
@@ -83,8 +84,17 @@ DISABLED = frozenset({"off", "none"})
 MAX_FILE_BYTES = 64 * 1024
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Variables apply() never sets: they change which code a process or its children load.
-_NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + ENV_FILE_VAR + ")")
+# Variables apply() never sets: they change which code a process or its children load (the shell, the dynamic
+# loader, an interpreter's startup options, git's helper commands), or which proxy and CA bundle its HTTP clients
+# trust. Matched whole, in any case: http_proxy is usually lower-case.
+_NOT_APPLIED = re.compile(
+    r"(PATH|IFS|ENV|BASH_ENV|BASH_FUNC_.*|LD_.*|DYLD_.*|PYTHON.*"
+    r"|NODE_OPTIONS|NODE_PATH|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS"
+    r"|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|GIT_.*"
+    r"|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|(HTTPS?|FTP|ALL|NO)_PROXY"
+    r"|" + ENV_FILE_VAR + ")",
+    re.IGNORECASE,
+)
 
 
 _TRAILING_COMMENT = re.compile(r"\s+#.*")
@@ -152,7 +162,9 @@ def suite_file_candidates() -> tuple[Path, ...]:
         return (Path(named).expanduser(),)
     out: list[Path] = []
     config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if config_home:
+    # A relative XDG_CONFIG_HOME is ignored, as the XDG spec says: it would name a file under whatever directory
+    # the process was started in.
+    if config_home and Path(config_home).is_absolute():
         out.append(Path(config_home) / SUITE_DIR / SUITE_FILE)
     else:
         with contextlib.suppress(RuntimeError):  # no home directory (a bare container user)
@@ -230,7 +242,8 @@ def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
 
 
 _lock = threading.Lock()
-_cache: tuple[tuple[object, ...], dict[str, str]] | None = None
+_cache: tuple[tuple[object, ...], Mapping[str, str]] | None = None
+_NO_SETTINGS: Mapping[str, str] = types.MappingProxyType({})
 _warned: set[tuple[str, str]] = set()
 
 
@@ -242,9 +255,11 @@ def _warn_once(path: Path, message: str) -> None:
 
 
 def suite_settings() -> Mapping[str, str]:
-    """The suite file's values, or an empty mapping when there is no usable file. Never raises.
+    """The suite file's values, read-only, or an empty mapping when there is no usable file. Never raises.
 
-    A file that is refused or cannot be read is reported once in the log and then treated as absent.
+    The file is the first candidate that exists (:func:`suite_file`). If it is refused or cannot be read, that is
+    reported once in the log and there are no settings: a later candidate is not read in its place, so a user file
+    with the wrong mode is fixed, not silently replaced by the system file's values.
     """
     global _cache
     explicit = bool(os.environ.get(ENV_FILE_VAR, "").strip())
@@ -262,21 +277,20 @@ def suite_settings() -> Mapping[str, str]:
         with _lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
+        values: Mapping[str, str] = _NO_SETTINGS
         try:
-            values = read_suite_file(path)
+            # A read-only view: every caller shares the cached mapping, so none may change it for the others.
+            values = types.MappingProxyType(read_suite_file(path))
         except SettingsRefused as exc:
             _warn_once(path, f"not read: {exc}")
-            values = {}
         except PermissionError:
             _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
-            values = {}
         except OSError as exc:
             _warn_once(path, f"not read ({type(exc).__name__})")
-            values = {}
         with _lock:
             _cache = (key, values)
         return values
-    return {}
+    return _NO_SETTINGS
 
 
 def get(name: str, default: str | None = None) -> str | None:
@@ -348,8 +362,10 @@ def apply(names: Collection[str] | None = None) -> list[str]:
     """Copy suite-file values into ``os.environ`` where the variable is unset or blank; returns the names set.
 
     For code that reads the environment directly: call it once at startup, before that code runs. *names* limits it
-    to those variables. Variables that change what a process loads (``PATH``, ``LD_*``, ``DYLD_*``, ``PYTHON*``) are
-    never set from the file.
+    to those variables. Variables that change what a process or its children load (``PATH``, ``LD_*``, ``DYLD_*``,
+    ``PYTHON*``, ``NODE_OPTIONS``, ``JAVA_TOOL_OPTIONS``, ``PERL5OPT``, ``RUBYOPT``, ``GIT_*``, ``BASH_FUNC_*``) or
+    which proxy and CA bundle its HTTP clients trust (``HTTP_PROXY`` and its kin, ``SSL_CERT_FILE``, ``REQUESTS_CA_BUNDLE``) are
+    never set from the file, in any letter case: set those in the service's own environment.
     """
     applied: list[str] = []
     for name, value in suite_settings().items():

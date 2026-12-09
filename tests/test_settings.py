@@ -366,3 +366,84 @@ def test_the_as_check_looks_at_the_container_file_not_the_personal_one(
     monkeypatch.setenv(settings.ENV_FILE_VAR, "off")
     assert main(["--as", str(other)]) == 0
     assert "disables it" in capsys.readouterr().out
+
+
+def test_a_relative_xdg_config_home_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The XDG spec says to ignore one. Followed, it names a file under whatever directory the process started in."""
+    planted = tmp_path / "relative" / "argus" / "suite.env"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("ARGUS_T_PLANTED=1\n", encoding="utf-8")
+    planted.chmod(0o600)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(settings.ENV_FILE_VAR)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative")
+    candidates = settings.suite_file_candidates()
+    assert all(path.is_absolute() for path in candidates)
+    assert planted not in [path.resolve() for path in candidates]
+    assert candidates[-1] == Path(settings.SYSTEM_SUITE_FILE)
+
+
+def test_the_settings_mapping_is_read_only(suite: Path) -> None:
+    """Every caller gets the cached mapping: one that changed it would change the settings for all the others."""
+    suite.write_text("ARGUS_T_ONE=1\n", encoding="utf-8")
+    values = settings.suite_settings()
+    with pytest.raises(TypeError):
+        values["ARGUS_T_ONE"] = "changed"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        values["ARGUS_T_NEW"] = "added"  # type: ignore[index]
+    assert settings.suite_settings() == {"ARGUS_T_ONE": "1"} and settings.get("ARGUS_T_NEW") is None
+
+
+def test_no_settings_is_read_only_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")
+    with pytest.raises(TypeError):
+        settings.suite_settings()["ARGUS_T_NEW"] = "added"  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NODE_OPTIONS",
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "PERL5OPT",
+        "PERL5LIB",
+        "RUBYOPT",
+        "GIT_SSH_COMMAND",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "ld_preload",
+    ],
+)
+def test_apply_never_sets_a_variable_that_starts_code_or_redirects_traffic(
+    suite: Path, name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    suite.write_text(f"{name}=from-the-file\nARGUS_T_UPSTREAM_PROXY=kept\n", encoding="utf-8")
+    for unset in (name, "ARGUS_T_UPSTREAM_PROXY"):
+        monkeypatch.setenv(unset, "x")  # records how it was, so it is restored whatever apply() does
+        monkeypatch.delenv(unset)
+    with caplog.at_level(logging.WARNING):
+        assert settings.apply() == ["ARGUS_T_UPSTREAM_PROXY"]  # a service's own *_PROXY name is not the standard one
+    assert name not in os.environ and name in caplog.text
+
+
+@posix_only
+def test_a_refused_file_is_not_replaced_by_a_later_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A user file with the wrong mode gives no settings: the system file's values do not quietly stand in."""
+    user = tmp_path / "config" / "argus" / "suite.env"
+    user.parent.mkdir(parents=True)
+    user.write_text("ARGUS_T_WHERE=user\n", encoding="utf-8")
+    user.chmod(0o644)
+    system = tmp_path / "system.env"
+    system.write_text("ARGUS_T_WHERE=system\n", encoding="utf-8")
+    system.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(settings, "SYSTEM_SUITE_FILE", str(system))
+    assert settings.suite_file() == user
+    assert settings.suite_settings() == {} and settings.get("ARGUS_T_WHERE") is None
+    user.chmod(0o600)
+    assert settings.get("ARGUS_T_WHERE") == "user"

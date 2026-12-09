@@ -192,7 +192,8 @@ def version_moves(old: dict[str, Any], new: dict[str, Any], tag: str, releasing:
 
 
 def release_version(changelog: str) -> str | None:
-    """The newest dated version heading (``## [X.Y.Z]``); ``Unreleased`` doesn't count."""
+    """The first version heading (``## [X.Y.Z]``), which in a Keep a Changelog file is the newest release;
+    ``Unreleased`` doesn't count. Document order decides, not the heading's date (a heading need not have one)."""
     m = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.M)
     return m.group(1) if m else None
 
@@ -386,9 +387,13 @@ def test_a_removed_or_renamed_schema_file_breaks_outside_a_major() -> None:
     assert removed(at_tag, at_tag | {"c-schema.json"}, "v0.8.0", None) == []  # a new file is additive
 
 
-def test_release_version_is_the_newest_dated_heading() -> None:
+def test_release_version_is_the_first_version_heading() -> None:
     assert release_version("# Changelog\n\n## [Unreleased]\n\n## [0.9.0] - 2026-12-01\n\n## [0.8.0]\n") == "0.9.0"
     assert release_version("## [Unreleased]\n") is None
+    # The top heading is the release being prepared, whatever the dates say: a mistyped or missing date on it
+    # must not hand the check an older version to compare against.
+    assert release_version("## [Unreleased]\n\n## [0.9.0] - 2025-01-01\n\n## [0.8.0] - 2026-01-01\n") == "0.9.0"
+    assert release_version("## [Unreleased]\n\n## [0.9.0]\n\n## [0.8.0] - 2026-01-01\n") == "0.9.0"
 
 
 def test_a_wire_version_moves_only_in_a_minor_or_major_release() -> None:

@@ -339,11 +339,14 @@ def _one_of_matches(schema: dict, doc: dict) -> int:
     and fails on any other keyword or type, so a schema change cannot quietly turn a branch into a match."""
 
     def holds(branch: dict) -> bool:
-        assert set(branch) <= {"required", "properties"}, f"_one_of_matches cannot check {sorted(branch)}"
+        # Raised, not asserted: python -O strips an assert, and the helper would then count a partial check.
+        if not set(branch) <= {"required", "properties"}:
+            raise AssertionError(f"_one_of_matches cannot check {sorted(branch)}")
         if not all(k in doc for k in branch.get("required", [])):
             return False
         for k, v in branch.get("properties", {}).items():
-            assert set(v) == {"type"} and v["type"] in _JSON_TYPES, f"_one_of_matches cannot check {k}: {v}"
+            if set(v) != {"type"} or v["type"] not in _JSON_TYPES:
+                raise AssertionError(f"_one_of_matches cannot check {k}: {v}")
             if k in doc and not isinstance(doc[k], _JSON_TYPES[v["type"]]):  # an absent optional property passes
                 return False
         return True
@@ -359,6 +362,27 @@ def test_one_of_matches_skips_an_absent_optional_property_and_refuses_what_it_ca
         _one_of_matches({"oneOf": [{"properties": {"n": {"type": "integer"}}}]}, {"n": 1})
     with pytest.raises(AssertionError, match="cannot check"):
         _one_of_matches({"oneOf": [{"required": ["a"], "minProperties": 1}]}, {"a": 1})
+
+
+def test_the_schema_bounds_a_keypoint_score_as_the_validator_does() -> None:
+    """A reader that validates with the committed schema alone refuses the score 1.5 the models refuse."""
+    found = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if len(node.get("prefixItems", [])) == 3:
+                found.append(node["prefixItems"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(json.loads((ROOT / "puppet-wire-schema.json").read_text(encoding="utf-8")))
+    assert found, "no keypoint triple in the schema"
+    for x, y, score in found:
+        assert (score.get("minimum"), score.get("maximum")) == (0.0, 1.0)
+        assert "minimum" not in x and "maximum" not in y  # coordinates are pixels, not bounded
 
 
 @pytest.mark.parametrize(

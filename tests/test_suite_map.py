@@ -26,7 +26,7 @@ CITED = re.compile(r"argus_cortex(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
 def _section(name: str, text: str | None = None) -> list[str]:
     lines = (SUITE.read_text(encoding="utf-8") if text is None else text).splitlines()
-    start = next(i for i, ln in enumerate(lines) if ln.startswith(f"## {name}"))
+    start = next(i for i, ln in enumerate(lines) if ln.rstrip() == f"## {name}")  # the whole heading, not a prefix
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return lines[start + 1 : end]
 
@@ -105,6 +105,9 @@ def _targets(node: ast.AST) -> set[str]:
     return set()
 
 
+_TYPE_ALIAS: tuple[type, ...] = (ast.TypeAlias,) if hasattr(ast, "TypeAlias") else ()  # "type X = ..." (3.12)
+
+
 def _defined(tree: ast.Module) -> set[str]:
     """The names a module binds at its top level, including inside module-level compound statements."""
     names: set[str] = set()
@@ -114,8 +117,13 @@ def _defined(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.Assign):
             for t in node.targets:
                 names |= _targets(t)
-        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is not None:  # a bare "x: int" declares a type and binds nothing
+                names |= _targets(node.target)
+        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor)):
             names |= _targets(node.target)
+        elif isinstance(node, _TYPE_ALIAS):
+            names.add(node.name.id)
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
                 if item.optional_vars is not None:
@@ -143,10 +151,12 @@ def _defined(tree: ast.Module) -> set[str]:
 
 
 def _walrus_targets(node: ast.AST) -> set[str]:
-    """The names ``:=`` binds in expression *node*'s scope. A lambda is a scope of its own; a comprehension's
-    walrus binds in the enclosing scope (PEP 572), so it counts."""
+    """The names ``:=`` binds in expression *node*'s scope. A lambda's body is a scope of its own, but its
+    argument defaults are evaluated in the enclosing one; a comprehension's walrus binds in the enclosing scope
+    (PEP 572), so it counts."""
     if isinstance(node, ast.Lambda):
-        return set()
+        defaults = [*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)]
+        return set().union(*(_walrus_targets(d) for d in defaults))
     names = {node.target.id} if isinstance(node, ast.NamedExpr) else set()
     for child in ast.iter_child_nodes(node):
         names |= _walrus_targets(child)
@@ -236,3 +246,28 @@ def test_a_table_without_its_separator_fails_loudly() -> None:
     text = "## Repos\n\n| **argus-x** | lib | n/a | One. |\n| **argus-y** | lib | n/a | Two. |\n"
     with pytest.raises(AssertionError, match="separator"):
         _table_rows("Repos", text)
+
+
+def test_a_section_is_found_by_its_whole_heading() -> None:
+    text = "## Repos in context\n\nnot the table\n\n## Repos\n\nthe table\n\n## Repo\n\nnor this\n"
+    assert _section("Repos", text) == ["", "the table", ""]
+    assert _section("Repo", text) == ["", "nor this"]
+    with pytest.raises(StopIteration):
+        _section("Rep", text)
+
+
+def test_a_bare_annotation_binds_nothing() -> None:
+    names = _defined(ast.parse("declared: int\nbound: int = 1\n"))
+    assert "bound" in names and "declared" not in names
+
+
+def test_a_walrus_in_a_lambda_default_binds_in_the_enclosing_scope() -> None:
+    src = "f = lambda a=(n := 3), *, k=(m := 4): (inside := a)\ng = lambda *, required: required\n"
+    names = _defined(ast.parse(src))
+    assert {"f", "g", "n", "m"} <= names and "inside" not in names
+
+
+@pytest.mark.skipif(not hasattr(ast, "TypeAlias"), reason="the type statement is Python 3.12 syntax")
+def test_a_type_alias_statement_counts_as_defined() -> None:
+    names = _defined(ast.parse("type Alias = int\nif True:\n    type Nested[T] = list[T]\n"))
+    assert {"Alias", "Nested"} <= names and "T" not in names

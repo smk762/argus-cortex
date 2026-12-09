@@ -165,8 +165,9 @@ def own_container_id(
 
 
 def _heartbeat_body(handle: GpuLease) -> dict[str, Any]:
-    """The heartbeat for *handle*. Progress is display only: a value the wire refuses (``handle.progress = 50``)
-    is dropped rather than failing the beat, which would let the broker expire a lease whose work is running."""
+    """The heartbeat for *handle*. Progress, stage and peak VRAM are reporting only: a value the wire refuses
+    (``handle.progress = 50``, a negative peak) is dropped rather than failing the beat, which would let the broker
+    expire a lease whose work is running."""
     try:
         beat = Heartbeat(peak_vram_mb=handle.peak_vram_mb, progress=handle.progress, stage=handle.stage)
     except ValueError:  # pydantic's ValidationError
@@ -176,8 +177,35 @@ def _heartbeat_body(handle: GpuLease) -> dict[str, Any]:
             handle.progress,
             handle.stage,
         )
-        beat = Heartbeat(peak_vram_mb=handle.peak_vram_mb)
+        try:
+            beat = Heartbeat(peak_vram_mb=handle.peak_vram_mb)
+        except ValueError:  # the handle is a plain object: a caller can set a peak the wire refuses too (-1, 1.5)
+            beat = Heartbeat()
     return beat.model_dump(mode="json")
+
+
+def _release_body(outcome: ReleaseOutcome, peak_vram_mb: int | None, detail: str | None) -> dict[str, Any]:
+    """The release for a lease. A peak the wire refuses is dropped, as in :func:`_heartbeat_body`: failing here would
+    leave the lease held until its TTL ran out."""
+    try:
+        release = LeaseRelease(outcome=outcome, peak_vram_mb=peak_vram_mb, detail=detail)
+    except ValueError:
+        release = LeaseRelease(outcome=outcome, detail=detail)
+    return release.model_dump(mode="json")
+
+
+async def _reap(task: asyncio.Task[Any]) -> None:
+    """Cancel *task* and wait for it to end. Its own ``CancelledError`` is dropped; one aimed at the caller while it
+    waits is raised, so a shutdown or client disconnect that lands during the wait is not lost. An error the task
+    ended with is raised as it is."""
+    me = asyncio.current_task()
+    pending = me.cancelling() if me is not None else 0
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        if me is not None and me.cancelling() > pending:
+            raise
 
 
 def _beat_interval(ttl_s: float) -> float:
@@ -592,9 +620,8 @@ class BrokerCoordinator:
             try:
                 await asyncio.wait({task}, timeout=min(4 * self.request_timeout_s, GOODBYE_WAIT_S))
             finally:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
+                with contextlib.suppress(Exception):
+                    await _reap(task)
             if unregister:
                 with contextlib.suppress(Exception):
                     await self.aunregister()
@@ -793,7 +820,7 @@ class BrokerCoordinator:
     ) -> None:
         if not lease_id:
             return
-        body = LeaseRelease(outcome=outcome, peak_vram_mb=peak_vram_mb, detail=detail).model_dump(mode="json")
+        body = _release_body(outcome, peak_vram_mb, detail)
         try:
             response = self._send(client.post, f"/leases/{lease_id}/release", json=body)
             if response.status_code >= 400 and response.status_code != 404:
@@ -856,10 +883,8 @@ class BrokerCoordinator:
                 outcome, detail = _outcome(exc)
                 raise
             finally:
-                beat.cancel()
                 try:
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await beat
+                    await _reap(beat)
                 except Exception:  # noqa: BLE001 - a dead heartbeat must not skip the release or replace the result
                     _log.warning("GPU broker heartbeat for %s ended with an error", handle.lease_id, exc_info=True)
                 finally:
@@ -1013,7 +1038,7 @@ class BrokerCoordinator:
     ) -> None:
         if not lease_id:
             return
-        body = LeaseRelease(outcome=outcome, peak_vram_mb=peak_vram_mb, detail=detail).model_dump(mode="json")
+        body = _release_body(outcome, peak_vram_mb, detail)
         try:
             response = await self._asend(
                 client.post, f"/leases/{lease_id}/release", json=body, timeout=self.request_timeout_s

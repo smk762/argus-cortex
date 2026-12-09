@@ -143,3 +143,13 @@ def test_an_age_check_cannot_hold_the_id(field: str) -> None:
     with pytest.raises(ValidationError, match=field):
         AgeCheck(checked_by="mod", checked_on=date(2026, 1, 1), **{field: "x"})
     assert set(AgeCheck.model_fields) == {"checked_by", "checked_on"}
+
+
+def test_a_release_rerun_does_not_fail_on_files_pypi_already_has() -> None:
+    """Without ``skip-existing`` a re-run's upload fails, and github-release and dispatch-stages (gated on the
+    upload's success) are skipped: a release whose last step failed could never be finished."""
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    steps = workflow.split("      - ")
+    uploads = [step for step in steps if step.startswith("uses: pypa/gh-action-pypi-publish@")]
+    assert len(uploads) == 2, "release.yml should upload to TestPyPI and to PyPI"
+    assert all("\n          skip-existing: true\n" in step for step in uploads)
