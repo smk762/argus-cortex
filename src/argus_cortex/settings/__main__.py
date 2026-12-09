@@ -125,6 +125,9 @@ Mount the directory because a single-file mount keeps the old file after an edit
 rotated token would not reach the container; and because a host with no suite file then still starts (Docker
 creates an empty directory). `group_add` is harmless for an image that runs as root.
 
+Keep only {system_name} in {system_dir}: every container that mounts it can read every file there, so put any
+other secret, backup or per-service file somewhere else.
+
 Not this: bind-mounting your own mode-600 file. A non-root image cannot open it, and a root image refuses it
 because it belongs to another user. Rootless Docker and user-namespace remapping show a root-owned file as
 nobody's, so there pass values instead (compose `env_file:` with `required: false`).
@@ -140,6 +143,7 @@ def _container() -> int:
         CONTAINER_STEPS.format(
             system=SYSTEM_SUITE_FILE,
             system_dir=str(Path(SYSTEM_SUITE_FILE).parent),
+            system_name=Path(SYSTEM_SUITE_FILE).name,
             group=SUITE_GROUP,
             gid=SUITE_GID,
             mine=mine,
@@ -174,6 +178,20 @@ def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> s
     return None
 
 
+def _say_neighbours(path: Path) -> None:
+    """Warn about other files beside the suite file: a container mounts the directory, so it can read them all."""
+    try:
+        others = sorted(p.name for p in path.parent.iterdir() if p.name != path.name)
+    except OSError:
+        return
+    if others:
+        print(
+            f"also in {path.parent}, readable by every container that mounts it: {', '.join(others)}; "
+            f"keep only {path.name} there",
+            file=sys.stderr,
+        )
+
+
 def _as_user(spec: str) -> int:
     """Would a process running as *spec* (``UID[:GID,...]``) read the suite file? Looks at owner, group and mode."""
     try:
@@ -188,6 +206,7 @@ def _as_user(spec: str) -> int:
         where = f"no {path}" if candidates else f"{ENV_FILE_VAR} disables it"
         print(f"suite file: {where}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
+    _say_neighbours(path)
     st = os.stat(path)
     who = f"uid {uid}" + (f" with groups {', '.join(map(str, gids))}" if gids else "")
     facts = f"owner {st.st_uid}, group {st.st_gid}, mode {stat.S_IMODE(st.st_mode):o}"

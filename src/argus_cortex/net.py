@@ -179,9 +179,13 @@ def _is_loopback(host: str) -> bool:
     if host == "localhost":
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(host)
     except ValueError:
         return False
+    # A dual-stack listener shows a local IPv4 client as ::ffff:127.0.0.1; Python before 3.13 calls that not loopback.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
 
 
 def plaintext_credential_host(url: str) -> str | None:

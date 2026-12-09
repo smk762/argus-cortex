@@ -241,6 +241,16 @@ def test_apply_fills_only_what_is_unset_and_never_loader_variables(suite: Path, 
     assert os.environ["PATH"] == path_before and "LD_PRELOAD" in caplog.text
 
 
+def test_apply_given_one_name_as_a_string_sets_that_name_alone(suite: Path, monkeypatch) -> None:
+    """A str is a Collection[str] too: "ARGUS_HOME" must not match ARGUS or HOME as substrings."""
+    suite.write_text("ARGUS_HOME=/srv/argus\nARGUS=x\nHOME=/tmp/elsewhere\nUS_H=y\n", encoding="utf-8")
+    for name in ("ARGUS_HOME", "ARGUS", "US_H"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", "")  # blank, so apply() would fill it if it matched
+    assert settings.apply("ARGUS_HOME") == ["ARGUS_HOME"]
+    assert "ARGUS" not in os.environ and "US_H" not in os.environ and os.environ["HOME"] == ""
+
+
 def test_cortex_reads_its_own_settings_from_the_file(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A service gets the broker, the stores and its flags from the suite file with no code change."""
     suite.write_text(
@@ -328,6 +338,21 @@ def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFix
     err = capsys.readouterr().err
     assert "would NOT read" in err and "--container" in err and SECRET not in err
     assert main(["--as", "appuser"]) == 2
+
+
+@posix_only
+def test_the_container_steps_and_the_as_check_warn_about_other_files_in_the_mounted_directory(
+    suite: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Containers mount the directory, so a secret placed beside the suite file is readable by every one of them."""
+    assert main(["--container"]) == 0
+    assert "Keep only suite.env in /etc/argus" in capsys.readouterr().out
+    assert main(["--as", str(os.geteuid())]) == 0
+    assert "also in" not in capsys.readouterr().err
+    (suite.parent / "backup.env").write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
+    assert main(["--as", str(os.geteuid())]) == 0  # advice, not a refusal: the suite file itself is fine
+    err = capsys.readouterr().err
+    assert f"also in {suite.parent}" in err and "backup.env" in err and SECRET not in err
 
 
 def test_a_file_this_process_cannot_open_warns_with_the_fix(suite: Path, monkeypatch, caplog) -> None:

@@ -606,12 +606,13 @@ def test_ocr_read_refuses_an_unknown_priority_before_sending(ocr_server, priorit
     assert fake.seen == []
 
 
-def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server) -> None:
+@pytest.mark.parametrize("header", [{"X-Argus-Test": "a\nb"}, {"X-Argus-Test\r\nX-Evil": "1"}, {"X-A\nB": "1"}])
+def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server, header: dict[str, str]) -> None:
     from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
 
     fake, url = ocr_server
     with pytest.raises(ModerationConfigError, match="line break"):
-        post_json(f"{url}/infer", b"", "text/plain", 5, "OCR", OcrCheckFailed, headers={"X-Argus-Test": "a\nb"})
+        post_json(f"{url}/infer", b"", "text/plain", 5, "OCR", OcrCheckFailed, headers=header)
     assert fake.seen == []
 
 
@@ -765,6 +766,15 @@ def test_url_credentials_still_go_over_https_loopback_and_allowed_hosts(monkeypa
     assert _http._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "203.0.113.9:8080")
     assert _http._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic
+
+
+@pytest.mark.parametrize("userinfo", ["@", ":@"])
+def test_an_empty_userinfo_sends_no_authorization_header(userinfo: str) -> None:
+    """``http://@host/`` names no credential: sending Basic of ":" would be an empty login, not none."""
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    url = f"https://{userinfo}203.0.113.9/infer"
+    assert _http._split_credentials(url) == ("https://203.0.113.9/infer", {})
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://203.0.113.9/infer", "data:,{}"])

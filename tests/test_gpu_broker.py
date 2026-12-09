@@ -1089,8 +1089,11 @@ def test_the_heartbeat_interval_stays_bounded_whatever_ttl_the_broker_answers(mo
     monkeypatch.setattr(gpu_broker, "MIN_BEAT_S", 0.5)
     interval = gpu_broker._beat_interval
     assert interval(60.0) == 20.0
-    assert interval(float("inf")) == interval(float("nan")) == interval(1e12) == gpu_broker.MAX_BEAT_S
+    assert interval(float("inf")) == interval(1e12) == gpu_broker.MAX_BEAT_S
     assert interval(1e-9) == 0.5
+    # A TTL with no usable length beats as often as allowed, never as rarely: a slow beat would lose the lease.
+    for nonsense in (float("-inf"), float("nan"), 0.0, -60.0):
+        assert interval(nonsense) == 0.5, nonsense
 
 
 def test_a_heartbeat_reply_with_an_infinite_ttl_does_not_end_the_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:

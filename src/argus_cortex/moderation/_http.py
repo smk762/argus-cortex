@@ -135,6 +135,8 @@ def _split_credentials(url: str) -> tuple[str, dict[str, str]]:
         return url, {}
     netloc = parts.netloc.rpartition("@")[2]
     bare = urlunsplit(parts._replace(netloc=netloc))
+    if not parts.username and not parts.password:  # "http://@host/" or "http://:@host/": no credential to send
+        return bare, {}
     if (target := plaintext_credential_host(bare)) is not None:
         if target not in _warned_plaintext:
             _warned_plaintext.add(target)
@@ -162,11 +164,11 @@ def post_json(
     """POST *body* to *url* and return the decoded JSON answer, sending any extra *headers*.
 
     Every transport or decoding problem is raised as *failed*, so a caller
-    checking many images can record it against the one image. A header value with a line break is a caller error,
-    raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
+    checking many images can record it against the one image. A header name or value with a line break is a caller
+    error, raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
     """
-    if any("\r" in value or "\n" in value for value in (headers or {}).values()):
-        raise ModerationConfigError(f"a {service} request header value contains a line break")
+    if any("\r" in text or "\n" in text for item in (headers or {}).items() for text in item):
+        raise ModerationConfigError(f"a {service} request header name or value contains a line break")
     sent = {**(headers or {}), "Content-Type": content_type}
     return _request_json("POST", url, body, sent, timeout, service, failed)
 

@@ -110,7 +110,8 @@ ServiceStatus = Literal["ok", "degraded", "starting"]
 SERVICE_STATUSES: tuple[str, ...] = get_args(ServiceStatus)
 PeerName = Annotated[str, Field(pattern=PEER_NAME_PATTERN, max_length=100)]
 
-_USERINFO = re.compile(r"(?<=://)[^/\s@]*@")
+# The whole userinfo, to the authority's last "@": a password may hold an unescaped "@" of its own.
+_USERINFO = re.compile(r"(?<=://)[^/?#\s]*@")
 _DETAIL_MAX = 200
 
 

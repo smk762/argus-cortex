@@ -24,6 +24,7 @@ from argus_cortex.pose_wire import (
     PoseLibrary,
     PoseLibraryEntry,
     PoseResult,
+    PoseSetComparison,
     PoseSetItem,
     PoseSetSource,
     PoseSetStats,
@@ -171,6 +172,25 @@ def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
     assert old.unusable_reasons == {} and old.count - old.usable == 2
 
 
+def test_an_unusable_item_names_its_reason_from_1_2() -> None:
+    """unusable_reason is null only when usable, or in a payload from before 1.2 (when the field did not exist)."""
+    silent = {"image": "b", "usable": False}
+    doc = _STATS | {
+        "count": 2,
+        "unusable_reasons": {},
+        "items": [{"image": "a", "usable": True, "cluster": 0, "xy": (0, 0)}, silent],
+    }
+    assert PoseSetStats.model_validate(doc | {"puppet_version": "1.1"}).items[1].unusable_reason is None
+    with pytest.raises(ValidationError, match="needs its unusable_reason"):
+        PoseSetStats.model_validate(doc)
+    with pytest.raises(ValidationError, match="needs its unusable_reason"):
+        PoseSetStats.model_validate(doc | {"puppet_version": "1.2"})
+    named = dict(
+        doc, unusable_reasons={"no_person": 1}, items=[doc["items"][0], silent | {"unusable_reason": "no_person"}]
+    )
+    assert PoseSetStats.model_validate(named).items[1].unusable_reason == "no_person"
+
+
 def test_a_reason_count_is_never_negative() -> None:
     with pytest.raises(ValidationError, match="greater than or equal to 0"):
         PoseSetStats.model_validate(_STATS | {"unusable_reasons": {"no_person": 5, "scale_too_small": -3}})
@@ -235,6 +255,67 @@ def test_quantiles_are_ordered_and_finite() -> None:
             DistanceQuantiles(n=4, **bad)
     with pytest.raises(ValidationError, match="finite"):
         DistanceQuantiles(n=4, p01=0.1, p10=0.2, p50=0.3, p90=float("inf"))
+
+
+_QUANTILES = {"n": 1, "p01": 0.02, "p10": 0.02, "p50": 0.02, "p90": 0.02}
+
+
+def _comparison(**over: object) -> dict:
+    """One output, close to one of three reference poses whose own leave-one-out baseline is never close."""
+    doc = {
+        "output_count": 1,
+        "matched_count": 1,
+        "reference_count": 3,
+        "matches": [{"image": "o.png", "nearest": "r.png", "distance": 0.02, "shared_joints": 12, "close": True}],
+        "close_eligible": 1,
+        "close_share": 1.0,
+        "baseline_eligible": 3,
+        "baseline_close_share": 0.0,
+        "close_excess": 1.0,
+        "output_nn_distance": _QUANTILES,
+        "reference_nn_distance": _QUANTILES | {"n": 3, "p90": 0.3},
+        "threshold": 0.04,
+        "coverage_divergence": 0.0,
+        "params": {},
+    }
+    return doc | over
+
+
+def test_nearest_distance_quantiles_are_null_exactly_when_nothing_was_eligible() -> None:
+    assert PoseSetComparison.model_validate(_comparison()).output_nn_distance is not None
+    far = {"image": "o.png", "nearest": "r.png", "distance": 0.5, "shared_joints": 6, "close": False}
+    none_eligible = _comparison(matches=[far], close_eligible=0, close_share=0.0, output_nn_distance=None)
+    assert PoseSetComparison.model_validate(none_eligible).output_nn_distance is None
+    no_baseline = _comparison(
+        baseline_eligible=0, baseline_close_share=None, close_excess=None, reference_nn_distance=None
+    )
+    assert PoseSetComparison.model_validate(no_baseline).reference_nn_distance is None
+    for bad, why in (
+        ({"output_nn_distance": None}, "output_nn_distance is null exactly"),
+        (dict(none_eligible, output_nn_distance=_QUANTILES), "output_nn_distance is null exactly"),
+        ({"reference_nn_distance": None}, "reference_nn_distance is null exactly"),
+        (dict(no_baseline, reference_nn_distance=_QUANTILES), "reference_nn_distance is null exactly"),
+    ):
+        with pytest.raises(ValidationError, match=why):
+            PoseSetComparison.model_validate(_comparison() | bad)
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan")])
+def test_a_distance_or_threshold_is_a_finite_number(value: float) -> None:
+    """An infinite threshold would make every matched person close, so adheres could hold for any pose."""
+    with pytest.raises(ValidationError, match="finite number"):
+        PoseAdherence.model_validate(_adherence(threshold=value))
+    for field in ("distance", "mean_distance"):
+        with pytest.raises(ValidationError, match="finite number"):
+            PoseAdherence.model_validate(_adherence(**{field: value}))
+    match = {"target": 0, "output": 0, "distance": 0.1, "shared_joints": 12, "close": True}
+    for field in ("distance", "mirrored_distance"):
+        with pytest.raises(ValidationError, match="finite number"):
+            AdherenceMatch.model_validate(match | {field: value})
+    with pytest.raises(ValidationError, match="finite number"):
+        PoseSetComparison.model_validate(_comparison(threshold=value))
+    with pytest.raises(ValidationError, match="finite number"):
+        PoseSetComparison.model_validate(_comparison(matches=[_comparison()["matches"][0] | {"distance": value}]))
 
 
 def test_an_adherence_match_is_close_or_mirrored_and_its_mirror_distance_agrees() -> None:

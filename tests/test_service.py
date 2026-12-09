@@ -110,6 +110,8 @@ def test_one_body_is_both_a_service_and_a_resident_health() -> None:
         (f"GET http://user:{SECRET}@comfy:8188/ failed", "GET http://comfy:8188/ failed"),
         (f"postgresql://argus:{SECRET}@db/argus refused", "postgresql://db/argus refused"),
         (f"redis://:{SECRET}@cache", "redis://cache"),
+        (f"GET http://user:p@{SECRET}@comfy:8188/ failed", "GET http://comfy:8188/ failed"),
+        ("GET http://comfy:8188/?to=a@b failed", "GET http://comfy:8188/?to=a@b failed"),
         ("line one\n  line two", "line one line two"),
         ("x" * 500, "x" * 200),
         ("   ", None),
