@@ -456,6 +456,9 @@ def test_an_idn_host_is_fetched_by_its_ascii_name() -> None:
         ("http://localhost:11434", None),
         ("http://LOCALHOST.:1", None),
         ("http://127.0.0.1:1", None),
+        ("http://[::1]:1", None),
+        ("http://[::ffff:127.0.0.1]:1", None),  # a local IPv4 client as a dual-stack listener names it
+        ("http://[::ffff:10.0.0.1]:1", "[::ffff:10.0.0.1]:1"),
         ("http://a.localhost", "a.localhost:80"),
         ("http://evil.localhost:8080", "evil.localhost:8080"),
         ("https://a.localhost", None),

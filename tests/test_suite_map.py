@@ -66,15 +66,26 @@ def test_every_repo_row_is_one_sentence_in_the_shape_argus_ci_parses() -> None:
     assert not long, f"repo rows over {PURPOSE_WORDS} words (the detail belongs in the repo's README): {long}"
 
 
+def _need_and_use(rows: list[str]) -> list[tuple[str, str]]:
+    """Each row's Need and Use cells. Split on every ``|`` whatever its spacing, and a row with no Use cell fails,
+    so no row escapes the word limit by its formatting."""
+    split = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in rows]
+    bad = [ln for ln, cells in zip(rows, split, strict=True) if len(cells) < 2]
+    assert not bad, f"'Need it? Use it' rows with no Use cell: {bad}"
+    return [(cells[0], cells[1]) for cells in split]
+
+
 def test_every_use_cell_routes_without_a_manual() -> None:
     rows = _table_rows("Need it? Use it")
     assert len(rows) >= 20
-    long = []
-    for ln in rows:
-        cells = [c.strip() for c in ln.strip("|").split(" | ")]
-        if len(cells) >= 2 and _words(cells[1]) > USE_WORDS:
-            long.append((cells[0][:40], _words(cells[1])))
+    long = [(need[:40], _words(use)) for need, use in _need_and_use(rows) if _words(use) > USE_WORDS]
     assert not long, f"Use cells over {USE_WORDS} words (name the repo or module and its entry point): {long}"
+
+
+def test_a_use_row_in_any_spacing_is_still_checked() -> None:
+    assert _need_and_use(["| a|" + "word " * 40 + "|"]) == [("a", ("word " * 40).strip())]
+    with pytest.raises(AssertionError, match="no Use cell"):
+        _need_and_use(["| a need with no use cell |"])
 
 
 def _module_level(body: list[ast.stmt]) -> list[ast.stmt]:
@@ -130,8 +141,6 @@ def _defined(tree: ast.Module) -> set[str]:
                     names |= _targets(item.optional_vars)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update((a.asname or a.name).split(".")[0] for a in node.names)
-        if isinstance(node, (ast.Try, ast.TryStar)):
-            names.update(h.name for h in node.handlers if h.name)
         if isinstance(node, ast.Match):
             for case in node.cases:
                 for p in ast.walk(case.pattern):
@@ -197,8 +206,9 @@ def test_a_name_bound_inside_a_module_level_block_counts_as_defined() -> None:
         "def f():\n    hidden = 1\nclass C:\n    inner = 2\n"
     )
     names = _defined(ast.parse(src))
-    assert {"yaml", "missing", "Y", "Z", "fh", "W", "i", "V", "n", "f", "C"} <= names
+    assert {"yaml", "Y", "Z", "fh", "W", "i", "V", "n", "f", "C"} <= names
     assert not {"hidden", "inner"} & names
+    assert "missing" not in names  # Python deletes an "except ... as name" when the handler ends
 
 
 def test_a_malformed_repo_row_is_still_checked() -> None:
@@ -212,7 +222,7 @@ def test_a_separator_shaped_data_row_is_still_a_row() -> None:
     assert _table_rows("Repos", text) == ["| --- | --- |", "| argus-x | lib |"]
 
 
-def test_names_bound_by_except_star_and_match_count_as_defined() -> None:
+def test_names_bound_by_match_count_as_defined_and_by_except_star_do_not() -> None:
     src = (
         "try:\n    pass\nexcept* ValueError as group:\n    pass\n"
         "match cfg:\n    case {'a': first, **others}:\n        pass\n"
@@ -220,8 +230,8 @@ def test_names_bound_by_except_star_and_match_count_as_defined() -> None:
         "    case _:\n        pass\n"
     )
     names = _defined(ast.parse(src))
-    assert {"group", "first", "others", "head", "tail", "px"} <= names
-    assert "_" not in names
+    assert {"first", "others", "head", "tail", "px"} <= names
+    assert not {"_", "group"} & names  # an except* name is deleted when its handler ends, like an except one
 
 
 def test_a_walrus_in_a_nested_scope_is_not_module_level() -> None:

@@ -35,6 +35,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this schema accepts. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **`pose_wire` refuses what its descriptions already ruled out.** An infinite or NaN threshold or distance in
+  `PoseAdherence`, `AdherenceMatch`, `AdherenceRequest`, `PoseSetComparison`, `PoseMatch` and `CompareRequest` is
+  refused (an infinite threshold made every person close, so `adheres` held for any pose). `PoseSetComparison`'s
+  `output_nn_distance` is null exactly when `close_eligible` is 0, and `reference_nn_distance` exactly when
+  `baseline_close_share` is null. From `puppet_version` 1.2, an unusable `PoseSetStats` item must name its
+  `unusable_reason`. argus-puppet already produces payloads that pass; no field or schema changes.
+- `net.plaintext_credential_host` takes `::ffff:127.0.0.1` (a local IPv4 client on a dual-stack listener) for
+  loopback on Python 3.11 and 3.12 too.
+- A health check's `detail` drops the whole URL userinfo, up to the authority's last `@`, so a password holding an
+  unescaped `@` no longer leaves its tail in `/health`.
+- A GPU lease TTL of NaN, zero, a negative number or `-inf` heartbeats every `MIN_BEAT_S`, not every `MAX_BEAT_S`
+  (NaN used to give the slowest beat).
+- `settings.apply("NAME")` with one name as a string sets that name only, not every suite variable whose name is a
+  substring of it.
+- Moderation clients: a URL with empty userinfo (`http://@host/`, `http://:@host/`) sends no `Authorization`
+  header, and a header *name* with a line break is refused as `ModerationConfigError` like a value.
+- `python -m argus_cortex.settings --as` names any other file beside the suite file (every container that mounts
+  `/etc/argus` can read it), and `--container` says to keep only `suite.env` there.
+- The release waits for the new wheel on the PyPI index by its literal name (`grep -F`); as a regex its dots matched
+  any character.
 - **A cancel that lands while a GPU lease or registration is being left is no longer swallowed.**
   `BrokerCoordinator.alease` and `aregistered` cancel their background task and wait for it; a cancel aimed at the
   caller during that wait (shutdown, a client disconnect) was taken for the task's own and dropped, so the caller

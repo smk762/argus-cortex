@@ -210,10 +210,13 @@ async def _reap(task: asyncio.Task[Any]) -> None:
 
 def _beat_interval(ttl_s: float) -> float:
     """A third of the lease's TTL, the broker's ``ttl_s`` included, kept within [:data:`MIN_BEAT_S`,
-    :data:`MAX_BEAT_S`]: a TTL of ``inf`` or NaN (``threading.Event.wait`` raises on ``inf``) or a huge one still beats,
-    and a tiny one does not post heartbeats in a busy loop."""
+    :data:`MAX_BEAT_S`]: a TTL of ``inf`` (``threading.Event.wait`` raises on ``inf``) or a huge one still beats, and
+    a tiny one does not post heartbeats in a busy loop. A TTL that says nothing usable (NaN, zero, negative, ``-inf``)
+    beats as often as allowed: beating too often costs a request, beating too rarely loses the lease."""
     third = ttl_s / 3
-    if not math.isfinite(third) or third > MAX_BEAT_S:
+    if math.isnan(third) or third <= 0:
+        return MIN_BEAT_S
+    if third > MAX_BEAT_S:  # +inf included
         return MAX_BEAT_S
     return max(third, MIN_BEAT_S)
 

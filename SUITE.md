@@ -8,7 +8,8 @@ that sibling (HTTP, or its library) instead of rebuilding it. Details live in ea
 
 ## Repos
 
-GitHub: `smk762/<repo>`. Ports are each service's default.
+GitHub: `smk762/<repo>`. Ports are each service's default; studio, cull and lightbox each publish 3000 from their own
+compose stack, so run one at a time or remap the host port.
 
 | Repo | Kind | Port | What it is for |
 |---|---|---|---|

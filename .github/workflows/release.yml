@@ -158,7 +158,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           wheel="argus_cortex-${version}-py3-none-any.whl"
           for _ in $(seq 60); do
-            if curl -fsS https://pypi.org/simple/argus-cortex/ | grep -q "$wheel"; then
+            if curl -fsS https://pypi.org/simple/argus-cortex/ | grep -qF "$wheel"; then  # -F: a dot is a dot
               exit 0
             fi
             sleep 10

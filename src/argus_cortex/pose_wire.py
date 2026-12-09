@@ -325,6 +325,14 @@ UnusableReasons = Annotated[
 ]
 
 
+def _since(version: str, minor: tuple[int, int]) -> bool:
+    """Whether a payload's *version* is *minor* or later; one whose major.minor isn't numbers counts as earlier."""
+    try:
+        return tuple(int(p) for p in version.split(".")[:2]) >= minor
+    except ValueError:
+        return False
+
+
 def _check_reason_counts(reasons: dict[str, int], unusable: int, what: str) -> None:
     # Empty is what a pre-1.2 payload carries; otherwise the counts cover every unusable image exactly.
     if reasons and sum(reasons.values()) != unusable:
@@ -470,6 +478,8 @@ class PoseSetStats(_Versioned):
         if self.usable > self.count:
             raise ValueError(f"usable {self.usable} exceeds count {self.count}")
         _check_reason_counts(self.unusable_reasons, self.count - self.usable, "unusable_reasons")
+        if _since(self.puppet_version, (1, 2)) and any(not i.usable and i.unusable_reason is None for i in self.items):
+            raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
         if self.comparable_pairs > self.usable * (self.usable - 1) // 2:
             raise ValueError(f"comparable_pairs {self.comparable_pairs} exceeds the {self.usable} usable poses' pairs")
         if self.cluster_count != len(self.clusters):
@@ -507,7 +517,10 @@ class PoseMatch(BaseModel):
         "reference that shares the whole limb skeleton with it (which may differ from the nearest partial match).",
     )
     distance: float | None = Field(
-        None, ge=0.0, description="Pose distance between the two; null exactly when nearest is null."
+        None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Pose distance between the two; null exactly when nearest is null.",
     )
     shared_joints: int | None = Field(
         None,
@@ -608,7 +621,9 @@ class PoseSetComparison(_Versioned):
         "Outputs whose quantiles sit well below these are closer to the training frames than the frames are to "
         "each other.",
     )
-    threshold: float = Field(..., ge=0.0, description="Pose distance below which a match can be close.")
+    threshold: float = Field(
+        ..., ge=0.0, allow_inf_nan=False, description="Pose distance below which a match can be close."
+    )
     coverage_divergence: Unit = Field(
         ...,
         description="Jensen-Shannon divergence (base 2) between the output and reference coverage histograms, "
@@ -639,6 +654,10 @@ class PoseSetComparison(_Versioned):
             raise ValueError(f"baseline_eligible {self.baseline_eligible} exceeds reference_count")
         if (self.baseline_close_share is None) != (self.close_excess is None):
             raise ValueError("close_excess is set exactly when baseline_close_share is")
+        if (self.output_nn_distance is None) != (self.close_eligible == 0):
+            raise ValueError("output_nn_distance is null exactly when no output is eligible (close_eligible 0)")
+        if (self.reference_nn_distance is None) != (self.baseline_close_share is None):
+            raise ValueError("reference_nn_distance is null exactly when baseline_close_share is")
         return self
 
 
@@ -858,7 +877,10 @@ class CompareRequest(BaseModel):
     outputs: PoseSetSource
     reference: PoseSetSource
     threshold: float | None = Field(
-        None, ge=0.0, description="Close pose match distance (default: compare.DEFAULT_CLOSE_THRESHOLD, 0.04)."
+        None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Close pose match distance (default: compare.DEFAULT_CLOSE_THRESHOLD, 0.04).",
     )
     params: MetricParams = Field(default_factory=MetricParams, description="Metric thresholds (default: suite's).")
 
@@ -881,12 +903,14 @@ class AdherenceMatch(BaseModel):
     distance: float | None = Field(
         None,
         ge=0.0,
+        allow_inf_nan=False,
         description="Pose distance (torso units) between the two as posed: left stays left. Unlike the set metrics' "
         "distance it is not mirror-invariant. Null exactly when output is null.",
     )
     mirrored_distance: float | None = Field(
         None,
         ge=0.0,
+        allow_inf_nan=False,
         description="The same distance against the output person's left/right mirror image; null when output is "
         "null or the mirror image shares too few joints.",
     )
@@ -931,7 +955,9 @@ class PoseAdherence(_Versioned):
         description="Every comparable target person is matched to an output person within the threshold, and at "
         "least one target person is comparable.",
     )
-    threshold: float = Field(..., ge=0.0, description="The distance below which a person holds the pose.")
+    threshold: float = Field(
+        ..., ge=0.0, allow_inf_nan=False, description="The distance below which a person holds the pose."
+    )
     primary_only: bool = Field(..., description="Whether only the two primary subjects were compared.")
     target_people: int = Field(..., ge=0, description="People in the target pose that were considered.")
     output_people: int = Field(..., ge=0, description="People in the output that were considered.")
@@ -939,9 +965,14 @@ class PoseAdherence(_Versioned):
     matched: int = Field(..., ge=0, description="Comparable target people matched to an output person.")
     close: int = Field(..., ge=0, description="Matched target people within the threshold.")
     distance: float | None = Field(
-        None, ge=0.0, description="The largest matched distance (the one the verdict hangs on); null with no match."
+        None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="The largest matched distance (the one the verdict hangs on); null with no match.",
     )
-    mean_distance: float | None = Field(None, ge=0.0, description="Mean matched distance; null with no match.")
+    mean_distance: float | None = Field(
+        None, ge=0.0, allow_inf_nan=False, description="Mean matched distance; null with no match."
+    )
     matches: list[AdherenceMatch] = Field(default_factory=list, description="One per target person, in order.")
     params: MetricParams = Field(default_factory=MetricParams, description="The thresholds used.")
     estimator: EstimatorProvenance | None = Field(
@@ -1007,7 +1038,10 @@ class AdherenceRequest(BaseModel):
     target: PoseResult | BarePose = Field(..., description="The pose that was asked for (e.g. the control pose).")
     output: PoseResult | BarePose = Field(..., description="The pose found in the generated image (POST /pose).")
     threshold: float | None = Field(
-        None, ge=0.0, description="Distance below which a person holds the pose (default 0.25, the cluster cut)."
+        None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Distance below which a person holds the pose (default 0.25, the cluster cut).",
     )
     primary_only: bool = Field(
         False,

@@ -19,9 +19,10 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
 * **In a container** the file is ``/etc/argus/suite.env``, owned by root with group ``argus`` (gid ``SUITE_GID``)
   and mode 640. Mount the *directory* ``/etc/argus`` read-only and give the service ``group_add: ["8120"]``. That
   one file works for an image that runs as root, for one that does not, and for a host user in the group, and no
-  other local user can read it. A bind mount of your own mode-600 file works for neither kind of image.
+  other local user can read it. A bind mount of your own mode-600 file works for neither kind of image. Every
+  container that mounts ``/etc/argus`` sees every file in it, so keep only ``suite.env`` there.
   ``python -m argus_cortex.settings --container`` prints the steps; ``--as UID:GID`` checks a file against a
-  container's user before you start it.
+  container's user before you start it, and names any other file beside it.
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
   group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
@@ -365,11 +366,13 @@ def apply(names: Collection[str] | None = None) -> list[str]:
     to those variables. Variables that change what a process or its children load (``PATH``, ``LD_*``, ``DYLD_*``,
     ``PYTHON*``, ``NODE_OPTIONS``, ``JAVA_TOOL_OPTIONS``, ``PERL5OPT``, ``RUBYOPT``, ``GIT_*``, ``BASH_FUNC_*``) or
     which proxy and CA bundle its HTTP clients trust (``HTTP_PROXY`` and its kin, ``SSL_CERT_FILE``, ``REQUESTS_CA_BUNDLE``) are
-    never set from the file, in any letter case: set those in the service's own environment.
+    never set from the file, in any letter case: set those in the service's own environment. A single name may be
+    passed as a plain string.
     """
+    wanted = None if names is None else frozenset((names,) if isinstance(names, str) else names)  # not a substring
     applied: list[str] = []
     for name, value in suite_settings().items():
-        if names is not None and name not in names:
+        if wanted is not None and name not in wanted:
             continue
         if not value.strip() or os.environ.get(name, "").strip():
             continue

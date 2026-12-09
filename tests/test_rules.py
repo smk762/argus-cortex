@@ -153,3 +153,12 @@ def test_a_release_rerun_does_not_fail_on_files_pypi_already_has() -> None:
     uploads = [step for step in steps if step.startswith("uses: pypa/gh-action-pypi-publish@")]
     assert len(uploads) == 2, "release.yml should upload to TestPyPI and to PyPI"
     assert all("\n          skip-existing: true\n" in step for step in uploads)
+
+
+def test_the_release_waits_for_its_own_wheel_by_its_literal_name() -> None:
+    """The stages are told only once pip can resolve the new version. As a regex, the wheel name's dots match any
+    character, so another file on the index could end the wait before this one is served."""
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    waits = [ln for ln in workflow.splitlines() if "pypi.org/simple/argus-cortex/" in ln]
+    assert waits, "release.yml should wait for the wheel on the PyPI simple index"
+    assert all('grep -qF "$wheel"' in ln for ln in waits), waits
