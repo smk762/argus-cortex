@@ -110,7 +110,8 @@ ServiceStatus = Literal["ok", "degraded", "starting"]
 SERVICE_STATUSES: tuple[str, ...] = get_args(ServiceStatus)
 PeerName = Annotated[str, Field(pattern=PEER_NAME_PATTERN, max_length=100)]
 
-_USERINFO = re.compile(r"(?<=://)[^/\s@]*@")
+# The whole userinfo, to the authority's last "@": a password may hold an unescaped "@" of its own.
+_USERINFO = re.compile(r"(?<=://)[^/?#\s]*@")
 _DETAIL_MAX = 200
 
 
@@ -376,12 +377,11 @@ def _starlette() -> Any:
     return responses
 
 
-async def _call(fn: Callable[[], Any], *, thread: bool = False) -> Any:
-    """Call *fn* whether it is sync or async. With *thread*, a sync one runs in a worker thread, so a check that
-    does blocking I/O cannot stall the event loop."""
+async def _call(fn: Callable[[], Any]) -> Any:
+    """Call *fn* whether it is sync or async (dependency checks use :meth:`_CachedCheck._call`, off the loop)."""
     if inspect.iscoroutinefunction(fn):
         return await fn()
-    result = await asyncio.to_thread(fn) if thread else fn()
+    result = fn()
     return await result if inspect.isawaitable(result) else result
 
 
@@ -393,11 +393,26 @@ class _CachedCheck:
         self._result: DependencyCheck | None = None
         self._expires = 0.0
         self._refresh: asyncio.Task[DependencyCheck] | None = None
+        self._worker: asyncio.Future[Any] | None = None
+
+    async def _call(self) -> Any:  # noqa: ANN401
+        """Call the check. A sync one runs in a worker thread, at most one at a time: a timeout cannot stop a
+        thread, so while the last one still blocks, a refresh reports a timeout at once instead of taking another
+        thread from the loop's shared default executor (one per TTL would starve every other ``to_thread`` user)."""
+        if inspect.iscoroutinefunction(self.fn):
+            return await self.fn()
+        if self._worker is not None and not self._worker.done():
+            raise TimeoutError
+        self._worker = asyncio.ensure_future(asyncio.to_thread(self.fn))
+        # Read an outcome nobody awaits any more (it finished after a timeout), so asyncio does not log it as lost.
+        self._worker.add_done_callback(lambda f: f.cancelled() or f.exception())
+        result = await asyncio.shield(self._worker)  # a timeout leaves the thread's future to finish on its own
+        return await result if inspect.isawaitable(result) else result
 
     async def _run(self) -> DependencyCheck:
         started = time.perf_counter()
         try:
-            raw = await asyncio.wait_for(_call(self.fn, thread=True), self.timeout_s)
+            raw = await asyncio.wait_for(self._call(), self.timeout_s)
         except TimeoutError:
             result = DependencyCheck(ok=False, detail="timeout")
         except Exception as exc:  # noqa: BLE001 - a failing dependency is a result, not an error in this route

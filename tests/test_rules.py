@@ -1,8 +1,9 @@
-"""Checks behind CLAUDE.md's "Must never happen" table that belong to no single module."""
+"""Checks behind INVARIANTS.md rows that belong to no single module."""
 
 from __future__ import annotations
 
 import ast
+import configparser
 import subprocess
 import sys
 from datetime import date
@@ -33,6 +34,7 @@ EXTRAS = (
     "yaml",
     "libcst",
     "prometheus_client",
+    "opentelemetry",
 )
 
 
@@ -58,7 +60,12 @@ def test_top_level_import_loads_no_optional_extra() -> None:
 
 
 def test_cortex_never_imports_a_stage_or_nudenet() -> None:
-    """Stages import cortex, never the reverse; NudeNet is AGPL and stays behind HTTP."""
+    """Stages import cortex, never the reverse; NudeNet is AGPL and stays behind HTTP.
+
+    Service packages are the ``no-sibling-argus-packages`` contract in ``.importlinter``.
+    This test still covers NudeNet (also the ruff ``TID251`` ban) and any ``argus_*`` name
+    that contract does not list yet.
+    """
     bad = {
         f"{p.relative_to(SRC)}: {name}"
         for p, tree in _modules()
@@ -66,6 +73,48 @@ def test_cortex_never_imports_a_stage_or_nudenet() -> None:
         if name.split(".")[0] == "nudenet" or (name.startswith("argus_") and name.split(".")[0] != "argus_cortex")
     }
     assert not bad, sorted(bad)
+
+
+def _contract_lines(value: str) -> set[str]:
+    return {line.strip() for line in value.splitlines() if line.strip()}
+
+
+def _library_modules() -> set[str]:
+    names: set[str] = set()
+    for path in SRC.iterdir():
+        if path.name.startswith("_") or path.name in {"py.typed", "__pycache__"}:
+            continue
+        if path.suffix == ".py":
+            names.add(f"argus_cortex.{path.stem}")
+        elif path.is_dir() and (path / "__init__.py").is_file():
+            names.add(f"argus_cortex.{path.name}")
+    return names
+
+
+def test_import_contracts_list_every_library_module() -> None:
+    """``.importlinter`` names the service ban, and ``entrypoints-on-top`` lists every library module.
+
+    A new top-level module has to be added there. NudeNet is not one of the contracts: the ruff
+    ``TID251`` ban and ``test_cortex_never_imports_a_stage_or_nudenet`` already cover it.
+    """
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(Path(__file__).resolve().parents[1] / ".importlinter", encoding="utf-8")
+    assert parser["importlinter"]["root_package"] == "argus_cortex"
+    assert parser["importlinter"]["include_external_packages"] == "True"
+
+    sibling = parser["importlinter:contract:no-sibling-argus-packages"]
+    assert _contract_lines(sibling["source_modules"]) == {"argus_cortex"}
+    forbidden = _contract_lines(sibling["forbidden_modules"])
+    assert "argus_cortex" not in forbidden
+    assert "nudenet" not in forbidden
+    assert "argus_lens" in forbidden
+
+    entry = parser["importlinter:contract:entrypoints-on-top"]
+    assert _contract_lines(entry["forbidden_modules"]) == {"argus_cortex.server"}
+    # cli, server and __main__ are the entry points the contract allows. They are not in
+    # source_modules; every other top-level module is.
+    entry_points = {"argus_cortex.cli", "argus_cortex.server", "argus_cortex.__main__"}
+    assert _contract_lines(entry["source_modules"]) == _library_modules() - entry_points
 
 
 def test_argus_xmp_namespace_is_pinned() -> None:
@@ -94,3 +143,22 @@ def test_an_age_check_cannot_hold_the_id(field: str) -> None:
     with pytest.raises(ValidationError, match=field):
         AgeCheck(checked_by="mod", checked_on=date(2026, 1, 1), **{field: "x"})
     assert set(AgeCheck.model_fields) == {"checked_by", "checked_on"}
+
+
+def test_a_release_rerun_does_not_fail_on_files_pypi_already_has() -> None:
+    """Without ``skip-existing`` a re-run's upload fails, and github-release and dispatch-stages (gated on the
+    upload's success) are skipped: a release whose last step failed could never be finished."""
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    steps = workflow.split("      - ")
+    uploads = [step for step in steps if step.startswith("uses: pypa/gh-action-pypi-publish@")]
+    assert len(uploads) == 2, "release.yml should upload to TestPyPI and to PyPI"
+    assert all("\n          skip-existing: true\n" in step for step in uploads)
+
+
+def test_the_release_waits_for_its_own_wheel_by_its_literal_name() -> None:
+    """The stages are told only once pip can resolve the new version. As a regex, the wheel name's dots match any
+    character, so another file on the index could end the wait before this one is served."""
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    waits = [ln for ln in workflow.splitlines() if "pypi.org/simple/argus-cortex/" in ln]
+    assert waits, "release.yml should wait for the wheel on the PyPI simple index"
+    assert all('grep -qF "$wheel"' in ln for ln in waits), waits

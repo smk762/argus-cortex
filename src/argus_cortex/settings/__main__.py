@@ -22,6 +22,7 @@ from argus_cortex.settings import (
     SYSTEM_SUITE_FILE,
     SettingsRefused,
     _check_owner_only,
+    _other_entries,
     read_suite_file,
     source,
     suite_file,
@@ -88,6 +89,8 @@ def _show() -> int:
         print(f"suite file: {path}\n  NOT READ: {reason}", file=sys.stderr)
         return 1
     print(f"suite file: {path}")
+    if path.parent == Path(SYSTEM_SUITE_FILE).parent:  # the directory containers mount
+        _say_neighbours(path)
     names = sorted(name for name, value in values.items() if value.strip())
     if not names:
         print("  sets nothing")
@@ -125,12 +128,51 @@ Mount the directory because a single-file mount keeps the old file after an edit
 rotated token would not reach the container; and because a host with no suite file then still starts (Docker
 creates an empty directory). `group_add` is harmless for an image that runs as root.
 
+Keep only {system_name} in {system_dir}: every container that mounts it can read every file there, so put any
+other secret, backup or per-service file somewhere else. Every argus container reads every value in
+{system_name}, so put in it only values every argus container may hold (an HF token: a fine-grained read-only
+one); a secret only one service needs goes in that service's own environment or secret. A service logs a
+warning naming anything else it finds in {system_dir} (ADR-0013).
+
 Not this: bind-mounting your own mode-600 file. A non-root image cannot open it, and a root image refuses it
 because it belongs to another user. Rootless Docker and user-namespace remapping show a root-owned file as
 nobody's, so there pass values instead (compose `env_file:` with `required: false`).
 
 Check before starting a container: python -m argus_cortex.settings --as <uid>:{gid}
 """
+
+
+GPU_LOCK_STEPS = """
+The host GPU lease (ARGUS_GPU_COORDINATOR=lease, or a broker's fallback) shares one lock file between every GPU
+service on the host. Its directory is {lock_dir}: root, group {group}, mode {dir_mode:o} (setgid, so the lock file
+gets group {group}; cortex makes it {file_mode:o}). /run is emptied at boot, so a tmpfiles.d line makes it:
+
+  echo '{tmpfiles_line}' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
+  sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
+
+In each GPU service's compose file, mount it at the same path (group_add above covers the group):
+
+    volumes:
+      - ${{ARGUS_GPU_LOCK_DIR:-{lock_dir}}}:{lock_dir}
+    environment:
+      - ARGUS_GPU_LEASE_PATH={lock_dir}/{lock_name}
+
+Moving from /tmp/argus-gpu: stop the GPU services, set up {lock_dir}, change each compose file (or ARGUS_GPU_LOCK_DIR
+in its .env), start them again, then remove /tmp/argus-gpu and any tmpfiles.d line that made it.
+"""
+
+
+def _gpu_lock_steps() -> str:
+    from argus_cortex import gpu  # noqa: PLC0415 - only this command needs it
+
+    return GPU_LOCK_STEPS.format(
+        lock_dir=gpu.LOCK_DIR,
+        lock_name=gpu.LOCK_NAME,
+        group=SUITE_GROUP,
+        dir_mode=gpu.LOCK_DIR_MODE,
+        file_mode=gpu.LOCK_FILE_MODE,
+        tmpfiles_line=gpu.TMPFILES_LINE,
+    )
 
 
 def _container() -> int:
@@ -140,12 +182,14 @@ def _container() -> int:
         CONTAINER_STEPS.format(
             system=SYSTEM_SUITE_FILE,
             system_dir=str(Path(SYSTEM_SUITE_FILE).parent),
+            system_name=Path(SYSTEM_SUITE_FILE).name,
             group=SUITE_GROUP,
             gid=SUITE_GID,
             mine=mine,
         ),
         end="",
     )
+    print(_gpu_lock_steps(), end="")
     return 0
 
 
@@ -174,6 +218,20 @@ def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> s
     return None
 
 
+def _say_neighbours(path: Path) -> None:
+    """Warn about other files beside the suite file: a container mounts the directory, so it can read them all."""
+    try:
+        others = _other_entries(path)
+    except OSError:
+        return
+    if others:
+        print(
+            f"also in {path.parent}, readable by every container that mounts it: {', '.join(others)}; "
+            f"keep only {path.name} there",
+            file=sys.stderr,
+        )
+
+
 def _as_user(spec: str) -> int:
     """Would a process running as *spec* (``UID[:GID,...]``) read the suite file? Looks at owner, group and mode."""
     try:
@@ -188,6 +246,7 @@ def _as_user(spec: str) -> int:
         where = f"no {path}" if candidates else f"{ENV_FILE_VAR} disables it"
         print(f"suite file: {where}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
+    _say_neighbours(path)
     st = os.stat(path)
     who = f"uid {uid}" + (f" with groups {', '.join(map(str, gids))}" if gids else "")
     facts = f"owner {st.st_uid}, group {st.st_gid}, mode {stat.S_IMODE(st.st_mode):o}"

@@ -1,0 +1,84 @@
+# Import contracts for argus-cortex (ai-code-auditor #57).
+# Run: make imports, or PYTHONPATH=src lint-imports --no-cache
+# Contracts come from the auditor's config/architecture_rules.yaml (a library imports no
+# service; one package per repo) and from this package's layout. ignore_imports is the
+# baseline: each line is a known violation or a declared exception, and the list may only
+# shrink (an ignore that matches nothing is an error). There is no baseline yet.
+# entrypoints-on-top lists the package's modules explicitly, so a new top-level module
+# needs adding here. NudeNet stays on the ruff TID251 ban and
+# test_rules::test_cortex_never_imports_a_stage_or_nudenet, not in these contracts.
+# include_external_packages is required: the service ban forbids packages this repo does
+# not ship, and import-linter rejects that list without it. Kept on dev with it set.
+[importlinter]
+root_package = argus_cortex
+include_external_packages = True
+
+[importlinter:contract:entrypoints-on-top]
+name = argus_cortex: only cli, server and __main__ import cli or server
+type = forbidden
+source_modules =
+    argus_cortex.auth
+    argus_cortex.backends
+    argus_cortex.codemods
+    argus_cortex.consent
+    argus_cortex.embeddings
+    argus_cortex.fs
+    argus_cortex.gpu
+    argus_cortex.gpu_broker
+    argus_cortex.gpu_lease
+    argus_cortex.gpu_wire
+    argus_cortex.hashing
+    argus_cortex.limits
+    argus_cortex.moderation
+    argus_cortex.net
+    argus_cortex.numeric
+    argus_cortex.peer_names
+    argus_cortex.peers
+    argus_cortex.pose_wire
+    argus_cortex.provenance
+    argus_cortex.resident
+    argus_cortex.service
+    argus_cortex.settings
+    argus_cortex.store
+    argus_cortex.suite_links
+    argus_cortex.taxonomy
+    argus_cortex.timestamps
+    argus_cortex.tracing
+    argus_cortex.wire
+    argus_cortex.xmp
+forbidden_modules =
+    argus_cortex.server
+
+[importlinter:contract:no-sibling-argus-packages]
+name = argus_cortex: imports no other argus package (cortex excepted: it is the shared library)
+type = forbidden
+source_modules =
+    argus_cortex
+forbidden_modules =
+    argus_atlas
+    argus_curator
+    argus_darkroom
+    argus_echo
+    argus_forge
+    argus_herald
+    argus_iris
+    argus_lens
+    argus_mask
+    argus_mint
+    argus_proof
+    argus_puppet
+    argus_quarry
+    atlas_realms
+    argus_retina
+    argus_scout
+    argus_survey
+    argus_assay
+    argus_lightbox
+    lightbox_bake
+    argus_halo
+    argus_cull
+    argus_studio
+    argus_safelight
+    argus_sightline
+    agent_composer
+    voluptas

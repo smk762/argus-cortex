@@ -123,3 +123,19 @@ def test_refusal_is_a_starlette_http_exception(monkeypatch) -> None:
     with pytest.raises(HTTPException) as e:
         asyncio.run(bearer()(req))
     assert e.value.status_code == 503
+
+
+def test_a_declared_setting_is_read_with_its_old_names(monkeypatch) -> None:
+    from argus_cortex.settings import Setting
+
+    new, old = "ZZ_TEST_AUTH_NEW_TOKEN", "ZZ_TEST_AUTH_OLD_TOKEN"
+    monkeypatch.delenv(new, raising=False)
+    monkeypatch.delenv(old, raising=False)
+    client = app_with(bearer(Setting(new, "A test token.", aliases=(old,), secret=True)))
+    reply = client.post("/admin/unload")
+    assert reply.status_code == 503 and new in reply.text
+    monkeypatch.setenv(old, "s3cret")
+    assert client.post("/admin/unload", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    monkeypatch.setenv(new, "n3w")
+    assert client.post("/admin/unload", headers={"Authorization": "Bearer s3cret"}).status_code == 401
+    assert client.post("/admin/unload", headers={"Authorization": "Bearer n3w"}).status_code == 200

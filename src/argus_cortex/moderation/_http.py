@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import logging
 import math
 import re
 import urllib.error
@@ -12,9 +13,54 @@ import urllib.request
 import uuid
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:  # a port that is not a number: no origin a request was sent to
+        return scheme, "", None
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+
+
+class _OriginBoundRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect, but keep the request's headers on the origin they were sent to.
+
+    urllib copies every header but the body's onto the redirected request, wherever it goes. Here a redirect to
+    another scheme, host or port carries none of them (the URL's Basic auth, a caller's API key), and one from
+    ``https`` down to ``http`` is refused.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201 - urllib's signature
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        sent_to, target = _origin(req.full_url), _origin(newurl)
+        if sent_to != target:
+            if sent_to[0] == "https" and target[0] != "https":
+                raise urllib.error.HTTPError(newurl, code, "a redirect from https to http is refused", headers, fp)
+            new.headers.clear()
+        return new
+
+
 # Ignore HTTP(S)_PROXY: images go straight to the configured server, never
-# through whatever proxy happens to be in the environment.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# through whatever proxy happens to be in the environment. Only the http(s)
+# handlers are registered (no file:, ftp: or data:), so a redirect cannot
+# switch the request to another scheme either.
+_OPENER = urllib.request.OpenerDirector()
+for _handler in (
+    urllib.request.HTTPHandler,
+    urllib.request.HTTPSHandler,
+    urllib.request.HTTPDefaultErrorHandler,
+    _OriginBoundRedirects,
+    urllib.request.HTTPErrorProcessor,
+):
+    _OPENER.add_handler(_handler())
 
 
 class ModerationConfigError(ValueError):
@@ -74,16 +120,35 @@ def multipart_image(data: bytes, filename: str, field: str = "f1") -> tuple[byte
     return head + data + f"\r\n--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
 
 
+_log = logging.getLogger(__name__)
+_warned_plaintext: set[str] = set()
+
+
 def _split_credentials(url: str) -> tuple[str, dict[str, str]]:
     """*url* without its ``user:password@`` part, plus the Basic auth header it
-    stood for (urllib would otherwise take the userinfo for part of the host)."""
+    stood for (urllib would otherwise take the userinfo for part of the host).
+
+    Over plain ``http://`` to a host neither loopback nor in ``ARGUS_PLAIN_HTTP_KEY_HOSTS`` the password would
+    cross the network in cleartext, so no header is sent, with one warning per host naming the variable."""
     parts = urlsplit(url)
     if parts.username is None:
         return url, {}
     netloc = parts.netloc.rpartition("@")[2]
+    bare = urlunsplit(parts._replace(netloc=netloc))
+    if not parts.username and not parts.password:  # "http://@host/" or "http://:@host/": no credential to send
+        return bare, {}
+    if (target := plaintext_credential_host(bare)) is not None:
+        if target not in _warned_plaintext:
+            _warned_plaintext.add(target)
+            _log.warning(
+                "moderation: not sending the URL's credentials to %s over plain http; use https or list the host in %s",
+                target,
+                PLAIN_HTTP_KEY_HOSTS_VAR,
+            )
+        return bare, {}
     userinfo = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
     auth = f"Basic {base64.b64encode(userinfo.encode()).decode('ascii')}"
-    return urlunsplit(parts._replace(netloc=netloc)), {"Authorization": auth}
+    return bare, {"Authorization": auth}
 
 
 def post_json(
@@ -99,11 +164,11 @@ def post_json(
     """POST *body* to *url* and return the decoded JSON answer, sending any extra *headers*.
 
     Every transport or decoding problem is raised as *failed*, so a caller
-    checking many images can record it against the one image. A header value with a line break is a caller error,
-    raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
+    checking many images can record it against the one image. A header name or value with a line break is a caller
+    error, raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
     """
-    if any("\r" in value or "\n" in value for value in (headers or {}).values()):
-        raise ModerationConfigError(f"a {service} request header value contains a line break")
+    if any("\r" in text or "\n" in text for item in (headers or {}).items() for text in item):
+        raise ModerationConfigError(f"a {service} request header name or value contains a line break")
     sent = {**(headers or {}), "Content-Type": content_type}
     return _request_json("POST", url, body, sent, timeout, service, failed)
 
@@ -127,6 +192,8 @@ def _request_json(
     *,
     missing_ok: bool = False,
 ) -> object:
+    if urlsplit(url).scheme not in {"http", "https"}:
+        raise ModerationConfigError(f"the {service} URL must be an http(s) URL")
     url, auth = _split_credentials(url)
     req = urllib.request.Request(url, data=body, headers={**headers, **auth}, method=method)
     try:

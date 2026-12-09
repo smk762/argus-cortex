@@ -606,12 +606,13 @@ def test_ocr_read_refuses_an_unknown_priority_before_sending(ocr_server, priorit
     assert fake.seen == []
 
 
-def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server) -> None:
+@pytest.mark.parametrize("header", [{"X-Argus-Test": "a\nb"}, {"X-Argus-Test\r\nX-Evil": "1"}, {"X-A\nB": "1"}])
+def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server, header: dict[str, str]) -> None:
     from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
 
     fake, url = ocr_server
     with pytest.raises(ModerationConfigError, match="line break"):
-        post_json(f"{url}/infer", b"", "text/plain", 5, "OCR", OcrCheckFailed, headers={"X-Argus-Test": "a\nb"})
+        post_json(f"{url}/infer", b"", "text/plain", 5, "OCR", OcrCheckFailed, headers=header)
     assert fake.seen == []
 
 
@@ -739,3 +740,145 @@ def test_ocr_url() -> None:
     with pytest.raises(ModerationConfigError) as exc:
         OcrClient("ftp://user:secret@ocr")
     assert "secret" not in str(exc.value)
+
+
+def test_url_credentials_never_cross_plain_http_to_a_host_nobody_allowed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
+    with caplog.at_level("WARNING"):
+        for _ in range(2):  # a host no other test uses, so the warn-once state is fresh
+            assert _http._split_credentials("http://u:hunter2@203.0.113.77:8080/infer") == (
+                "http://203.0.113.77:8080/infer",
+                {},
+            )
+    assert caplog.text.count("ARGUS_PLAIN_HTTP_KEY_HOSTS") == 1 and "hunter2" not in caplog.text
+
+
+def test_url_credentials_still_go_over_https_loopback_and_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
+    basic = {"Authorization": "Basic dTpw"}
+    assert _http._split_credentials("https://u:p@203.0.113.9/infer")[1] == basic
+    assert _http._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "203.0.113.9:8080")
+    assert _http._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic
+
+
+@pytest.mark.parametrize("userinfo", ["@", ":@"])
+def test_an_empty_userinfo_sends_no_authorization_header(userinfo: str) -> None:
+    """``http://@host/`` names no credential: sending Basic of ":" would be an empty login, not none."""
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    url = f"https://{userinfo}203.0.113.9/infer"
+    assert _http._split_credentials(url) == ("https://203.0.113.9/infer", {})
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://203.0.113.9/infer", "data:,{}"])
+def test_request_helpers_refuse_a_url_that_is_not_http(url: str) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415 - the private helpers under test
+
+    with pytest.raises(ModerationConfigError, match="http"):
+        _http.get_json(url, 5, "OCR", OcrCheckFailed)
+    with pytest.raises(ModerationConfigError, match="http"):
+        _http.post_json(url, b"", "text/plain", 5, "OCR", OcrCheckFailed)
+
+
+def test_the_opener_has_no_handler_for_another_scheme() -> None:
+    """A redirect to ftp: or file: finds no handler, so it fails instead of being followed."""
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    assert set(_http._OPENER.handle_open) <= {"http", "https"}
+
+
+class _Redirecting(_Fake):
+    """Answers every request with a redirect to *target*, and records the headers it was sent."""
+
+    target = ""
+    status = 302
+
+    def _redirect(self) -> None:
+        if self.command == "POST":
+            self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).seen.append({k.lower(): v for k, v in self.headers.items()})
+        self.send_response(self.status)
+        self.send_header("Location", self.target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = do_POST = _redirect
+
+
+class _Landing(_Fake):
+    def _land(self) -> None:
+        type(self).seen.append({k.lower(): v for k, v in self.headers.items()})
+        self._send(200, {"ok": True})
+
+    do_GET = do_POST = _land
+
+
+@pytest.fixture
+def redirect_pair() -> Iterator[tuple[type[_Fake], str, type[_Fake], str]]:
+    """Two servers on different ports (two origins): the first redirects to wherever a test points it."""
+    first = type("_First", (_Redirecting,), {})
+    for handler, url in _serve(first):
+        for landing, other in _serve(type("_Other", (_Landing,), {})):
+            yield handler, url, landing, other
+
+
+def test_a_redirect_to_another_origin_carries_no_credentials(redirect_pair) -> None:
+    """urllib copies Authorization (the URL's user:password) and a caller's headers onto a redirected request,
+    wherever it goes. Another origin gets none of them."""
+    from argus_cortex.moderation import _http  # noqa: PLC0415 - the private helpers under test
+
+    first, url, landing, other = redirect_pair
+    first.target = f"{other}/elsewhere"
+    with_credentials = url.replace("http://", "http://user:pw@")
+
+    assert _http.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
+    assert "authorization" in first.seen[-1]  # the configured server did get them
+    assert "authorization" not in landing.seen[-1]
+
+    answer = _http.post_json(
+        f"{with_credentials}/infer", b"{}", "application/json", 5, "OCR", OcrCheckFailed, headers={"X-Api-Key": "k"}
+    )
+    assert answer == {"ok": True} and first.seen[-1]["x-api-key"] == "k"
+    assert not {"authorization", "x-api-key"} & set(landing.seen[-1])
+
+
+def test_a_redirect_within_the_origin_keeps_the_credentials(redirect_pair) -> None:
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    first, url, _landing, _other = redirect_pair
+    hops: list[dict] = []
+
+    def then_answer(self: _Fake) -> None:
+        if self.path == "/moved":
+            hops.append({k.lower(): v for k, v in self.headers.items()})
+            self._send(200, {"ok": True})
+        else:
+            _Redirecting._redirect(self)
+
+    first.do_GET = then_answer
+    first.target = f"{url}/moved"
+    with_credentials = url.replace("http://", "http://user:pw@")
+    assert _http.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
+    assert hops[0]["authorization"].startswith("Basic ")
+
+
+def test_a_redirect_from_https_down_to_http_is_refused() -> None:
+    import urllib.error  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    from argus_cortex.moderation import _http  # noqa: PLC0415
+
+    handler = _http._OriginBoundRedirects()
+    req = urllib.request.Request("https://guard.test/infer", headers={"Authorization": "Basic x"})
+    with pytest.raises(urllib.error.HTTPError, match="https to http"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://guard.test/infer")
+    upgraded = handler.redirect_request(req, None, 302, "Found", {}, "https://guard.test:443/v2/infer")
+    assert upgraded.headers == {"Authorization": "Basic x"}  # the default port is the same origin
+    assert handler.redirect_request(req, None, 302, "Found", {}, "https://other.test/infer").headers == {}

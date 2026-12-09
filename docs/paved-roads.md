@@ -63,7 +63,7 @@ UrlRefused(ValueError), FetchFailed(RuntimeError)
 | Rebinding | The connection is **pinned** to the checked IP; the Host header and TLS SNI keep the original name | Checking then letting the client resolve again is a race |
 | Redirects | Followed by hand for GET/HEAD, up to 5, each hop checked again; any other method gets the 3xx back | A public URL redirecting to a metadata address is the common bypass, and a POST body must never be re-sent to a host nobody checked |
 | Error status | Returned in the `Reply`; `raise_for_status()` turns 4xx/5xx into `FetchFailed` | Callers that proxy a status need it; callers that don't call one method |
-| Allow-list | Entries are `host` or `host:port`; an allow-listed host skips the public-address rule but is **still resolved and pinned** | An allow-list is for internal services by name, not a way to switch off pinning |
+| Allow-list | Entries are `host` (any scheme and port), `host:port` (either scheme) or `scheme://host[:port]` (that origin only, the port defaulting per scheme); IPv6 bracketed; a malformed scheme entry (unknown scheme, a path, userinfo, a bad port) matches nothing. An allow-listed host skips the public-address rule but is **still resolved and pinned** | An allow-list is for internal services by name, not a way to switch off pinning; the scheme form lets a caller say "only the configured origin", so a redirect that only changes the scheme (#302) must pass the public-address rule |
 | Userinfo in the URL | Refused | Different parsers disagree about where the host is |
 | Body | Capped (`max_bytes`) after decoding; a declared `Content-Length` over the cap is refused before reading; gzip/deflate are inflated only up to the cap, and any other `Content-Encoding` is refused | The fetch must not become a memory exhaustion, and httpx inflates a whole network chunk before any cap is checked |
 | Credentials on redirect | `Authorization`, `Cookie` and `Proxy-Authorization` are dropped on a hop to another origin | A public URL must not be able to redirect a caller's token to a host of its choosing |
@@ -89,6 +89,30 @@ check_bearer(header, token) -> bool                           # the constant-tim
 | Header format | `Authorization: Bearer <token>`, scheme case-insensitive, surrounding whitespace ignored | RFC 6750; comparing the whole header string rejects valid clients |
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
 | Shape | A per-route dependency, not middleware | Admin routes are a handful per server; read routes stay open |
+| Renamed variable | `env_var` may be a declared `Setting`; its aliases are read after the name | A token renamed to `ARGUS_<SERVICE>_<NAME>` (ADR-0010) keeps working under its old name |
+
+### 3a. Bind loopback; gate write routes with a service token ([ADR-0012](adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md))
+
+```python
+server.DEFAULT_BIND = "127.0.0.1"
+server.is_loopback_host(host) -> bool                       # net's; nothing resolved
+server.api_token(env_var, *, open_without_token=False, exempt_paths=())  # one app-wide dependency
+server.api_token_required(env_var, open_without_token=False) -> bool     # for /health
+peers.peer_token_env(name) -> str                           # "lens" -> ARGUS_LENS_API_TOKEN
+peers.peer_token(name, *env) -> str | None                  # the caller's names, then ARGUS_<PEER>_API_TOKEN
+peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http to a host nobody allowed
+```
+
+| Question | Decision | Why |
+|---|---|---|
+| Bind address | `DEFAULT_BIND` unless told otherwise; an image binds `0.0.0.0` inside, compose publishes on `${<SVC>_BIND:-127.0.0.1}` | Exposure is a deliberate act (forge ADR-0010, curator ADR-0013); loopback is unreachable through a published port |
+| Which requests need the token | Everything but `GET`, `HEAD`, `OPTIONS`, an unlisted method and a WebSocket included | Fail closed: a method nobody thought of is not a read |
+| Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
+| Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
+| Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes | A network-reachable service never runs open; a local `serve` needs no setup |
+| Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
+| The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
+| Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |
 
 ## 4. `argus_cortex.limits`: client input can't exhaust memory
 

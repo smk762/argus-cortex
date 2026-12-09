@@ -24,11 +24,17 @@ these in the consuming package; this module stays domain-agnostic.
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
+
+from argus_cortex import tracing
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
+from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
 T = TypeVar("T")
 
@@ -162,10 +168,17 @@ _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
+_log = logging.getLogger(__name__)
+
+
 def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+    try:
+        port = parts.port  # raises on a non-numeric or out-of-range port
+    except ValueError:
+        raise BackendError("a base_url has a port that is not a number in 0-65535") from None
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:
@@ -184,13 +197,20 @@ def _checked_target(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+# Providers whose default URL is a third party's hosted API: calls to them still get a span, but no traceparent.
+_HOSTED_PROVIDERS = frozenset({RemoteProvider.HF_INFERENCE, RemoteProvider.NVIDIA_NIM, RemoteProvider.REPLICATE})
+
+
 class RemoteBackend(Backend):
     """Base for backends that call a hosted HTTP endpoint.
 
     Point it at a service by ``base_url``, by ``host``/``port`` via
     :meth:`from_host`, or at a known provider via :meth:`from_provider`. An
     ``api_key`` becomes a bearer ``Authorization`` header unless one is already
-    supplied. httpx is imported lazily (``argus-cortex[remote]``); an injected
+    supplied. Credentials (that header, ``Cookie``, ``Proxy-Authorization``) are
+    never sent over plain ``http://`` to a host that is not loopback or listed in
+    :data:`PLAIN_HTTP_KEY_HOSTS_VAR`: they are dropped with a warning naming that
+    variable, so a keyless LAN host keeps working and a keyed one answers 401. httpx is imported lazily (``argus-cortex[remote]``); an injected
     ``_http`` client (tests) bypasses the import.
 
     Each call takes an optional ``base_url`` naming another server for that call
@@ -218,7 +238,22 @@ class RemoteBackend(Backend):
         self.headers = dict(headers or {})
         if api_key and not any(k.lower() == "authorization" for k in self.headers):
             self.headers["Authorization"] = f"Bearer {api_key}"
+        self._drop_plaintext_credentials()
         self._http = None  # lazily-created httpx.Client (or an injected fake)
+        self._http_lock = threading.Lock()  # calls run in worker threads (asyncio.to_thread)
+
+    def _drop_plaintext_credentials(self) -> None:
+        credentials = [k for k in self.headers if k.lower() in _CREDENTIAL_HEADERS]
+        target = _plaintext_host(self.base_url) if credentials and self.base_url else None
+        if target is None:
+            return
+        for name in credentials:
+            del self.headers[name]
+        _log.warning(
+            "RemoteBackend: not sending credentials to %s over plain http; use https, or add the host to %s",
+            target,
+            PLAIN_HTTP_KEY_HOSTS_VAR,
+        )
 
     @classmethod
     def from_host(cls, host: str, port: int, *, scheme: str = "http", **kwargs: object) -> RemoteBackend:
@@ -253,15 +288,19 @@ class RemoteBackend(Backend):
         return None if self.base_url else "no base_url configured (set base_url or host/port)"
 
     def _client(self):  # noqa: ANN202  (httpx is optional; avoid importing at module load)
-        if self._http is None:
-            try:
-                import httpx
-            except ImportError as exc:
-                raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
-            if not self.base_url:
-                raise BackendError("remote backend has no base_url")
-            self._http = httpx.Client(base_url=self.base_url, timeout=self.timeout, headers=self.headers)
-        return self._http
+        # Under the lock, and returned from a local: two threads' first calls make one client, not one each with
+        # the loser never closed, and an unload() between the check and the return cannot hand back None.
+        with self._http_lock:
+            client = self._http
+            if client is None:
+                try:
+                    import httpx
+                except ImportError as exc:
+                    raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
+                # Without a configured base_url every call must name its own (a lease's): _request checks that.
+                client = httpx.Client(base_url=self.base_url or "", timeout=self.timeout, headers=self.headers)
+                self._http = client
+            return client
 
     @staticmethod
     def _transient_errors(idempotent: bool = True) -> tuple[type[BaseException], ...]:
@@ -302,8 +341,10 @@ class RemoteBackend(Backend):
         So callers catch one error type whether the endpoint was unreachable,
         returned a bad status, or sent a non-JSON body.
         """
+        method, _, path = label.partition(" ")
         try:
-            return with_retries(call, attempts=attempts, retry_on=self._transient_errors(idempotent))
+            with tracing.transport_span(method, path):
+                return with_retries(call, attempts=attempts, retry_on=self._transient_errors(idempotent))
         except self._wrap_errors() as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             detail = f"HTTP {status}" if isinstance(status, int) else str(exc)  # httpx's status text names the URL
@@ -315,15 +356,25 @@ class RemoteBackend(Backend):
         On another origin the client's credential headers (``Authorization``, ``Cookie``) are left
         off, so a token meant for the configured server never reaches a node a broker picked.
         """
-        client = self._client()
         target = _checked_target(base_url) if base_url else None
+        if target is None and not self.base_url:
+            raise BackendError("remote backend has no base_url")
+        client = self._client()
+        trace_headers = tracing.note_request(target or self.base_url)
+        if trace_headers and self.provider not in _HOSTED_PROVIDERS:  # a hosted API gets no suite trace context
+            kwargs["headers"] = {**kwargs.get("headers", {}), **trace_headers}
         if target is None or target == self.base_url:
-            return getattr(client, method.lower())(path, **kwargs)
-        request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)
-        if self.base_url is None or _origin(target) != _origin(self.base_url):
-            for name in _CREDENTIAL_HEADERS:
-                request.headers.pop(name, None)
-        return client.send(request)
+            resp = getattr(client, method.lower())(path, **kwargs)
+        else:
+            request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)
+            if self.base_url is None or _origin(target) != _origin(self.base_url):
+                for name in _CREDENTIAL_HEADERS:
+                    request.headers.pop(name, None)
+            resp = client.send(request)
+        status = getattr(resp, "status_code", None)
+        if isinstance(status, int):
+            tracing.note_response(status)
+        return resp
 
     def post_json(
         self, path: str, payload: dict, *, attempts: int = 3, idempotent: bool = False, base_url: str | None = None
@@ -382,6 +433,7 @@ class RemoteBackend(Backend):
         return self._send(call, label=f"GET {path}", attempts=attempts)
 
     def unload(self) -> None:
-        if self._http is not None:
-            self._http.close()
-            self._http = None
+        with self._http_lock:
+            client, self._http = self._http, None
+        if client is not None:
+            client.close()

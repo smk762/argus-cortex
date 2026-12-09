@@ -4,7 +4,8 @@ Each committed ``*-schema.json`` is compared with the same file at the latest ``
 difference passes only when the release is a major one: the newest version heading in CHANGELOG.md
 (the release being prepared) has a higher major than the tag. A schema that carries a ``*_version``
 field (the GPU wire models) must also move that wire major, because that is what ``check_version``
-refuses downstream.
+refuses downstream. Moving a ``*_version`` at all (a new minor: a widened field, a new one) needs at
+least a minor release: a reader pinned to the previous patch of the same minor must never meet it.
 
 Breaking: a schema file, model or field removed, a field newly required, a type narrowed, an enum value
 or a ``null`` branch removed, a bound or pattern tightened, ``additionalProperties`` closed or its value
@@ -115,25 +116,84 @@ def schema_breaks(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return sorted(out + breaks(top_old, top_new))
 
 
-def wire_majors(schema: dict[str, Any]) -> set[str]:
-    """The majors of every ``*_version`` field's default in *schema* (empty when unversioned).
+NO_DEFAULT = "(no default)"
 
-    Both the root model's own fields and every model in ``$defs``: pydantic puts the root's fields at the top.
-    """
+
+def _objects(node: Any, path: str) -> Any:  # noqa: ANN401
+    """Every ``(path, schema)`` under *node* that has ``properties``: models in ``$defs`` (or draft-07
+    ``definitions``) at the path ``Model``, the root at ``$``, and inline objects inside properties, ``items``
+    (one schema, or draft-07's list of positions), ``prefixItems``, ``additionalProperties``, ``dependentSchemas``,
+    ``anyOf``/``allOf``/``oneOf``, ``not`` and ``if``/``then``/``else`` at a path below their parent."""
+    if not isinstance(node, dict):
+        return
+    if "properties" in node:
+        yield path, node
+    for key in ("$defs", "definitions"):
+        for name, sub in node.get(key, {}).items():
+            yield from _objects(sub, name)
+    for name, sub in node.get("properties", {}).items():
+        yield from _objects(sub, f"{path}.{name}")
+    for name, sub in node.get("dependentSchemas", {}).items():
+        yield from _objects(sub, f"{path}<if {name}>")
+    items = node.get("items")
+    if isinstance(items, list):  # draft-07 tuple validation: one schema per position
+        for i, sub in enumerate(items):
+            yield from _objects(sub, f"{path}[{i}]")
+    else:
+        yield from _objects(items, f"{path}[]")
+    for i, sub in enumerate(node.get("prefixItems", [])):
+        yield from _objects(sub, f"{path}[{i}]")
+    yield from _objects(node.get("additionalProperties"), f"{path}{{*}}")
+    for key in ("not", "if", "then", "else"):
+        yield from _objects(node.get(key), f"{path}<{key}>")
+    for key in ("anyOf", "allOf", "oneOf"):
+        for i, sub in enumerate(node.get(key, [])):
+            yield from _objects(sub, f"{path}<{key}{i}>")
+
+
+def wire_versions(schema: dict[str, Any]) -> dict[str, str]:
+    """Every ``*_version`` field in *schema*, wherever it sits, keyed ``Model.field`` (``$.field`` on the root
+    model, a longer path for an inline object), to its default, or :data:`NO_DEFAULT` when it has none."""
     return {
-        str(p["default"]).split(".")[0]
-        for d in [schema, *schema.get("$defs", {}).values()]
+        f"{path}.{name}": str(p["default"]) if "default" in p else NO_DEFAULT
+        for path, d in _objects(schema, "$")
         for name, p in d.get("properties", {}).items()
-        if name.endswith("_version") and "default" in p
+        if name.endswith("_version") and isinstance(p, dict)
     }
+
+
+def wire_majors(schema: dict[str, Any]) -> set[str]:
+    """The majors of every ``*_version`` field's default in *schema* (empty when unversioned)."""
+    return {v.split(".")[0] for v in wire_versions(schema).values() if v != NO_DEFAULT}
 
 
 def _major(version: str) -> int:
     return int(version.lstrip("v").split(".")[0])
 
 
+def _minor(version: str) -> tuple[int, int]:
+    major, minor = version.lstrip("v").split(".")[:2]
+    return int(major), int(minor)
+
+
+def version_moves(old: dict[str, Any], new: dict[str, Any], tag: str, releasing: str | None) -> list[str]:
+    """A ``*_version`` that changed or disappeared since *tag*: allowed only when *releasing* is at least a new
+    minor. One that is new since *tag* (a new versioned model) passes: no reader can have met it yet."""
+    if releasing is not None and _minor(releasing) > _minor(tag):
+        return []
+    before, after = wire_versions(old), wire_versions(new)
+    why = f"in a patch release after {tag} (CHANGELOG: {releasing or 'no new version heading'})"
+    rule = "a wire version moves only in a minor or major"
+    return [
+        f"{field}: {before[field]} -> {after.get(field, 'removed')} {why}; {rule}"
+        for field in sorted(before)
+        if after.get(field) != before[field]
+    ]
+
+
 def release_version(changelog: str) -> str | None:
-    """The newest dated version heading (``## [X.Y.Z]``); ``Unreleased`` doesn't count."""
+    """The first version heading (``## [X.Y.Z]``), which in a Keep a Changelog file is the newest release;
+    ``Unreleased`` doesn't count. Document order decides, not the heading's date (a heading need not have one)."""
     m = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.M)
     return m.group(1) if m else None
 
@@ -190,7 +250,10 @@ def test_committed_schemas_break_only_in_a_major_release() -> None:
             old = json.loads(_git("show", f"{tag}:{path.name}"))
         except subprocess.CalledProcessError:
             continue  # new since the tag
-        problems += [f"{path.name}: {p}" for p in verdict(old, json.loads(path.read_text("utf-8")), tag, releasing)]
+        new = json.loads(path.read_text("utf-8"))
+        problems += [
+            f"{path.name}: {p}" for p in verdict(old, new, tag, releasing) + version_moves(old, new, tag, releasing)
+        ]
     assert not problems, "\n".join(problems)
 
 
@@ -324,6 +387,98 @@ def test_a_removed_or_renamed_schema_file_breaks_outside_a_major() -> None:
     assert removed(at_tag, at_tag | {"c-schema.json"}, "v0.8.0", None) == []  # a new file is additive
 
 
-def test_release_version_is_the_newest_dated_heading() -> None:
+def test_release_version_is_the_first_version_heading() -> None:
     assert release_version("# Changelog\n\n## [Unreleased]\n\n## [0.9.0] - 2026-12-01\n\n## [0.8.0]\n") == "0.9.0"
     assert release_version("## [Unreleased]\n") is None
+    # The top heading is the release being prepared, whatever the dates say: a mistyped or missing date on it
+    # must not hand the check an older version to compare against.
+    assert release_version("## [Unreleased]\n\n## [0.9.0] - 2025-01-01\n\n## [0.8.0] - 2026-01-01\n") == "0.9.0"
+    assert release_version("## [Unreleased]\n\n## [0.9.0]\n\n## [0.8.0] - 2026-01-01\n") == "0.9.0"
+
+
+def test_a_wire_version_moves_only_in_a_minor_or_major_release() -> None:
+    v = {"type": "string", "default": "1.0"}
+    old = {"$defs": {"M": obj({"service_version": v, "c": STR})}}
+    widened = {
+        "$defs": {"M": obj({"service_version": {**v, "default": "1.1"}, "c": {"anyOf": [STR, {"type": "object"}]}})}
+    }
+    assert version_moves(old, widened, "v0.16.0", "0.16.1") == [
+        "M.service_version: 1.0 -> 1.1 in a patch release after v0.16.0 (CHANGELOG: 0.16.1); a wire version moves "
+        "only in a minor or major"
+    ]
+    assert version_moves(old, widened, "v0.16.0", None)
+    assert version_moves(old, widened, "v0.16.0", "0.17.0") == []
+    assert version_moves(old, widened, "v0.16.0", "1.0.0") == []
+    assert version_moves(old, old, "v0.16.0", "0.16.1") == []  # a patch that leaves the version alone
+
+
+def test_a_root_model_version_is_tracked_too() -> None:
+    v = {"type": "string", "default": "1.3"}
+    assert wire_versions(obj({"puppet_version": v, "x": STR})) == {"$.puppet_version": "1.3"}
+
+
+def test_a_wire_version_removed_in_a_patch_release_is_caught_and_a_new_one_is_not() -> None:
+    v = {"type": "string", "default": "1.0"}
+    old = {"$defs": {"M": obj({"lease_version": v})}}
+    gone = {"$defs": {"M": obj({})}}
+    assert version_moves(old, gone, "v0.8.0", "0.8.1")[0].startswith("M.lease_version: 1.0 -> removed in a patch")
+    assert version_moves(gone, old, "v0.8.0", "0.8.1") == []
+
+
+def test_wire_versions_are_found_inside_inline_objects_and_draft_07_definitions() -> None:
+    v = {"type": "string", "default": "2.1"}
+    schema = {
+        "definitions": {"Old": obj({"old_version": v})},
+        "properties": {
+            "meta": obj({"schema_version": v}),
+            "list": {"type": "array", "items": obj({"item_version": v})},
+            "either": {"anyOf": [obj({"a_version": v}), {"type": "null"}]},
+            "unset_version": {"type": "string"},
+        },
+    }
+    assert wire_versions(schema) == {
+        "Old.old_version": "2.1",
+        "$.meta.schema_version": "2.1",
+        "$.list[].item_version": "2.1",
+        "$.either<anyOf0>.a_version": "2.1",
+        "$.unset_version": NO_DEFAULT,
+    }
+    assert wire_majors(schema) == {"2"}
+    moved = {**schema, "properties": {**schema["properties"], "meta": obj({"schema_version": {**v, "default": "2.2"}})}}
+    assert version_moves(schema, moved, "v0.8.0", "0.8.1")[0].startswith("$.meta.schema_version: 2.1 -> 2.2")
+
+
+def test_wire_versions_are_found_in_tuple_positions_and_conditional_subschemas() -> None:
+    v = {"type": "string", "default": "3.0"}
+    schema = {
+        "properties": {
+            "pair": {"type": "array", "prefixItems": [{"type": "integer"}, obj({"p_version": v})]},
+            "old_pair": {"type": "array", "items": [obj({"t_version": v})]},
+            "cond": {"if": obj({"i_version": v}), "then": obj({"th_version": v}), "else": obj({"e_version": v})},
+            "neg": {"not": obj({"n_version": v})},
+            "dep": {"dependentSchemas": {"x": obj({"d_version": v})}},
+        },
+    }
+    assert wire_versions(schema) == {
+        "$.pair[1].p_version": "3.0",
+        "$.old_pair[0].t_version": "3.0",
+        "$.cond<if>.i_version": "3.0",
+        "$.cond<then>.th_version": "3.0",
+        "$.cond<else>.e_version": "3.0",
+        "$.neg<not>.n_version": "3.0",
+        "$.dep<if x>.d_version": "3.0",
+    }
+
+
+def test_a_pydantic_tuple_field_is_walked() -> None:
+    from pydantic import BaseModel
+
+    class Inner(BaseModel):
+        inner_version: str = "4.0"
+
+    class Outer(BaseModel):
+        pair: tuple[int, Inner]
+
+    assert "Inner.inner_version" in wire_versions(Outer.model_json_schema())
+    inline = {"properties": {"pair": {"prefixItems": [{"type": "integer"}, Inner.model_json_schema()]}}}
+    assert wire_versions(inline) == {"$.pair[1].inner_version": "4.0"}

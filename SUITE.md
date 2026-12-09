@@ -8,14 +8,15 @@ that sibling (HTTP, or its library) instead of rebuilding it. Details live in ea
 
 ## Repos
 
-GitHub: `smk762/<repo>`. Ports are each service's default.
+GitHub: `smk762/<repo>`. Ports are each service's default; studio, cull and lightbox each publish 3000 from their own
+compose stack, so run one at a time or remap the host port.
 
 | Repo | Kind | Port | What it is for |
 |---|---|---|---|
 | **argus-cortex** | library | n/a | Shared foundation every Python service imports: contracts, schemas, guards, GPU leasing, moderation clients, settings, paved-road helpers and brand. |
 | **argus-quarry** | service | 8102 | Acquire public-domain and CC0 images with licence and provenance into a category-sorted raw pool. |
 | **argus-curator** | service | 8101 | Decide which images or speech clips belong in a training set, and export them ranked and split. |
-| **argus-lens** | service | 8100 (8080 standalone) | Structured, category-bucketed captions, `.txt` sidecars and XMP keywords for images. |
+| **argus-lens** | service | 8100 (8080 standalone) | Structured, category-bucketed captions (tags + prose, LLM-refined, prose claims checked against tags, OCR and pose), `.txt` sidecars and XMP keywords for images. |
 | **argus-forge** | service | 8103 | Turn a curated, captioned export into runnable LoRA training configs, and run training on a trusted host. |
 | **argus-proof** | service | 8104 | Evaluate a trained LoRA or voice fine-tune against its dataset with sample grids, scores and a pass/fail verdict. |
 | **argus-atlas** | service | 8105 | Bake georeferenced fantasy-map overlays from real terrain into GeoTIFF and PMTiles. |
@@ -38,7 +39,7 @@ GitHub: `smk762/<repo>`. Ports are each service's default.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and composite actions: CI, suite checks, docs checks, suite lint rules, demo deploys. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and composite actions (CI, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
 **How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
@@ -57,12 +58,14 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml` | Keep your own idle-unload or keep-alive policy. |
+| Get a retina `/infer` read ahead of queued batch work | `X-Argus-Priority` (a class from `argus_cortex.gpu_wire.PRIORITY_CLASSES`; none is `interactive`) on **retina** `POST /infer`; `/health`'s `queued` counts the waiting calls | Run your own detector to skip the queue, or send `realtime` for bulk work. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml`; a call to an Ollama iris serves leases `ollama:<model>` and goes to the grant's `base_url` (darkroom `expand`, lens `prose`/`refine`/`verify`) | Keep your own idle-unload or keep-alive policy, or call a GPU-backed Ollama unleased. |
 | Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rule handrolled-health; suite rule service-peer-label |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
 | The URL of another service | `argus_cortex.peers.peer_url` | suite rule peer-url-fallback |
+| Bind a service, or gate its write routes with a token | `argus_cortex.server` `DEFAULT_BIND`, `api_token`; callers send `argus_cortex.peers.peer_auth_headers` | Bind `0.0.0.0` by default, or hand-roll a token check. |
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base` | Ship an unversioned contract. |
@@ -84,9 +87,9 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | The training target (modality, style, category) | `argus_cortex.taxonomy` `TargetProfile` | Copy the literals. |
 | Acquire or search public-domain photos with provenance | **quarry** `GET /archives/{name}/search`, `quarry export` | Scrape inside another stage. |
 | Score, dedupe, rank or split images or speech clips | **curator** `POST /export` | Re-rank or re-split a curated set yourself. |
-| Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose` | Load a pose model in your stage. |
+| Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose`; read its replies with `argus_cortex.pose_wire` | Load a pose model, or parse pose JSON by hand. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
-| Caption or keyword images | **lens** `POST /caption` | |
+| Caption or keyword images | **lens** `POST /caption` | Prompt your own VLM for training captions. |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
@@ -105,7 +108,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 ## Shared rules
 
-Suite-level checks are argus-ci's `suite-rules.yml` rules (`@v1`). A rule that can't be a lint says which tests hold it
+Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, pinned by SHA). A rule that can't be a lint says which tests hold it
 (argus-ci#19).
 
 | Rule | Enforced by |
@@ -127,10 +130,15 @@ stay `proposed` until a person accepts. An accepted ADR is never edited: superse
 ## Local checkouts
 
 The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, with two exceptions:
-- cortex is `../argus-core`;
+- cortex is `../argus-core`, the path the import block below reads. A clone named after the repo, `argus-cortex`,
+  needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
 
 Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
+
+These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
+dependency: no code, test, build or CI step reads another repo's checkout. Code reaches a sibling over HTTP, a
+versioned wire schema or a published library (suite rule `sibling-checkout-read`).
 
 ## The import block (every repo's CLAUDE.md)
 

@@ -13,7 +13,7 @@ Read request bodies, uploads, base64 payloads and images through these instead o
 * :func:`open_image`: checks the pixel count from the header before anything is decoded, and only
   tries the formats it is given (:data:`DEFAULT_FORMATS`, JPEG/PNG/WEBP, unless the caller opts in to
   more), never EPS, which Pillow hands to Ghostscript. Pillow's own ``MAX_IMAGE_PIXELS`` is a warning
-  threshold, not a limit.
+  threshold, and twice it a ceiling no *max_pixels* lifts.
 * :func:`open_audio`: checks the format (from the magic bytes), channels, sample rate and duration from
   the header before any sample is decoded, then decodes at most the duration cap, whatever the header
   claimed. WAV and FLAC only.
@@ -28,14 +28,10 @@ from __future__ import annotations
 
 import base64
 import binascii
-import contextlib
 import io
-import threading
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterator
-
     import numpy as np
     from PIL import Image
 
@@ -147,31 +143,6 @@ def decode_base64(data: str | bytes, max_bytes: int, *, what: str = "base64 payl
     return out
 
 
-_PILLOW_LIMIT_LOCK = threading.Lock()
-
-
-@contextlib.contextmanager
-def _pillow_limit_at_least(image_module: Any, max_pixels: int) -> Iterator[None]:
-    """Keep Pillow's process-wide bomb check from refusing an image the caller's *max_pixels* allows.
-
-    ``Image.open`` raises past 2 x ``Image.MAX_IMAGE_PIXELS`` (about 179M by default) whatever the caller
-    asked for. Only when *max_pixels* is above that is the global raised, to *max_pixels*, for this one
-    header read, under a lock; ``open_image`` then applies *max_pixels* itself. The usual caps never get here.
-    """
-    current = image_module.MAX_IMAGE_PIXELS
-    if current is None or max_pixels <= 2 * current:
-        yield
-        return
-    with _PILLOW_LIMIT_LOCK:
-        current = image_module.MAX_IMAGE_PIXELS
-        if current is not None and max_pixels > 2 * current:
-            image_module.MAX_IMAGE_PIXELS = max_pixels
-        try:
-            yield
-        finally:
-            image_module.MAX_IMAGE_PIXELS = current
-
-
 def open_image(
     data: bytes, *, max_pixels: int = 40_000_000, max_bytes: int | None = None, formats: tuple[str, ...] | None = None
 ) -> Image.Image:
@@ -181,6 +152,10 @@ def open_image(
     Only the Pillow plugins in *formats* see the bytes: :data:`DEFAULT_FORMATS` (JPEG, PNG, WEBP)
     when it is ``None`` or empty. Pass more (``("JPEG", "PNG", "WEBP", "GIF")``) to opt in to them. EPS is
     refused even when asked for, since Pillow decodes it with Ghostscript.
+
+    A *max_pixels* above Pillow's own refusal threshold (2 x ``Image.MAX_IMAGE_PIXELS``, about 179M by default) is
+    not honoured: that process-wide limit applies, so an image past it is :class:`TooLarge`. Raising the global for
+    one call would weaken the bomb check of every other ``Image.open`` in the process meanwhile.
 
     Returns the lazily-opened image; decoding happens on ``.load()`` / use, after the checks."""
     try:
@@ -196,9 +171,10 @@ def open_image(
         raise ValueError(f"open_image: Pillow has no reader for {', '.join(unknown)}")
     if max_bytes is not None and len(data) > max_bytes:
         raise TooLarge("image", max_bytes)
+    if Image.MAX_IMAGE_PIXELS is not None:
+        max_pixels = min(max_pixels, 2 * Image.MAX_IMAGE_PIXELS)
     try:
-        with _pillow_limit_at_least(Image, max_pixels):
-            img = Image.open(io.BytesIO(data), formats=allowed)
+        img = Image.open(io.BytesIO(data), formats=allowed)
     except Image.DecompressionBombError as exc:  # over Pillow's own limit, so over max_pixels: not malformed
         raise TooLarge("image", max_pixels, "pixels") from exc
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:

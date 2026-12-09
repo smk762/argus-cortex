@@ -15,14 +15,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
       - run: uv build
-      - uses: actions/upload-artifact@v4
+      - name: Check the wheel's version is the tag's
+        # hatch-vcs reads the version from the tag, but a tag that is not on this commit, or that PEP 440
+        # normalises (v1.0.0-rc.1 builds 1.0.0rc1), builds another version. Fail here, before anything is
+        # published, not in dispatch-stages after PyPI took an upload it can never take back.
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          expected="$(uv run --no-project --with packaging python -c \
+            'import sys; from packaging.version import Version; print(Version(sys.argv[1]))' "$tag_version")"
+          if [ "$expected" != "$tag_version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} is not a normalised PEP 440 version (it builds ${expected}); tag v${expected}"
+            exit 1
+          fi
+          if [ ! -f "dist/argus_cortex-${expected}-py3-none-any.whl" ]; then
+            echo "::error::built $(ls dist/*.whl), not argus_cortex-${expected}-py3-none-any.whl for tag ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -34,11 +50,11 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
       - name: Install wheel and smoke-test import
@@ -52,13 +68,14 @@ jobs:
     needs: test-install
     environment: testpypi
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
 
   publish-pypi:
     runs-on: ubuntu-latest
@@ -73,11 +90,15 @@ jobs:
     if: "!cancelled() && needs.test-install.result == 'success'"
     environment: pypi
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # A re-run of the whole workflow (github-release or dispatch-stages failed) meets files PyPI already
+          # took. Without this the upload fails, and the two jobs gated on this one's success never run again.
+          skip-existing: true
 
   github-release:
     # The GitHub Release is the last step, so it only appears once the version is
@@ -90,8 +111,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
@@ -137,7 +158,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           wheel="argus_cortex-${version}-py3-none-any.whl"
           for _ in $(seq 60); do
-            if curl -fsS https://pypi.org/simple/argus-cortex/ | grep -q "$wheel"; then
+            if curl -fsS https://pypi.org/simple/argus-cortex/ | grep -qF "$wheel"; then  # -F: a dot is a dot
               exit 0
             fi
             sleep 10

@@ -7,6 +7,246 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-09
+
+**Upgrading, in short** (details under each entry below):
+
+- **Suite file:** a root-owned file must be `root:argus` mode `640`; `0444`, or a root-owned file in another group, is
+  no longer read. `/etc/argus` should hold only `suite.env` (a warning names anything else), and `suite.env` only what
+  every argus container may read (ADR-0011, ADR-0013).
+- **GPU lock:** on each GPU host add `d /run/argus-gpu 2770 root argus -` to tmpfiles.d, then move every GPU service's
+  lock mount from `/tmp/argus-gpu` to `/run/argus-gpu` at once (ADR-0014). `python -m argus_cortex.settings
+  --container` prints the steps.
+- **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
+  dropped for a plain `http://` host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`; list such a host,
+  or use https.
+- **For services:** bind `server.DEFAULT_BIND` and gate write routes with `server.api_token` (ADR-0012); callers send
+  `peers.peer_auth_headers`. `allow_hosts` takes `scheme://host:port` to pin the scheme too.
+
+### Changed
+
+- **`/etc/argus` holds only `suite.env`, and `suite.env` only what every argus container may read**
+  ([ADR-0013](docs/adr/0013-etc-argus-holds-only-what-every-argus-container-may-read.md), #297, #308). Every
+  container that mounts the directory can read every file in it and every value in the suite file, `HF_TOKEN`
+  included: use a fine-grained, read-only HF token, and keep a secret one service needs in that service's own
+  environment. No compose change. `settings` now logs one warning per process, the first time it reads
+  `/etc/argus/suite.env`, naming every other entry in that directory (hidden and temporary files included) by name
+  only; a directory it cannot list is skipped and the file is still read. `python -m argus_cortex.settings
+  --container` states the rule, and the default report names other entries beside the system file as `--as` does.
+- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `2770`, and the lock file is `0660`** (#294,
+  [ADR-0014](docs/adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md)). The lease opened it `0666`
+  so any local user could hold the lock (a host-wide GPU stall) or replace it; it now makes it `0660` (narrowing a
+  file an older cortex made `0666`) and relies on the setgid directory for group `argus`. `gpu.default_lock_path()`
+  is in `/run/argus-gpu` when that directory exists, else `<tempdir>/argus-gpu.lock` as before. A lock directory every
+  user can write to logs one warning per coordinator. New constants `gpu.LOCK_DIR`, `LOCK_DIR_MODE`, `LOCK_FILE_MODE`
+  and `TMPFILES_LINE`; `python -m argus_cortex.settings --container` prints the host steps. The symlink and
+  regular-file guards are unchanged. [`docs/gpu.md`](docs/gpu.md) is new.
+  **Upgrading:** on each GPU host, add the tmpfiles.d line and create the directory
+  (`echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
+  `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`); change each GPU service's compose mount to
+  `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu` (or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`),
+  all services together, since they must share one file; restart them; then remove `/tmp/argus-gpu` and any
+  tmpfiles.d line that made it. Services already need `group_add: ["8120"]`, which the suite file set up.
+- `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
+  (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+
+### Added
+- **Bind loopback, gate write routes with a service token** ([ADR-0012](docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md),
+  proposed), lifted from argus-lens#242 so forge, curator, lens and the rest stop hand-rolling it.
+  `server.DEFAULT_BIND` (`127.0.0.1`); `server.api_token(env_var, *, open_without_token=False, exempt_paths=())`, one
+  app-wide FastAPI dependency: reads and exempt route templates pass, anything else needs the bearer token (`401`),
+  required on loopback too once set, and `503` when unset unless the service binds loopback and says so;
+  `server.api_token_required()` for `/health`. `net.is_loopback_host()` (re-exported by `server`) is the one loopback
+  check, shared with `plaintext_credential_host`. Callers: `peers.peer_token(name, *env)` reads their own names, then
+  the suite-wide `ARGUS_<PEER>_API_TOKEN` (`peers.peer_token_env`); `peers.peer_auth_headers(name, url, *env)` sends
+  it, never over plain http to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`. `auth.bearer()`
+  also takes a declared `Setting`, so a renamed token keeps its old name as an alias.
+- `net`: scheme-qualified `allow_hosts` entries (#302). `scheme://host:port` (or `scheme://host`, the port then the
+  scheme's default) admits only that origin, so a redirect from an allow-listed `http://status.lan:9093/` to
+  `https://status.lan:9093/` must pass the public-address rule. Plain `host` and `host:port` entries keep their
+  meaning. A scheme entry is parsed strictly: an unknown scheme, a path (even `/`), userinfo or a bad port makes it
+  match nothing. IPv6 hosts are bracketed. In `ARGUS_PLAIN_HTTP_KEY_HOSTS` only an `http://` entry can match.
+- **Who holds the host GPU lock, and a soft cap on how long** (#296, ADR-0014). The holder writes a short record into
+  the lock file (caller, pid, hostname, acquire time; never a secret) and clears it before letting go. A
+  `GpuLeaseTimeout` from the lock wait, and its warning log line, now name the holder and how long it has held the
+  lock (`held by lens-caption (pid 41 on 3f2a9c) for 412s ...`); an unreadable record is "an unknown holder", never an
+  error. `ARGUS_GPU_LEASE_MAX_HOLD_S` (unset or `0`: no cap) makes the holder log one warning past the cap. Every
+  `GpuLease` has `held_s` and `past_max_hold()` (and `max_hold_s`), so batch work can stop at a safe boundary; nothing
+  is killed or taken away. `LeaseCoordinator` and `build_coordinator` take `max_hold_s`.
+- `tracing` (experimental, the #241 spike): OpenTelemetry spans for `RemoteBackend` calls and GPU leases, and
+  `model_call()` for a stage's own GenAI attributes and token counts. `setup(service)` exports over OTLP/HTTP to the
+  endpoint in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` (read through `settings`); unset,
+  nothing is traced. With tracing on, `gpu.coordinator_from_env()` returns a `TracedCoordinator` (the coordinator it
+  would have returned is its `inner`). Spans carry metadata only: no full URL, body, prompt or subject name.
+  `traceparent` goes only to servers the suite runs, never to a hosted provider. New `[otel]` extra.
+- **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
+  service package (`no-sibling-argus-packages`: a library imports no service) and keeps
+  `argus_cortex.server` off the library modules (`entrypoints-on-top`). `make imports` runs them.
+  CI calls argus-ci's `import-contracts.yml`, pinned by commit SHA at `v1.0.0` like the other argus-ci workflows
+  (see "Changed"); no workflow here uses the moving `@v1` tag. NudeNet stays on the ruff `TID251` ban.
+- **`argus_cortex.pose_wire`: argus-puppet's body-pose wire contract** (`puppet_version` 1.4), moved from
+  argus-puppet's `models.py`, so curator, proof, lens, darkroom and mint validate puppet's replies with one
+  set of models instead of five hand parsers (argus-puppet#1). The fields are puppet's 1.4 fields, none added,
+  removed or renamed, which is why the version stays 1.4. The models and the committed `puppet-wire-schema.json`
+  are stricter than the copy puppet commits at 1.4 (the `pose_wire` entries under "Fixed" list how): they refuse
+  only documents the field docs already called impossible, which puppet does not produce, and argus-puppet
+  regenerates its copy from this release. A reader validating against puppet's older 1.4 copy accepts everything
+  this schema accepts. Pydantic only: the `(133, 3)` array helpers import numpy when called.
+
+### Fixed
+- **`pose_wire` refuses what its descriptions already ruled out.** An infinite or NaN threshold or distance in
+  `PoseAdherence`, `AdherenceMatch`, `AdherenceRequest`, `PoseSetComparison`, `PoseMatch` and `CompareRequest` is
+  refused (an infinite threshold made every person close, so `adheres` held for any pose). `PoseSetComparison`'s
+  `output_nn_distance` is null exactly when `close_eligible` is 0, and `reference_nn_distance` exactly when
+  `baseline_close_share` is null. From `puppet_version` 1.2, an unusable `PoseSetStats` item must name its
+  `unusable_reason`. argus-puppet already produces payloads that pass; no field or schema changes.
+- `net.plaintext_credential_host` takes `::ffff:127.0.0.1` (a local IPv4 client on a dual-stack listener) for
+  loopback on Python 3.11 and 3.12 too.
+- A health check's `detail` drops the whole URL userinfo, up to the authority's last `@`, so a password holding an
+  unescaped `@` no longer leaves its tail in `/health`.
+- A GPU lease TTL of NaN, zero, a negative number or `-inf` heartbeats every `MIN_BEAT_S`, not every `MAX_BEAT_S`
+  (NaN used to give the slowest beat).
+- `settings.apply("NAME")` with one name as a string sets that name only, not every suite variable whose name is a
+  substring of it.
+- Moderation clients: a URL with empty userinfo (`http://@host/`, `http://:@host/`) sends no `Authorization`
+  header, and a header *name* with a line break is refused as `ModerationConfigError` like a value.
+- `python -m argus_cortex.settings --as` names any other file beside the suite file (every container that mounts
+  `/etc/argus` can read it), and `--container` says to keep only `suite.env` there.
+- The release waits for the new wheel on the PyPI index by its literal name (`grep -F`); as a regex its dots matched
+  any character.
+- **A cancel that lands while a GPU lease or registration is being left is no longer swallowed.**
+  `BrokerCoordinator.alease` and `aregistered` cancel their background task and wait for it; a cancel aimed at the
+  caller during that wait (shutdown, a client disconnect) was taken for the task's own and dropped, so the caller
+  ran on. It is now raised once the lease is released.
+- **A peak VRAM the wire refuses no longer stops a heartbeat or a release.** `GpuLease.peak_vram_mb` is a plain
+  attribute a caller can set to anything; a negative or non-integer value raised while building the body, so the
+  beat was lost or the lease stayed held until its TTL. The peak is dropped and the request goes out.
+- **`RemoteBackend` makes one HTTP client under concurrent first calls.** Its methods run under
+  `asyncio.to_thread`: two threads each created a client and one was never closed, and an `unload()` at the wrong
+  moment handed a caller `None`. Creation and `unload()` now share a lock.
+- **Moderation clients keep credentials on the origin they were configured for.** urllib copied the URL's Basic
+  auth and a caller's headers onto a redirected request wherever it went. A redirect to another scheme, host or
+  port now carries no request headers, and one from `https` down to `http` is refused (a failed check).
+- **`settings.apply()` refuses more variables**, in any letter case: `NODE_OPTIONS`, `NODE_PATH`,
+  `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`, `RUBYLIB`, `GIT_*`,
+  `BASH_FUNC_*` (they start code in a child process), and `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `ALL_PROXY`,
+  `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` (they redirect or re-trust
+  its HTTPS). **Upgrading:** a proxy or CA bundle set in the suite file is no longer copied into the environment
+  by `apply()`; set it in the service's own environment. `settings.get` still reads it.
+- **A relative `XDG_CONFIG_HOME` is ignored**, as the XDG spec says: it named a suite file under the directory the
+  process was started in. The home `.config` is used instead.
+- **`settings.suite_settings()` returns a read-only mapping**: callers share the cached one, so a caller that
+  changed it changed the settings for every other. Its docstring now says what the code always did: a refused
+  suite file gives no settings, and a later candidate is not read in its place.
+- **`puppet-wire-schema.json` bounds a keypoint's score to [0, 1]**, as the models always have: a reader validating
+  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added".
+- **A re-run of the release workflow reaches the GitHub Release and the stage dispatch**: both PyPI uploads skip
+  files already there instead of failing, which had skipped every job gated on the upload.
+- **Tests.** `test_suite_map` finds a section by its whole heading (not a prefix), counts a `type X = ...` alias
+  and a walrus in a lambda's default, and no longer counts a bare `x: int`; the pose_wire `oneOf` helper raises
+  rather than asserts; `test_schema_compat`'s `release_version` is named for what it does (the first version
+  heading, whatever its date); peer discovery's redirect case has a test named for it.
+- `INVARIANTS.md`: the GPU broker row says outright that the client falls back.
+- **A suite file other users can read is refused, root-owned too** ([ADR-0011](docs/adr/0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md),
+  superseding the rule half of ADR-0009): a root-owned `0444` file put the broker token, admin token and store
+  credentials in reach of every local account. Only a root-owned file may be group-readable (`root:argus` 640).
+  **Upgrading:** a root-owned `0444` suite file is no longer read; `chown root:argus` it and `chmod 640`.
+- **A suite-file line whose value holds a NUL sets nothing**: it is still reported bad, and an earlier line for the
+  same name stays in force, so a corrupted `GUARD=...` no longer replaces a valid one with a value read as off.
+- **A root-owned, group-readable suite file must belong to group `argus`** (gid 8120, or the host's `argus` group;
+  ADR-0011's layout): a `root:users` or `root:adm` 640 file handed its secrets to every member of that group.
+  **Upgrading:** a root-owned 640 suite file in any other group is no longer read; `chown root:argus` it.
+- **A suite file's lines end only at `\n`, `\r\n` or `\r`**: a form feed, `\x85`, U+2028 or U+2029 in a value no longer
+  cuts it short or shifts the line numbers a warning reports.
+- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
+  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
+  now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
+- **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
+  rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
+  the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,
+  SingGuard or OCR server on a LAN host behind Basic auth needs that host in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, or https.
+- **A hung sync health check holds one worker thread, not one per refresh.** A timeout cannot stop a thread, so each
+  refresh after the TTL took another from the loop's default executor until `to_thread` stalled service-wide. While
+  the last call still blocks, a refresh now reports `timeout` at once.
+- **`pose_wire.PoseAdherence` agrees with itself**: `close <= matched <= comparable <= target_people`, one match per
+  target person, `adheres` exactly when at least one target person is comparable and every one is close, `distance`
+  and `mean_distance` null exactly when nothing matched, and each match's `close` and `mirrored` agree with its
+  distances against `threshold`. An `AdherenceMatch` with an `unusable_reason` has no matched output. The committed
+  schema states `PoseSetSource`'s (and `StatsRequest`'s) "exactly one of `results` or `path`" as a `oneOf`, so
+  argus-puppet regenerates its committed copy when it moves to this release.
+- **Tests.** `test_schema_compat` finds `*_version` fields inside inline objects, `items`, `anyOf` and draft-07
+  `definitions`, and catches one removed in a patch release; `test_suite_map` counts only real bindings
+  (`obj.attr = 1` defines nothing) and fails on a table without its separator.
+- **`pose_wire.PoseAdherence.distance` and `mean_distance` must be the largest and the mean of the matched
+  distances**, not only null exactly when nothing matched (argus-puppet already computes them so).
+- **A GPU lease heartbeat survives any `ttl_s` the broker answers.** The interval, a third of the TTL, is kept within
+  0.5 s to 20 min (`MIN_BEAT_S`, `MAX_BEAT_S`): `ttl_s: Infinity` raised in `Event.wait` and ended the heartbeat
+  thread, so the broker expired a lease still in use, and a tiny one posted heartbeats in a busy loop.
+- **`BrokerCoordinator.unregister()` is True on a 404**: the broker had already forgotten the tenant, which is what
+  the goodbye asks. A 405 (a broker without the route) is still False.
+- **`settings.parse_env` accepts any whitespace after `export`**, a tab included; `export\tFOO=1` was a bad line.
+- **The release checks the wheel's version against the tag** before publishing: a tag that PEP 440 normalises
+  (`v1.0.0-rc.1`) built another version, which PyPI took, and `dispatch-stages` then waited 10 minutes for a wheel
+  that never came. The release workflow's actions are pinned by commit SHA, as CI's are.
+- `SUITE.md`: the local checkout paths are for reading a sibling's docs, never a dependency (`sibling-checkout-read`),
+  and an `argus-cortex` clone needs an `argus-core` link for the import block.
+- **Tests.** `test_schema_compat` walks draft-07 tuple `items`, `prefixItems`, `not`, `if`/`then`/`else` and
+  `dependentSchemas`; `test_suite_map` keeps a data row shaped like a separator and counts names bound by `except*`
+  and `match`; the pose_wire `oneOf` helper skips an absent optional property and fails on what it cannot check.
+- **Dependabot waits 7 days** after an action's release before proposing it (`cooldown`).
+- **`pose_wire` refuses documents its own field docs call impossible.** A path field (`PoseResult.image`,
+  `ImageOutcome.image`, `PoseLibraryEntry.source_image`, `ScanRequest.path`, `PoseSetSource.path`) with a leading `/`
+  or `\`, a drive letter, a `..` segment or a NUL is refused, so no reader joins one outside its root (puppet already
+  confines `path` with `safe_join`; this makes every reader do so). `PoseSetItem.cluster` and `xy` are set exactly
+  when the item is usable; `DistanceQuantiles` must be finite and ordered (`p01 <= p10 <= p50 <= p90`);
+  `AdherenceMatch` is never both `close` and `mirrored`, a `mirrored` match carries its `mirrored_distance`, and an
+  unmatched one has none. argus-puppet already produces only documents that pass. No field was added, removed or
+  renamed, so `puppet_version` stays 1.4, but the committed schema did change: the path fields gain a `pattern` and
+  the two sources a `oneOf`, so it is stricter than the copy puppet commits at 1.4, which argus-puppet regenerates
+  when it moves to this release. Nothing here was in a cortex release before, so there is no earlier cortex schema
+  for `test_schema_compat` to break.
+- **A GPU lease request whose first POST is lost twice is cancelled**, not left queued at the broker. `request_id`
+  makes a third, non-waiting POST answer with the lease the broker queued, which is then released `cancelled` before
+  the caller falls back; before, the broker could grant it later and hold VRAM until its TTL ran out.
+- **`RemoteBackend` without a configured `base_url` can call the URL a lease names** (`base_url=` per call); a call
+  with neither still raises `BackendError`. A configured `base_url` with a bad port (`:abc`, `:99999`) raises a
+  `BackendError` naming the port problem instead of a bare `ValueError`.
+- **Only `localhost` itself counts as loopback for the plain-http key check**, not every `*.localhost` name: nothing
+  is resolved there, and not every resolver keeps those names on loopback. **Upgrading:** a `http://<name>.localhost`
+  endpoint that takes a key needs `<name>.localhost` in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+- **Tests.** `test_schema_compat` refuses a wire `*_version` that moves in a patch release (0.16.1 moved
+  `service_version` to 1.1, which readers on 0.16.0 refuse); `test_suite_map` checks every table row, not only
+  rows that already start `| **`, and resolves names bound inside module-level `if`/`try`/`with`/`for` blocks.
+- **The GPU broker client and peer discovery no longer send tokens over plain `http://` to a host nobody allowed**
+  (#289), the rule #287 gave `RemoteBackend`. With an `http://` `ARGUS_GPU_BROKER_URL` whose host is neither
+  loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`: a broker token is never sent and the broker counts as unreachable,
+  so leases come from `ARGUS_GPU_BROKER_FALLBACK`; without a broker token, registrations go without the service's
+  admin token (`X-Argus-Admin-Token`, which opens its `/admin/*` routes), so the broker can't unload its models; and
+  peer discovery is off. Each says so once in a warning naming the variable, never a token. The shared check is
+  `net.plaintext_credential_host` (with `net.PLAIN_HTTP_KEY_HOSTS_VAR`). **Upgrading:** a broker on plain http needs
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS=<GPU_HOST>:8120` in the suite file, or iris served over https, before services bump.
+- **`RemoteBackend` no longer sends its key over plain `http://` to a host nobody allowed** (#287). An `api_key`
+  (or an `Authorization`, `Cookie` or `Proxy-Authorization` header) aimed at an `http://` URL whose host is not
+  loopback is dropped, with a warning that names the host and the variable to set, never the key. **Upgrading:** a
+  LAN model server that takes a key over plain http (a keyed Ollama or llama.cpp by IP) needs its `host` or
+  `host:port` in the new suite-wide `ARGUS_PLAIN_HTTP_KEY_HOSTS` (comma-separated, read through `settings`, the same
+  form as `net`'s allow-list), or it answers 401. `https://`, loopback and keyless hosts are unchanged.
+- **A mistyped quote in the suite file no longer switches a setting off.** In 0.19.0 a bad line (an unclosed quote,
+  or text after the closing quote) was skipped, so its variable read as unset; for a guard that turns on at any value
+  it does not recognise, such as argus-forge's `ARGUS_FORGE_READONLY`, `ARGUS_FORGE_READONLY="true` meant read-only
+  off. A bad line whose name is valid now sets that name to its whole value text, quotes included, and is still
+  reported by line number. The caller sees a value it does not recognise: `env_flag` and `get_int` warn, a guard
+  like forge's stays on, a token fails to match. A `Setting` default or example that would parse as a bad line is
+  refused.
+- **`FOO= # note` in the suite file leaves `FOO` blank.** It used to set `FOO` to `# note`: the value was stripped
+  before the comment was split off, so the space that marks ` #` as a comment was gone. `FOO=#x` is still the
+  literal `#x`.
+- **An async GPU broker lease is released even if the task is cancelled again during the release.** A second cancel
+  (a `wait_for` timeout, shutdown, or an anyio cancel scope, which cancels every await) abandoned the release POST,
+  so the broker held the VRAM until the lease's TTL ran out. The release now finishes, bounded by
+  `request_timeout_s`, before the cancel goes on; the same holds for giving up a queued request.
+
 ## [0.19.0] - 2026-12-04
 
 ### Added
@@ -760,7 +1000,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0

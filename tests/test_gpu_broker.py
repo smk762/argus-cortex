@@ -104,6 +104,18 @@ MANIFEST = TenantManifest.model_validate(
 )
 
 
+@pytest.fixture(autouse=True)
+def _lan_broker_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The test brokers are plain-http LAN hosts, allowed as a deployment would; the plaintext tests clear it."""
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "iris:8120,broker.test")
+
+
+@pytest.fixture(autouse=True)
+def _fast_heartbeats(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The heartbeat tests run on TTLs of tens of milliseconds, below the floor a real lease beats at."""
+    monkeypatch.setattr(gpu_broker, "MIN_BEAT_S", 0.005)
+
+
 def _coordinator(broker: FakeBroker, **kwargs: Any) -> BrokerCoordinator:
     transport = httpx.MockTransport(broker)
     options = {
@@ -179,6 +191,69 @@ def test_lost_post_response_is_retried_once_with_the_same_request_id() -> None:
         assert handle.via == "broker"
     assert len(broker.requests) == 2
     assert broker.requests[0]["request_id"] == broker.requests[1]["request_id"]
+
+
+def _queues_then_loses_two_responses(broker: FakeBroker) -> list[str]:
+    """The broker queues the request (one lease per request_id, as iris does) but the first two answers are lost."""
+    broker.polls_before_grant = 10**6
+    original = broker._handle
+    leases: dict[str, httpx.Response] = {}
+    posts: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/leases":
+            return original(request)
+        rid = json.loads(request.content)["request_id"]
+        posts.append(rid)
+        if rid not in leases:
+            leases[rid] = original(request)
+        if len(posts) <= 2:
+            raise httpx.ReadTimeout("response lost", request=request)
+        return leases[rid]
+
+    broker._handle = handle  # type: ignore[method-assign]
+    return posts
+
+
+def test_a_first_post_lost_twice_cancels_the_request_the_broker_queued() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_loses_two_responses(broker)
+    with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1  # the same request_id, so the broker answers with its lease
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
+async def test_async_a_first_post_lost_twice_cancels_the_request_the_broker_queued() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_loses_two_responses(broker)
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
+def test_a_broker_that_stays_silent_after_two_lost_posts_still_falls_back() -> None:
+    """Every answer is lost, so the client never learns a lease id and has nothing to release. That is safe because
+    iris keeps one lease per request_id and drops a queued request nobody polls within about 2 x wait_s, and reclaims
+    a grant with no first heartbeat within 30 s (argus-iris DESIGN.md, "Liveness")."""
+    broker = FakeBroker(polls_before_grant=10**6)
+    original = broker._handle
+    leases: dict[str, str] = {}
+
+    def always_lost(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/leases":
+            rid = json.loads(request.content)["request_id"]
+            if rid not in leases:  # one lease per request_id, as iris keeps
+                leases[rid] = original(request).json()["lease_id"]
+            raise httpx.ReadTimeout("response lost", request=request)
+        return original(request)
+
+    broker._handle = always_lost  # type: ignore[method-assign]
+    with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(broker.requests) == 1 and list(leases.values()) == ["L1"]  # three POSTs, one queued request
+    assert broker.releases == {}  # never answered: left to the broker's unpolled-request expiry, not leaked forever
 
 
 def test_refused_connection_is_not_retried() -> None:
@@ -634,6 +709,37 @@ async def test_async_cancel_while_queued_gives_the_place_up() -> None:
     assert broker.releases["L1"]["outcome"] == "cancelled"
 
 
+async def test_async_release_survives_a_second_cancel() -> None:
+    """A cancel landing while the release POST is in flight (a wait_for timeout, shutdown) must not abandon it:
+    the broker would hold the VRAM until the lease's TTL ran out."""
+    broker = FakeBroker()
+    releasing = asyncio.Event()
+
+    async def slow_release(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/release"):
+            releasing.set()
+            await asyncio.sleep(0.1)
+        return broker(request)
+
+    coordinator = _coordinator(broker)
+    coordinator._async_transport = httpx.MockTransport(slow_release)
+    held = asyncio.Event()
+
+    async def take() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            held.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(take())
+    await held.wait()
+    task.cancel()
+    await releasing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
 async def test_async_heartbeat_sets_should_yield() -> None:
     broker = FakeBroker(ttl_s=0.06, yield_after_beats=1)
     async with _coordinator(broker, ttl_s=0.06).alease(caller="x", min_vram_mb=1) as handle:
@@ -878,6 +984,79 @@ def test_lease_time_registration_carries_the_headers_too() -> None:
     assert broker.tenant_headers[0]["x-argus-admin-token"] == "adm1n"
 
 
+@pytest.mark.parametrize("url", ["http://iris:8120", "http://203.0.113.9:8120"])
+async def test_a_broker_token_is_never_sent_over_plain_http_to_a_host_nobody_allowed(
+    url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Counted as unreachable: every lease falls back, and nothing (so no token) reaches the broker."""
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    broker = FakeBroker()
+    transport = httpx.MockTransport(broker)
+    with caplog.at_level("WARNING"):
+        coordinator = BrokerCoordinator(
+            url,
+            tenant="argus-lens",
+            token="br0ker-secret",
+            manifest=LENS,
+            admin_token="adm1n",
+            transport=transport,
+            async_transport=transport,
+            fallback=NullCoordinator(),
+            detect_container=False,
+        )
+        assert coordinator.register() is False
+        with coordinator.lease(caller="x", min_vram_mb=1) as handle:
+            assert handle.via == "fallback"
+        async with coordinator.alease(caller="x", min_vram_mb=1) as handle:
+            assert handle.via == "fallback"
+        assert coordinator.unregister() is False
+    assert not broker.requests and not broker.tenants and not broker.deletes
+    assert "ARGUS_PLAIN_HTTP_KEY_HOSTS" in caplog.text
+    assert "br0ker-secret" not in caplog.text and "adm1n" not in caplog.text
+
+
+def test_an_admin_token_is_not_sent_over_plain_http_but_registration_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without a broker token the broker still works; only the admin token, which opens /admin/*, stays home."""
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS")
+    broker = FakeBroker()
+    with caplog.at_level("WARNING"):
+        coordinator = _coordinator(broker, tenant="argus-lens", manifest=LENS, admin_token="adm1n", container_id=CID)
+        assert coordinator.register() is True
+        with coordinator.lease(caller="x", min_vram_mb=0) as handle:
+            assert handle.via == "broker"
+    assert all("x-argus-admin-token" not in h for h in broker.tenant_headers)
+    assert broker.tenant_headers[0]["x-argus-container-id"] == CID
+    assert "ARGUS_PLAIN_HTTP_KEY_HOSTS" in caplog.text and "adm1n" not in caplog.text
+
+
+@pytest.mark.parametrize(("url", "allow"), [("http://127.0.0.1:8120", ""), ("http://iris:8120", "iris:8120")])
+def test_loopback_and_allow_listed_brokers_get_their_tokens(url: str, allow: str, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", allow)
+    seen: list[httpx.Request] = []
+    broker = FakeBroker()
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return broker(request)
+
+    transport = httpx.MockTransport(record)
+    coordinator = BrokerCoordinator(
+        url,
+        tenant="argus-lens",
+        token="tok",
+        manifest=LENS,
+        admin_token="adm1n",
+        transport=transport,
+        detect_container=False,
+    )
+    with coordinator.lease(caller="x", min_vram_mb=0) as handle:
+        assert handle.via == "broker"
+    assert seen and all(r.headers["authorization"] == "Bearer tok" for r in seen)
+    assert broker.tenant_headers[0]["x-argus-admin-token"] == "adm1n"
+
+
 def test_manifest_body_leaves_unset_fields_out() -> None:
     """A broker on an older manifest minor forbids fields it does not know, so None-valued new ones are not sent."""
     broker = FakeBroker()
@@ -906,6 +1085,36 @@ def test_bad_container_id_is_refused() -> None:
         _coordinator(FakeBroker(), container_id="argus-lens")
 
 
+def test_the_heartbeat_interval_stays_bounded_whatever_ttl_the_broker_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "MIN_BEAT_S", 0.5)
+    interval = gpu_broker._beat_interval
+    assert interval(60.0) == 20.0
+    assert interval(float("inf")) == interval(1e12) == gpu_broker.MAX_BEAT_S
+    assert interval(1e-9) == 0.5
+    # A TTL with no usable length beats as often as allowed, never as rarely: a slow beat would lose the lease.
+    for nonsense in (float("-inf"), float("nan"), 0.0, -60.0):
+        assert interval(nonsense) == 0.5, nonsense
+
+
+def test_a_heartbeat_reply_with_an_infinite_ttl_does_not_end_the_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_broker, "MAX_BEAT_S", 0.02)
+    broker = FakeBroker(ttl_s=0.06)
+    coordinator = _coordinator(broker, ttl_s=0.06)
+    real = coordinator._beat
+
+    def infinite_ttl(*args: Any, **kwargs: Any) -> Any:
+        reply = real(*args, **kwargs)
+        return None if reply is None else reply.model_copy(update={"ttl_s": float("inf")})
+
+    monkeypatch.setattr(coordinator, "_beat", infinite_ttl)
+    with coordinator.lease(caller="x", min_vram_mb=1):
+        for _ in range(200):
+            if len(broker.beats) >= 3:
+                break
+            time.sleep(0.005)
+    assert len(broker.beats) >= 3
+
+
 def test_unregister_deletes_the_tenant() -> None:
     broker = FakeBroker()
     coordinator = _coordinator(broker, manifest=MANIFEST, container_id=CID, admin_token="adm1n")
@@ -914,7 +1123,9 @@ def test_unregister_deletes_the_tenant() -> None:
     assert path == "argus-darkroom"
     assert headers["x-argus-container-id"] == CID
     assert "x-argus-admin-token" not in headers
-    assert _coordinator(FakeBroker(status_code=404), manifest=MANIFEST).unregister() is False
+    assert _coordinator(FakeBroker(status_code=404), manifest=MANIFEST).unregister() is True  # already gone
+    assert _coordinator(FakeBroker(status_code=405), manifest=MANIFEST).unregister() is False  # no such route
+    assert _coordinator(FakeBroker(status_code=403), manifest=MANIFEST).unregister() is False
     assert _coordinator(FakeBroker(down=True), manifest=MANIFEST).unregister() is False
 
 
@@ -1136,3 +1347,94 @@ def test_leaving_registered_is_bounded_when_the_broker_hangs(monkeypatch: pytest
     assert time.monotonic() - started < 2 and landed == ["DELETE"]
     release.set()
     assert _wait_for(lambda: landed == ["DELETE", "POST", "DELETE"])
+
+
+@pytest.mark.parametrize("peak", [-1, 1.5, float("nan"), "lots"])
+def test_a_peak_the_wire_refuses_is_dropped_not_the_beat_or_the_release(peak: Any) -> None:
+    """The handle is a plain object: a caller can set any peak. The beat and the release still go out."""
+    handle = GpuLease(lease_id="L1", progress=0.5, stage="step 1")
+    handle.peak_vram_mb = peak
+    assert gpu_broker._heartbeat_body(handle)["peak_vram_mb"] is None
+    handle.progress = 50  # refused too: the beat then carries neither
+    body = gpu_broker._heartbeat_body(handle)
+    assert body["peak_vram_mb"] is None and body["progress"] is None
+    release = gpu_broker._release_body("ok", peak, None)
+    assert release["outcome"] == "ok" and release["peak_vram_mb"] is None
+
+
+async def test_a_bad_peak_still_releases_the_lease() -> None:
+    broker = FakeBroker()
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1) as handle:
+        handle.peak_vram_mb = -5
+    assert broker.releases["L1"]["outcome"] == "ok"
+
+
+async def test_a_cancel_while_the_heartbeat_winds_down_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leaving the lease cancels the heartbeat and waits for it. A cancel aimed at the caller during that wait
+    (shutdown, a client disconnect) looked like the heartbeat's own and was dropped: the caller ran on."""
+    broker = FakeBroker()
+    coordinator = _coordinator(broker)
+    winding_down = asyncio.Event()
+    ran_on: list[bool] = []
+
+    async def slow_to_stop(*_args: Any, **_kwargs: Any) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            winding_down.set()
+            await asyncio.sleep(0.05)
+            raise
+
+    monkeypatch.setattr(coordinator, "_aheartbeat_loop", slow_to_stop)
+
+    async def take() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            await asyncio.sleep(0)  # let the heartbeat task start
+        ran_on.append(True)
+
+    task = asyncio.create_task(take())
+    await winding_down.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not ran_on
+    assert broker.releases["L1"]["outcome"] == "ok"  # the work itself had finished; the lease is still given back
+
+
+async def test_leaving_a_lease_uncancelled_still_ends_quietly() -> None:
+    broker = FakeBroker()
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1):
+        await asyncio.sleep(0)
+    assert asyncio.current_task().cancelling() == 0 and broker.releases["L1"]["outcome"] == "ok"
+
+
+async def test_a_cancel_while_the_registration_task_winds_down_is_not_swallowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gpu_broker, "GOODBYE_WAIT_S", 0.01)
+    coordinator = _coordinator(FakeBroker(), manifest=MANIFEST)
+    winding_down = asyncio.Event()
+    ran_on: list[bool] = []
+
+    async def slow_to_stop() -> bool:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            winding_down.set()
+            await asyncio.sleep(0.05)
+            raise
+        return True
+
+    monkeypatch.setattr(coordinator, "aregister", slow_to_stop)
+
+    async def serve() -> None:
+        async with coordinator.aregistered():
+            await asyncio.sleep(0)
+        ran_on.append(True)
+
+    task = asyncio.create_task(serve())
+    await winding_down.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not ran_on
