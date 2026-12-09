@@ -19,6 +19,8 @@
   ignored (RFC 6750). The comparison is ``hmac.compare_digest`` on UTF-8 bytes, so it takes the
   same time however much of a guess is right, and doesn't raise on non-ASCII input.
 * A missing or wrong token is ``401`` with ``WWW-Authenticate: Bearer``.
+* *env_var* may be a declared :class:`~argus_cortex.settings.Setting` instead of a name, so a token renamed to
+  ``ARGUS_<SERVICE>_<NAME>`` (ADR-0010) still reads its old name as an alias.
 
 Design: ``docs/paved-roads.md``. Starlette is behind the ``[server]`` extra (FastAPI ships it).
 """
@@ -30,6 +32,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from argus_cortex import settings
+from argus_cortex.settings import Setting
 
 try:
     from starlette.exceptions import HTTPException
@@ -55,8 +58,15 @@ def check_bearer(header: str | None, token: str) -> bool:
     return hmac.compare_digest(value.strip().encode("utf-8"), token.encode("utf-8"))
 
 
+def _token(env_var: str | Setting) -> str:
+    """The configured token, ``""`` when unset or blank: a declared ``Setting`` (its aliases too), else the name."""
+    if isinstance(env_var, Setting):
+        return env_var.get() or ""
+    return settings.get(env_var, "") or ""
+
+
 def bearer(
-    env_var: str = "ARGUS_ADMIN_TOKEN", *, open_when_unset: bool = False
+    env_var: str | Setting = "ARGUS_ADMIN_TOKEN", *, open_when_unset: bool = False
 ) -> Callable[[HTTPConnection], Awaitable[None]]:
     """A dependency that requires ``Authorization: Bearer $<env_var>``.
 
@@ -64,19 +74,20 @@ def bearer(
     *open_when_unset* is true, in which case they pass (with a one-time warning).
     """
     warned = False
+    name = env_var.name if isinstance(env_var, Setting) else env_var
 
     async def require_bearer(conn: HTTPConnection) -> None:
         nonlocal warned
-        token = settings.get(env_var, "")
+        token = _token(env_var)
         if not token:
             if open_when_unset:
                 if not warned:
-                    _log.warning("%s is not set: admin routes are open (open_when_unset=True)", env_var)
+                    _log.warning("%s is not set: admin routes are open (open_when_unset=True)", name)
                     warned = True
                 return
-            raise HTTPException(status_code=503, detail=f"{env_var} is not configured, so this route is closed")
+            raise HTTPException(status_code=503, detail=f"{name} is not configured, so this route is closed")
         if not check_bearer(conn.headers.get("authorization"), token):
             raise HTTPException(status_code=401, detail="bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
-    require_bearer.__name__ = f"require_bearer_{env_var.lower()}"
+    require_bearer.__name__ = f"require_bearer_{name.lower()}"
     return require_bearer

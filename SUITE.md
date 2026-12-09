@@ -65,6 +65,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
 | The URL of another service | `argus_cortex.peers.peer_url` | suite rule peer-url-fallback |
+| Bind a service, or gate its write routes with a token | `argus_cortex.server` `DEFAULT_BIND`, `api_token`; callers send `argus_cortex.peers.peer_auth_headers` | Bind `0.0.0.0` by default, or hand-roll a token check. |
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base` | Ship an unversioned contract. |

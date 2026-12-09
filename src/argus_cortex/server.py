@@ -19,6 +19,26 @@ buffers the SSE / NDJSON streams these servers return and adds a hop to every
 read on a read-heavy demo host. A pure-ASGI guard forwards the untouched ``send``
 channel, so streaming endpoints stream and reads pay nothing.
 
+**Bind and service token** (ADR-0012). A service binds :data:`DEFAULT_BIND`
+(loopback) unless told otherwise, and holds every route that is not a read to a
+service token with :func:`api_token`, one app-wide dependency::
+
+    from fastapi import Depends, FastAPI
+    from argus_cortex.peers import peer_token_env
+    from argus_cortex.server import DEFAULT_BIND, api_token, is_loopback_host
+
+    TOKEN = peer_token_env("lens")                        # ARGUS_LENS_API_TOKEN
+    open_ = is_loopback_host(host)                        # host: the serve command's --host, DEFAULT_BIND by default
+    app = FastAPI(dependencies=[Depends(api_token(TOKEN, open_without_token=open_,
+                                                  exempt_paths=("/admin/unload",)))])
+
+Reads (``GET``, ``HEAD``, ``OPTIONS``) and the *exempt_paths* route templates
+pass. Anything else needs ``Authorization: Bearer <token>`` once the token is
+set, on loopback too; with none set it is ``503``, unless *open_without_token*,
+which a service passes only when it binds loopback. Callers send the token with
+:func:`argus_cortex.peers.peer_auth_headers`. ``/health`` reports
+:func:`api_token_required`.
+
 Starlette ships with FastAPI, so this module lives behind the ``argus-cortex``
 ``[server]`` extra and is never imported at ``import argus_cortex`` time.
 """
@@ -27,32 +47,48 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 
 from argus_cortex import settings
+from argus_cortex.auth import _token, bearer
+from argus_cortex.net import is_loopback_host
+from argus_cortex.settings import Setting
 
 try:
     from starlette.datastructures import Headers
+    from starlette.requests import HTTPConnection
     from starlette.responses import JSONResponse
     from starlette.types import ASGIApp, Receive, Scope, Send
 except ImportError as exc:  # pragma: no cover
     raise ImportError("argus_cortex.server requires Starlette: pip install argus-cortex[server]") from exc
 
 __all__ = [
+    "DEFAULT_BIND",
     "FALSY",
+    "READ_METHODS",
     "TRUTHY",
     "UNSAFE_METHODS",
     "Refuse",
     "WriteGuard",
+    "api_token",
+    "api_token_required",
     "constant_refuse",
     "cross_site_refuse",
     "env_flag",
+    "is_loopback_host",
 ]
+
+#: The address a service binds unless told otherwise (ADR-0012). A container binds ``0.0.0.0`` inside and is
+#: published on ``${<SVC>_BIND:-127.0.0.1}``, so exposure is still the operator's choice.
+DEFAULT_BIND = "127.0.0.1"
 
 # HTTP methods that change server state (or trigger compute). Idempotent reads
 # (GET/HEAD/OPTIONS) are never gated — they stay CORS's business.
 UNSAFE_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The methods :func:`api_token` lets through without a token. Everything else needs it, a method nobody listed
+# (TRACE, a WebDAV verb) and a WebSocket too: the token check fails closed where the write guard need not.
+READ_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Recognised env-flag spellings. A *set* value in neither set is a
 # misconfiguration (a typo like ``...=enabled``), surfaced by :func:`env_flag`.
@@ -187,3 +223,63 @@ def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[st
         return f"cross-site {scope['method']} from origin {origin} is not allowed"
 
     return _refuse
+
+
+# ── bind address and service token (ADR-0012) ──────────────────────────────────────────────────────────────────────
+
+
+def api_token_required(env_var: str | Setting, open_without_token: bool = False) -> bool:
+    """Whether a write now needs the token in *env_var*: it is set, or the service may not run open.
+
+    A service reports it on ``/health`` (``api_token_required``) so a UI can ask for the token before a refused
+    request. The value is read on every call, as :func:`api_token` reads it.
+    """
+    return bool(_token(env_var)) or not open_without_token
+
+
+def api_token(
+    env_var: str | Setting,
+    *,
+    open_without_token: bool = False,
+    exempt_paths: Iterable[str] = (),
+) -> Callable[[HTTPConnection], Awaitable[None]]:
+    """An app-wide FastAPI dependency holding every route that is not a read to ``Authorization: Bearer $<env_var>``.
+
+    Put it on the app (``FastAPI(dependencies=[Depends(api_token(...))])``), not on each route, so a route added
+    later is covered without being named.
+
+    * A read (:data:`READ_METHODS`) passes: ``/health`` must answer the broker, and a CORS preflight carries no
+      credentials. Any other method, and a WebSocket, needs the token.
+    * A route whose **template** is in *exempt_paths* passes, e.g. ``/admin/unload``, which holds its own admin
+      token (:func:`argus_cortex.auth.bearer`). The template is the matched route's ``path`` (``/items/{id}``, as
+      declared, under any mount), never the request path, so a spelling of the URL cannot pick up the exemption.
+      A request with no matched route is not exempt.
+    * **The token set** means it is required, on loopback too: that is how a service behind a same-host proxy or
+      tunnel closes. A missing or wrong one is ``401`` with ``WWW-Authenticate: Bearer``.
+    * **No token set** is ``503`` naming the variable, unless *open_without_token*, which a service passes as
+      ``is_loopback_host(bind)``: only a loopback-bound service runs open without one. It defaults to closed, so
+      an app mounted under someone else's server is closed until it sets the token or says otherwise.
+
+    *env_var* is a variable name (read through :mod:`argus_cortex.settings`, so the suite file works) or a declared
+    :class:`~argus_cortex.settings.Setting` (its old names are read as aliases). It is read on every request, so
+    rotating the token needs no restart. The value is never logged or echoed.
+    """
+    exempt = frozenset(exempt_paths)
+    require = bearer(env_var)  # 503 when unset, 401 when missing or wrong
+    name = env_var.name if isinstance(env_var, Setting) else env_var
+    said_open = False
+
+    async def require_api_token(conn: HTTPConnection) -> None:
+        nonlocal said_open
+        if conn.scope.get("type") == "http" and conn.scope.get("method") in READ_METHODS:
+            return
+        if getattr(conn.scope.get("route"), "path", None) in exempt:
+            return
+        if api_token_required(env_var, open_without_token):
+            await require(conn)
+        elif not said_open:
+            said_open = True
+            _log.info("%s is not set: write routes are open because the service binds loopback only", name)
+
+    require_api_token.__name__ = f"require_api_token_{name.lower()}"
+    return require_api_token
