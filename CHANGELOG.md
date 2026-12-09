@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 
 ### Added
+- `net`: scheme-qualified `allow_hosts` entries (#302). `scheme://host:port` (or `scheme://host`, the port then the
+  scheme's default) admits only that origin, so a redirect from an allow-listed `http://status.lan:9093/` to
+  `https://status.lan:9093/` must pass the public-address rule. Plain `host` and `host:port` entries keep their
+  meaning. A scheme entry is parsed strictly: an unknown scheme, a path (even `/`), userinfo or a bad port makes it
+  match nothing. IPv6 hosts are bracketed. In `ARGUS_PLAIN_HTTP_KEY_HOSTS` only an `http://` entry can match.
 - **Who holds the host GPU lock, and a soft cap on how long** (#296, ADR-0014). The holder writes a short record into
   the lock file (caller, pid, hostname, acquire time; never a secret) and clears it before letting go. A
   `GpuLeaseTimeout` from the lock wait, and its warning log line, now name the holder and how long it has held the

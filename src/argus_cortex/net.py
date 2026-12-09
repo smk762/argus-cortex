@@ -18,8 +18,14 @@ When a URL comes from outside (a request, a manifest, a third-party catalogue), 
   never expands in memory; any other ``Content-Encoding`` is refused. The whole fetch has a *deadline* across every hop and the body (*timeout* alone is
   per read, so a slow drip would never end).
 * ``http``/``https`` only, no ``user:password@`` in the URL, and environment proxies are ignored.
-* An *allow_hosts* entry (``host`` or ``host:port``) lets an internal service by name skip the
-  global-address rule; it is still resolved and pinned.
+* An *allow_hosts* entry lets an internal service by name skip the global-address rule; it is
+  still resolved and pinned. ``host`` admits that host on any scheme and port, ``host:port`` on
+  that port with either scheme, and ``scheme://host:port`` (or ``scheme://host``, the port then
+  the scheme's default) only that exact origin, so a redirect that changes the scheme on the same
+  host and port must pass the global-address rule. An IPv6 host is bracketed (``[fd00::1]:8000``,
+  ``http://[fd00::1]``); scheme and host are case-insensitive. A scheme-qualified entry is parsed
+  strictly: an unknown scheme, a path (even ``/``), userinfo or a bad port makes it match nothing,
+  as a malformed plain entry already does.
 
 Credentials over plain ``http://`` are a separate rule, shared by every cortex client that holds a token
 (:mod:`~argus_cortex.backends`, :mod:`~argus_cortex.gpu_broker`, :mod:`~argus_cortex.peers`):
@@ -151,10 +157,50 @@ def _system_resolve(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(i[4][0]) for i in infos))
 
 
-def _allowed(host: str, port: int, allow_hosts: Iterable[str]) -> bool:
+def _scheme_entry(entry: str) -> tuple[str, str, int] | None:
+    """``(scheme, host, port)`` from a lower-cased ``scheme://host[:port]`` entry, or ``None`` if it is malformed.
+
+    Strict, because a lenient parse could widen the allow-list: the scheme is ``http`` or ``https``, the host a name or
+    a bracketed IPv6 literal, the port 1-65535 (the scheme's default when absent), and there is no path (not even
+    ``/``), query, fragment, userinfo or whitespace. A malformed entry matches nothing, as a malformed plain one.
+    """
+    scheme, _, netloc = entry.partition("://")
+    if scheme not in _PORTS or not netloc or any(c in netloc for c in "/?#@\\ \t"):
+        return None
+    port: str | None
+    if netloc.startswith("["):
+        host, sep, rest = netloc[1:].partition("]")
+        if not sep or (rest and not rest.startswith(":")):
+            return None
+        port = rest[1:] if rest else None
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return None
+    else:
+        host, sep, port = netloc.partition(":")
+        if not sep:
+            port = None
+        elif ":" in port:  # an unbracketed IPv6 literal is ambiguous
+            return None
+        host = host.rstrip(".")
+    if not host:
+        return None
+    if port is None:
+        return scheme, host, _PORTS[scheme]
+    if not (port.isascii() and port.isdigit() and 0 < int(port) < 65536):
+        return None
+    return scheme, host, int(port)
+
+
+def _allowed(scheme: str, host: str, port: int, allow_hosts: Iterable[str]) -> bool:
     for entry in allow_hosts:
         e = entry.strip().lower().rstrip(".")
         if not e:
+            continue
+        if "://" in e:  # scheme://host[:port]: scheme, host and port must all match
+            if _scheme_entry(e) == (scheme, host, port):
+                return True
             continue
         if e.startswith("["):  # [v6]:port or [v6]
             h, _, p = e[1:].partition("]")
@@ -169,7 +215,9 @@ def _allowed(host: str, port: int, allow_hosts: Iterable[str]) -> bool:
 
 
 #: Suite-wide allow-list of plain-``http://`` hosts a cortex client may send credentials to: comma-separated ``host``
-#: or ``host:port``, as *allow_hosts* (e.g. a LAN Ollama or GPU broker that takes a token over plain http).
+#: or ``host:port``, as *allow_hosts* (e.g. a LAN Ollama or GPU broker that takes a token over plain http). A
+#: scheme-qualified entry works too, but only ``http://host[:port]`` can match: an ``https://`` entry is inert here,
+#: since https never needs listing.
 PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
 
 
@@ -203,7 +251,7 @@ def plaintext_credential_host(url: str) -> str | None:
         port = parts.port or 80
     except ValueError:
         return host or "?"
-    if _is_loopback(host) or _allowed(host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
+    if _is_loopback(host) or _allowed("http", host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
         return None
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
@@ -235,7 +283,7 @@ def _parse(url: str) -> tuple[str, str, int]:
 def _judge(url: str, scheme: str, host: str, port: int, addresses: list[str], allow_hosts: Iterable[str]) -> CheckedUrl:
     if not addresses:
         raise UrlRefused(f"cannot resolve {host}")
-    if not _allowed(host, port, allow_hosts):
+    if not _allowed(scheme, host, port, allow_hosts):
         for a in addresses:
             try:
                 public = is_public_ip(a)
