@@ -329,3 +329,18 @@ async def test_the_async_form_finds_the_same_peer_and_shares_the_cache(broker: N
     assert resolve_peer("nudenet", discover=True).url == found.url  # from the cache: no transport, no request
     assert await apeer_url("nudenet", discover=True) == found.url and len(directory.requests) == 1
     assert await apeer_url("ocr", "ARGUS_T_OCR_URL", default="http://ocr:1") == "http://ocr:1"
+
+
+def test_a_redirect_is_not_followed_so_the_token_reaches_only_the_directory(broker: None) -> None:
+    """A directory that answers with a redirect is a miss. Nothing is sent to where it points, token or not."""
+    seen: list[httpx.Request] = []
+
+    def redirecting(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host != "iris.test":
+            return httpx.Response(200, json={"peer": "nudenet", "urls": [{"url": "http://stolen.test:8130"}]})
+        return httpx.Response(307, headers={"location": "http://elsewhere.test/peers/nudenet"})
+
+    assert resolve_peer("nudenet", discover=True, transport=httpx.MockTransport(redirecting)) is None
+    assert [request.url.host for request in seen] == ["iris.test"]
+    assert TOKEN in seen[0].headers["authorization"]

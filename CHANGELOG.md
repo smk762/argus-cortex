@@ -23,13 +23,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
   service package (`no-sibling-argus-packages`: a library imports no service) and keeps
   `argus_cortex.server` off the library modules (`entrypoints-on-top`). `make imports` runs them.
-  CI calls argus-ci's `import-contracts.yml@v1`. NudeNet stays on the ruff `TID251` ban.
+  CI calls argus-ci's `import-contracts.yml`, pinned by commit SHA at `v1.0.0` like the other argus-ci workflows
+  (see "Changed"); no workflow here uses the moving `@v1` tag. NudeNet stays on the ruff `TID251` ban.
 - **`argus_cortex.pose_wire`: argus-puppet's body-pose wire contract** (`puppet_version` 1.4), moved from
-  argus-puppet's `models.py` unchanged, so curator, proof, lens, darkroom and mint validate puppet's replies with one
-  set of models instead of five hand parsers (argus-puppet#1). The committed `puppet-wire-schema.json` is
-  byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
+  argus-puppet's `models.py`, so curator, proof, lens, darkroom and mint validate puppet's replies with one
+  set of models instead of five hand parsers (argus-puppet#1). The fields are puppet's 1.4 fields, none added,
+  removed or renamed, which is why the version stays 1.4. The models and the committed `puppet-wire-schema.json`
+  are stricter than the copy puppet commits at 1.4 (the `pose_wire` entries under "Fixed" list how): they refuse
+  only documents the field docs already called impossible, which puppet does not produce, and argus-puppet
+  regenerates its copy from this release. A reader validating against puppet's older 1.4 copy accepts everything
+  this schema accepts. Pydantic only: the `(133, 3)` array helpers import numpy when called.
 
 ### Fixed
+- **A cancel that lands while a GPU lease or registration is being left is no longer swallowed.**
+  `BrokerCoordinator.alease` and `aregistered` cancel their background task and wait for it; a cancel aimed at the
+  caller during that wait (shutdown, a client disconnect) was taken for the task's own and dropped, so the caller
+  ran on. It is now raised once the lease is released.
+- **A peak VRAM the wire refuses no longer stops a heartbeat or a release.** `GpuLease.peak_vram_mb` is a plain
+  attribute a caller can set to anything; a negative or non-integer value raised while building the body, so the
+  beat was lost or the lease stayed held until its TTL. The peak is dropped and the request goes out.
+- **`RemoteBackend` makes one HTTP client under concurrent first calls.** Its methods run under
+  `asyncio.to_thread`: two threads each created a client and one was never closed, and an `unload()` at the wrong
+  moment handed a caller `None`. Creation and `unload()` now share a lock.
+- **Moderation clients keep credentials on the origin they were configured for.** urllib copied the URL's Basic
+  auth and a caller's headers onto a redirected request wherever it went. A redirect to another scheme, host or
+  port now carries no request headers, and one from `https` down to `http` is refused (a failed check).
+- **`settings.apply()` refuses more variables**, in any letter case: `NODE_OPTIONS`, `NODE_PATH`,
+  `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`, `RUBYLIB`, `GIT_*`,
+  `BASH_FUNC_*` (they start code in a child process), and `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `ALL_PROXY`,
+  `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` (they redirect or re-trust
+  its HTTPS). **Upgrading:** a proxy or CA bundle set in the suite file is no longer copied into the environment
+  by `apply()`; set it in the service's own environment. `settings.get` still reads it.
+- **A relative `XDG_CONFIG_HOME` is ignored**, as the XDG spec says: it named a suite file under the directory the
+  process was started in. The home `.config` is used instead.
+- **`settings.suite_settings()` returns a read-only mapping**: callers share the cached one, so a caller that
+  changed it changed the settings for every other. Its docstring now says what the code always did: a refused
+  suite file gives no settings, and a later candidate is not read in its place.
+- **`puppet-wire-schema.json` bounds a keypoint's score to [0, 1]**, as the models always have: a reader validating
+  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added".
+- **A re-run of the release workflow reaches the GitHub Release and the stage dispatch**: both PyPI uploads skip
+  files already there instead of failing, which had skipped every job gated on the upload.
+- **Tests.** `test_suite_map` finds a section by its whole heading (not a prefix), counts a `type X = ...` alias
+  and a walrus in a lambda's default, and no longer counts a bare `x: int`; the pose_wire `oneOf` helper raises
+  rather than asserts; `test_schema_compat`'s `release_version` is named for what it does (the first version
+  heading, whatever its date); peer discovery's redirect case has a test named for it.
+- `INVARIANTS.md`: the GPU broker row says outright that the client falls back.
 - **A suite file other users can read is refused, root-owned too** ([ADR-0011](docs/adr/0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md),
   superseding the rule half of ADR-0009): a root-owned `0444` file put the broker token, admin token and store
   credentials in reach of every local account. Only a root-owned file may be group-readable (`root:argus` 640).

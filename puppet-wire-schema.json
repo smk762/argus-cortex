@@ -190,6 +190,8 @@
                     "type": "number"
                   },
                   {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
                     "type": "number"
                   }
                 ],
@@ -213,6 +215,8 @@
                       "type": "number"
                     },
                     {
+                      "maximum": 1.0,
+                      "minimum": 0.0,
                       "type": "number"
                     }
                   ],
@@ -817,6 +821,8 @@
                 "type": "number"
               },
               {
+                "maximum": 1.0,
+                "minimum": 0.0,
                 "type": "number"
               }
             ],
@@ -1151,6 +1157,8 @@
                 "type": "number"
               },
               {
+                "maximum": 1.0,
+                "minimum": 0.0,
                 "type": "number"
               }
             ],

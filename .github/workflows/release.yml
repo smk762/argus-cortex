@@ -75,6 +75,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
 
   publish-pypi:
     runs-on: ubuntu-latest
@@ -94,6 +95,10 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # A re-run of the whole workflow (github-release or dispatch-stages failed) meets files PyPI already
+          # took. Without this the upload fails, and the two jobs gated on this one's success never run again.
+          skip-existing: true
 
   github-release:
     # The GitHub Release is the last step, so it only appears once the version is

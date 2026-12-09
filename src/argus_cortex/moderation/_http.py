@@ -15,6 +15,39 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:  # a port that is not a number: no origin a request was sent to
+        return scheme, "", None
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+
+
+class _OriginBoundRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect, but keep the request's headers on the origin they were sent to.
+
+    urllib copies every header but the body's onto the redirected request, wherever it goes. Here a redirect to
+    another scheme, host or port carries none of them (the URL's Basic auth, a caller's API key), and one from
+    ``https`` down to ``http`` is refused.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201 - urllib's signature
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        sent_to, target = _origin(req.full_url), _origin(newurl)
+        if sent_to != target:
+            if sent_to[0] == "https" and target[0] != "https":
+                raise urllib.error.HTTPError(newurl, code, "a redirect from https to http is refused", headers, fp)
+            new.headers.clear()
+        return new
+
+
 # Ignore HTTP(S)_PROXY: images go straight to the configured server, never
 # through whatever proxy happens to be in the environment. Only the http(s)
 # handlers are registered (no file:, ftp: or data:), so a redirect cannot
@@ -24,7 +57,7 @@ for _handler in (
     urllib.request.HTTPHandler,
     urllib.request.HTTPSHandler,
     urllib.request.HTTPDefaultErrorHandler,
-    urllib.request.HTTPRedirectHandler,
+    _OriginBoundRedirects,
     urllib.request.HTTPErrorProcessor,
 ):
     _OPENER.add_handler(_handler())

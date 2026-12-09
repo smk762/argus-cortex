@@ -572,3 +572,31 @@ def test_a_bad_status_from_a_lease_url_does_not_name_the_url() -> None:
     with pytest.raises(BackendError, match=r"^POST /a failed: HTTP 502$") as info:
         b.post_json("/a", {}, base_url="http://secret-host:11434")
     assert "secret-host" not in str(info.value)
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="httpx not installed")
+def test_threads_racing_for_the_first_call_share_one_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The methods run under asyncio.to_thread: two first calls each made a client, and one was never closed."""
+    import time  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+
+    made: list[object] = []
+
+    class Slow:
+        def __init__(self, **_kwargs: object) -> None:
+            time.sleep(0.05)  # long enough for every thread to pass an unguarded "is None" check
+            made.append(self)
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "Client", Slow)
+    b = RemoteBackend("https://api.example.test")
+    with ThreadPoolExecutor(4) as pool:
+        clients = list(pool.map(lambda _: b._client(), range(4)))
+    assert len(made) == 1 and all(client is made[0] for client in clients)
+    b.unload()
+    assert made[0].closed and b._http is None

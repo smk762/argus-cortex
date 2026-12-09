@@ -25,6 +25,7 @@ these in the consuming package; this module stays domain-agnostic.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
@@ -239,6 +240,7 @@ class RemoteBackend(Backend):
             self.headers["Authorization"] = f"Bearer {api_key}"
         self._drop_plaintext_credentials()
         self._http = None  # lazily-created httpx.Client (or an injected fake)
+        self._http_lock = threading.Lock()  # calls run in worker threads (asyncio.to_thread)
 
     def _drop_plaintext_credentials(self) -> None:
         credentials = [k for k in self.headers if k.lower() in _CREDENTIAL_HEADERS]
@@ -286,14 +288,19 @@ class RemoteBackend(Backend):
         return None if self.base_url else "no base_url configured (set base_url or host/port)"
 
     def _client(self):  # noqa: ANN202  (httpx is optional; avoid importing at module load)
-        if self._http is None:
-            try:
-                import httpx
-            except ImportError as exc:
-                raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
-            # Without a configured base_url every call must name its own (a lease's): _request checks that.
-            self._http = httpx.Client(base_url=self.base_url or "", timeout=self.timeout, headers=self.headers)
-        return self._http
+        # Under the lock, and returned from a local: two threads' first calls make one client, not one each with
+        # the loser never closed, and an unload() between the check and the return cannot hand back None.
+        with self._http_lock:
+            client = self._http
+            if client is None:
+                try:
+                    import httpx
+                except ImportError as exc:
+                    raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
+                # Without a configured base_url every call must name its own (a lease's): _request checks that.
+                client = httpx.Client(base_url=self.base_url or "", timeout=self.timeout, headers=self.headers)
+                self._http = client
+            return client
 
     @staticmethod
     def _transient_errors(idempotent: bool = True) -> tuple[type[BaseException], ...]:
@@ -426,6 +433,7 @@ class RemoteBackend(Backend):
         return self._send(call, label=f"GET {path}", attempts=attempts)
 
     def unload(self) -> None:
-        if self._http is not None:
-            self._http.close()
-            self._http = None
+        with self._http_lock:
+            client, self._http = self._http, None
+        if client is not None:
+            client.close()

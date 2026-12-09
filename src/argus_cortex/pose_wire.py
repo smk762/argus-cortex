@@ -31,7 +31,16 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    WithJsonSchema,
+    field_validator,
+    model_validator,
+)
 
 from argus_cortex.wire import make_versioned_base, render_schema
 
@@ -139,7 +148,10 @@ def _check_relative(path: str) -> str:
 # A path relative to a root (the scanned folder, the data root, a library's root), or an upload's name.
 RelPath = Annotated[str, AfterValidator(_check_relative)]
 
-Keypoint = tuple[float, float, float]
+# _check_keypoints refuses a score outside [0, 1] (with the keypoint's index); the schema states the same bound, so a
+# reader that validates with the committed schema alone refuses it too.
+_Score = Annotated[float, WithJsonSchema({"type": "number", "minimum": 0.0, "maximum": 1.0})]
+Keypoint = tuple[float, float, _Score]
 Keypoints = Annotated[
     list[Keypoint],
     Field(

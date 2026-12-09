@@ -1344,3 +1344,94 @@ def test_leaving_registered_is_bounded_when_the_broker_hangs(monkeypatch: pytest
     assert time.monotonic() - started < 2 and landed == ["DELETE"]
     release.set()
     assert _wait_for(lambda: landed == ["DELETE", "POST", "DELETE"])
+
+
+@pytest.mark.parametrize("peak", [-1, 1.5, float("nan"), "lots"])
+def test_a_peak_the_wire_refuses_is_dropped_not_the_beat_or_the_release(peak: Any) -> None:
+    """The handle is a plain object: a caller can set any peak. The beat and the release still go out."""
+    handle = GpuLease(lease_id="L1", progress=0.5, stage="step 1")
+    handle.peak_vram_mb = peak
+    assert gpu_broker._heartbeat_body(handle)["peak_vram_mb"] is None
+    handle.progress = 50  # refused too: the beat then carries neither
+    body = gpu_broker._heartbeat_body(handle)
+    assert body["peak_vram_mb"] is None and body["progress"] is None
+    release = gpu_broker._release_body("ok", peak, None)
+    assert release["outcome"] == "ok" and release["peak_vram_mb"] is None
+
+
+async def test_a_bad_peak_still_releases_the_lease() -> None:
+    broker = FakeBroker()
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1) as handle:
+        handle.peak_vram_mb = -5
+    assert broker.releases["L1"]["outcome"] == "ok"
+
+
+async def test_a_cancel_while_the_heartbeat_winds_down_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leaving the lease cancels the heartbeat and waits for it. A cancel aimed at the caller during that wait
+    (shutdown, a client disconnect) looked like the heartbeat's own and was dropped: the caller ran on."""
+    broker = FakeBroker()
+    coordinator = _coordinator(broker)
+    winding_down = asyncio.Event()
+    ran_on: list[bool] = []
+
+    async def slow_to_stop(*_args: Any, **_kwargs: Any) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            winding_down.set()
+            await asyncio.sleep(0.05)
+            raise
+
+    monkeypatch.setattr(coordinator, "_aheartbeat_loop", slow_to_stop)
+
+    async def take() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            await asyncio.sleep(0)  # let the heartbeat task start
+        ran_on.append(True)
+
+    task = asyncio.create_task(take())
+    await winding_down.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not ran_on
+    assert broker.releases["L1"]["outcome"] == "ok"  # the work itself had finished; the lease is still given back
+
+
+async def test_leaving_a_lease_uncancelled_still_ends_quietly() -> None:
+    broker = FakeBroker()
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1):
+        await asyncio.sleep(0)
+    assert asyncio.current_task().cancelling() == 0 and broker.releases["L1"]["outcome"] == "ok"
+
+
+async def test_a_cancel_while_the_registration_task_winds_down_is_not_swallowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gpu_broker, "GOODBYE_WAIT_S", 0.01)
+    coordinator = _coordinator(FakeBroker(), manifest=MANIFEST)
+    winding_down = asyncio.Event()
+    ran_on: list[bool] = []
+
+    async def slow_to_stop() -> bool:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            winding_down.set()
+            await asyncio.sleep(0.05)
+            raise
+        return True
+
+    monkeypatch.setattr(coordinator, "aregister", slow_to_stop)
+
+    async def serve() -> None:
+        async with coordinator.aregistered():
+            await asyncio.sleep(0)
+        ran_on.append(True)
+
+    task = asyncio.create_task(serve())
+    await winding_down.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not ran_on
