@@ -179,6 +179,133 @@ def test_allow_list_by_host_and_port() -> None:
         check_url("http://inference.evil/x", resolve=dns({"inference.evil": ["10.0.0.9"]}), allow_hosts=["inference"])
 
 
+def _lan_redirect(allow: list[str], status: int = 200):
+    """http://status.lan:9093/ redirects to https://status.lan:9093/ on the same private address."""
+    hop = httpx.Response(302, headers={"location": "https://status.lan:9093/"})
+    net = Net({"10.0.0.7": [hop, httpx.Response(status, content=b"ok")]})
+    return fetch(
+        "http://status.lan:9093/", allow_hosts=allow, resolve=dns({"status.lan": ["10.0.0.7"]}), transport=net.transport
+    )
+
+
+def test_a_scheme_entry_refuses_a_redirect_that_changes_the_scheme() -> None:
+    with pytest.raises(UrlRefused, match="non-public"):
+        _lan_redirect(["http://status.lan:9093"])
+
+
+def test_a_host_port_entry_still_lets_a_redirect_change_the_scheme() -> None:
+    """Plain ``host:port`` keeps today's meaning: either scheme on that port."""
+    assert _lan_redirect(["status.lan:9093"]).body == b"ok"
+    assert _lan_redirect(["http://status.lan:9093", "https://status.lan:9093"]).body == b"ok"
+
+
+@pytest.mark.parametrize(
+    ("url", "entry"),
+    [
+        ("http://inference/x", "http://inference"),
+        ("http://inference:80/x", "http://inference"),
+        ("https://inference/x", "https://inference"),
+        ("https://inference/x", "https://inference:443"),
+        ("http://inference:8000/x", "HTTP://INFERENCE:8000"),
+        ("http://inference:8000/x", " http://Inference.:8000 "),
+        ("http://[fd00::9]:8000/x", "http://[FD00::9]:8000"),
+        ("https://[fd00::9]/x", "https://[fd00::9]"),
+    ],
+)
+def test_a_scheme_entry_admits_its_own_origin(url: str, entry: str) -> None:
+    resolve = dns({"inference": ["10.0.0.9"], "fd00::9": ["fd00::9"]})
+    assert check_url(url, resolve=resolve, allow_hosts=[entry]).addresses
+
+
+@pytest.mark.parametrize(
+    ("url", "entry"),
+    [
+        ("https://inference/x", "http://inference"),  # another scheme
+        ("http://inference:443/x", "https://inference"),  # https's port, but not https
+        ("http://inference:8000/x", "http://inference"),  # the default port is 80, not "any"
+        ("https://inference:80/x", "https://inference"),
+        ("http://inference:8001/x", "http://inference:8000"),
+        ("http://inference.evil/x", "http://inference"),
+        ("https://[fd00::9]:8000/x", "http://[fd00::9]:8000"),
+        ("http://[fd00::9]:80/x", "http://[fd00::9]:8000"),
+    ],
+)
+def test_a_scheme_entry_admits_nothing_else(url: str, entry: str) -> None:
+    resolve = dns({"inference": ["10.0.0.9"], "inference.evil": ["10.0.0.9"], "fd00::9": ["fd00::9"]})
+    with pytest.raises(UrlRefused, match="non-public"):
+        check_url(url, resolve=resolve, allow_hosts=[entry])
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "ftp://inference:8000",
+        "gopher://inference",
+        "://inference:8000",
+        "http://inference:8000/",
+        "http://inference:8000/x",
+        "http://inference:8000?q",
+        "http://inference:8000#f",
+        "http://user@inference:8000",
+        "http://user:pw@inference:8000",
+        "http://inference:",
+        "http://inference:0",
+        "http://inference:65536",
+        "http://inference:80x",
+        "http://inference:+80",
+        "http://inference: 8000",
+        "http://inference:٨٠٠٠",
+        "http://",
+        "http://:8000",
+        "http://inference:8000:9",
+        "http://fd00::9",
+        "http://[fd00::9",
+        "http://[fd00::9]x",
+        "http://[not-v6]:8000",
+        "http://inference\\@evil:8000",
+    ],
+)
+def test_a_malformed_scheme_entry_matches_nothing(entry: str) -> None:
+    resolve = dns({"inference": ["10.0.0.9"], "fd00::9": ["fd00::9"]})
+    for url in ("http://inference:8000/", "https://inference:8000/", "http://inference/", "http://[fd00::9]:8000/"):
+        with pytest.raises(UrlRefused, match="non-public"):
+            check_url(url, resolve=resolve, allow_hosts=[entry])
+
+
+@pytest.mark.parametrize("entry", ["inference:80x", "inference/x", "user@inference", "[fd00::9"])
+def test_a_malformed_plain_entry_matches_nothing(entry: str) -> None:
+    """The existing behaviour the scheme form matches: a bad entry never widens the allow-list."""
+    with pytest.raises(UrlRefused, match="non-public"):
+        check_url("http://inference:8000/", resolve=dns({"inference": ["10.0.0.9"]}), allow_hosts=[entry])
+
+
+_SCHEMES = st.sampled_from(["http", "https"])
+_HOSTS = st.sampled_from(["inference", "status.lan", "fd00::9", "10.0.0.9"])
+_PORTNUMS = st.integers(min_value=1, max_value=65535)
+
+
+@given(_SCHEMES, st.text(max_size=40), _SCHEMES, _HOSTS, _PORTNUMS)
+def test_a_scheme_entry_never_admits_another_scheme(
+    entry_scheme: str, rest: str, scheme: str, host: str, port: int
+) -> None:
+    if entry_scheme != scheme:
+        assert not net_mod._allowed(scheme, host, port, [f"{entry_scheme}://{rest}"])
+
+
+@given(st.text(max_size=60), _SCHEMES, _HOSTS, _PORTNUMS)
+def test_any_allow_list_entry_is_judged_without_raising(entry: str, scheme: str, host: str, port: int) -> None:
+    assert net_mod._allowed(scheme, host, port, [entry]) in (True, False)
+
+
+@given(_SCHEMES, _HOSTS, _PORTNUMS)
+def test_a_scheme_entry_admits_exactly_its_origin(scheme: str, host: str, port: int) -> None:
+    literal = f"[{host}]" if ":" in host else host
+    entry = f"{scheme}://{literal}:{port}"
+    assert net_mod._allowed(scheme, host, port, [entry])
+    assert not net_mod._allowed(scheme, host, port % 65535 + 1, [entry])
+    assert not net_mod._allowed({"http": "https", "https": "http"}[scheme], host, port, [entry])
+
+
 def test_trailing_dot_and_case_are_normalised() -> None:
     c = check_url("HTTPS://Example.COM./a?b=1", resolve=dns({"example.com": [PUBLIC]}))
     assert (c.scheme, c.host, c.port) == ("https", "example.com", 443)
@@ -474,3 +601,23 @@ def test_only_localhost_itself_counts_as_loopback_for_a_plain_http_key(
     assert plaintext_credential_host(url) == refused
     monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, "a.localhost")
     assert plaintext_credential_host("http://a.localhost") is None
+
+
+@pytest.mark.parametrize(
+    ("entry", "refused"),
+    [
+        ("http://ollama.lan:11434", None),
+        ("HTTP://OLLAMA.LAN:11434", None),
+        ("https://ollama.lan:11434", "ollama.lan:11434"),  # https never needs listing, so it can't admit http
+        ("http://ollama.lan", "ollama.lan:11434"),  # the default port, 80
+        ("http://ollama.lan:11434/", "ollama.lan:11434"),  # malformed: matches nothing
+        ("ollama.lan:11434", None),  # the plain form keeps its meaning
+    ],
+)
+def test_a_scheme_entry_in_the_plain_http_key_list(
+    entry: str, refused: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
+
+    monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, f"other.test,{entry}")
+    assert plaintext_credential_host("http://ollama.lan:11434/api") == refused
