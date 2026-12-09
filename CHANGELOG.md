@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 
 ### Added
+- **Bind loopback, gate write routes with a service token** ([ADR-0012](docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md),
+  proposed), lifted from argus-lens#242 so forge, curator, lens and the rest stop hand-rolling it.
+  `server.DEFAULT_BIND` (`127.0.0.1`); `server.api_token(env_var, *, open_without_token=False, exempt_paths=())`, one
+  app-wide FastAPI dependency: reads and exempt route templates pass, anything else needs the bearer token (`401`),
+  required on loopback too once set, and `503` when unset unless the service binds loopback and says so;
+  `server.api_token_required()` for `/health`. `net.is_loopback_host()` (re-exported by `server`) is the one loopback
+  check, shared with `plaintext_credential_host`. Callers: `peers.peer_token(name, *env)` reads their own names, then
+  the suite-wide `ARGUS_<PEER>_API_TOKEN` (`peers.peer_token_env`); `peers.peer_auth_headers(name, url, *env)` sends
+  it, never over plain http to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`. `auth.bearer()`
+  also takes a declared `Setting`, so a renamed token keeps its old name as an alias.
 - `net`: scheme-qualified `allow_hosts` entries (#302). `scheme://host:port` (or `scheme://host`, the port then the
   scheme's default) admits only that origin, so a redirect from an allow-listed `http://status.lan:9093/` to
   `https://status.lan:9093/` must pass the public-address rule. Plain `host` and `host:port` entries keep their

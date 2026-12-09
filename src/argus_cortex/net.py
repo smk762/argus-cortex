@@ -59,6 +59,7 @@ __all__ = [
     "afetch",
     "check_url",
     "fetch",
+    "is_loopback_host",
     "is_public_ip",
     "plaintext_credential_host",
 ]
@@ -234,6 +235,19 @@ def _is_loopback(host: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     return ip.is_loopback
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether *host*, as written, is loopback: ``localhost``, ``127.0.0.0/8`` or ``::1`` (bracketed or not, any case,
+    a trailing dot ignored; an IPv4-mapped ``::ffff:127.x`` counts). Nothing is resolved, so ``*.localhost`` is not.
+
+    A server asks it of its bind address (:mod:`argus_cortex.server`); :func:`plaintext_credential_host` of a URL's
+    host. ``0.0.0.0`` and ``::`` listen everywhere, so they are not loopback.
+    """
+    host = host.strip().lower()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    return _is_loopback(host.rstrip("."))
 
 
 def plaintext_credential_host(url: str) -> str | None:
