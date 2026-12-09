@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `2770`, and the lock file is `0660`** (#294,
+  [ADR-0014](docs/adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md)). The lease opened it `0666`
+  so any local user could hold the lock (a host-wide GPU stall) or replace it; it now makes it `0660` (narrowing a
+  file an older cortex made `0666`) and relies on the setgid directory for group `argus`. `gpu.default_lock_path()`
+  is in `/run/argus-gpu` when that directory exists, else `<tempdir>/argus-gpu.lock` as before. A lock directory every
+  user can write to logs one warning per coordinator. New constants `gpu.LOCK_DIR`, `LOCK_DIR_MODE`, `LOCK_FILE_MODE`
+  and `TMPFILES_LINE`; `python -m argus_cortex.settings --container` prints the host steps. The symlink and
+  regular-file guards are unchanged. [`docs/gpu.md`](docs/gpu.md) is new.
+  **Upgrading:** on each GPU host, add the tmpfiles.d line and create the directory
+  (`echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
+  `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`); change each GPU service's compose mount to
+  `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu` (or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`),
+  all services together, since they must share one file; restart them; then remove `/tmp/argus-gpu` and any
+  tmpfiles.d line that made it. Services already need `group_add: ["8120"]`, which the suite file set up.
 - `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
   (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
@@ -19,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://status.lan:9093/` must pass the public-address rule. Plain `host` and `host:port` entries keep their
   meaning. A scheme entry is parsed strictly: an unknown scheme, a path (even `/`), userinfo or a bad port makes it
   match nothing. IPv6 hosts are bracketed. In `ARGUS_PLAIN_HTTP_KEY_HOSTS` only an `http://` entry can match.
+- **Who holds the host GPU lock, and a soft cap on how long** (#296, ADR-0014). The holder writes a short record into
+  the lock file (caller, pid, hostname, acquire time; never a secret) and clears it before letting go. A
+  `GpuLeaseTimeout` from the lock wait, and its warning log line, now name the holder and how long it has held the
+  lock (`held by lens-caption (pid 41 on 3f2a9c) for 412s ...`); an unreadable record is "an unknown holder", never an
+  error. `ARGUS_GPU_LEASE_MAX_HOLD_S` (unset or `0`: no cap) makes the holder log one warning past the cap. Every
+  `GpuLease` has `held_s` and `past_max_hold()` (and `max_hold_s`), so batch work can stop at a safe boundary; nothing
+  is killed or taken away. `LeaseCoordinator` and `build_coordinator` take `max_hold_s`.
 - `tracing` (experimental, the #241 spike): OpenTelemetry spans for `RemoteBackend` calls and GPU leases, and
   `model_call()` for a stage's own GenAI attributes and token counts. `setup(service)` exports over OTLP/HTTP to the
   endpoint in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` (read through `settings`); unset,
