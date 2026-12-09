@@ -448,3 +448,26 @@ def test_an_idn_host_is_fetched_by_its_ascii_name() -> None:
     r = fetch("https://bücher.example/", resolve=resolve, transport=net.transport)
     assert r.body == b"ok" and seen == ["xn--bcher-kva.example"]
     assert net.seen[0].headers["host"] == "xn--bcher-kva.example"
+
+
+@pytest.mark.parametrize(
+    ("url", "refused"),
+    [
+        ("http://localhost:11434", None),
+        ("http://LOCALHOST.:1", None),
+        ("http://127.0.0.1:1", None),
+        ("http://a.localhost", "a.localhost:80"),
+        ("http://evil.localhost:8080", "evil.localhost:8080"),
+        ("https://a.localhost", None),
+    ],
+)
+def test_only_localhost_itself_counts_as_loopback_for_a_plain_http_key(
+    url: str, refused: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing is resolved, and a resolver may send "*.localhost" to DNS: such a name needs the allow-list.
+    from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
+
+    monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, "other.test")
+    assert plaintext_credential_host(url) == refused
+    monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, "a.localhost")
+    assert plaintext_credential_host("http://a.localhost") is None

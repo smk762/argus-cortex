@@ -17,6 +17,8 @@ from argus_cortex.backends import (
 )
 
 _HAS_HTTPX = importlib.util.find_spec("httpx") is not None
+# Pinned: deployments set this name, so renaming it would silently send no key to their LAN hosts.
+PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
 
 
 # --------------------------------------------------------------------------
@@ -109,8 +111,8 @@ def test_local_backend_load_sets_device() -> None:
 
 
 def test_remote_backend_normalizes_url_and_sets_auth() -> None:
-    b = RemoteBackend("http://10.0.0.5:9000/", api_key="secret")
-    assert b.base_url == "http://10.0.0.5:9000"
+    b = RemoteBackend("https://10.0.0.5:9000/", api_key="secret")
+    assert b.base_url == "https://10.0.0.5:9000"
     assert b.headers["Authorization"] == "Bearer secret"
     assert b.kind == BackendKind.REMOTE
     assert b.is_available() is True
@@ -277,7 +279,7 @@ def test_get_still_retries_a_read_timeout() -> None:
 def _bytes_backend(handler) -> RemoteBackend:  # noqa: ANN001
     import httpx
 
-    b = RemoteBackend("http://host:1", api_key="tok")
+    b = RemoteBackend("https://host:1", api_key="tok")
     b._http = httpx.Client(base_url=b.base_url, headers=b.headers, transport=httpx.MockTransport(handler))
     return b
 
@@ -400,11 +402,11 @@ def test_a_broker_lease_url_receives_the_call_and_a_fallback_lease_uses_the_conf
 
 @pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
 def test_the_token_goes_only_to_the_configured_origin() -> None:
-    b, seen = _recording_backend("http://configured:8000", api_key="tok", headers={"Cookie": "s=1", "X-Keep": "y"})
+    b, seen = _recording_backend("https://configured:8000", api_key="tok", headers={"Cookie": "s=1", "X-Keep": "y"})
 
-    b.post_json("/a", {}, base_url="http://dragon:11434")
-    b.post_json("/a", {}, base_url="http://configured:80")  # same host, other port: another origin
-    b.post_json("/a", {}, base_url="http://CONFIGURED:8000/v2")  # same origin, other path: token kept
+    b.post_json("/a", {}, base_url="https://dragon:11434")
+    b.post_json("/a", {}, base_url="https://configured:443")  # same host, other port: another origin
+    b.post_json("/a", {}, base_url="https://CONFIGURED:8000/v2")  # same origin, other path: token kept
     b.post_json("/a", {})
 
     stripped, other_port, same_origin, configured = seen
@@ -413,7 +415,121 @@ def test_the_token_goes_only_to_the_configured_origin() -> None:
         assert r.headers["x-keep"] == "y"
     for r in (same_origin, configured):
         assert r.headers["authorization"] == "Bearer tok"
-    assert str(same_origin.url) == "http://configured:8000/v2/a"
+    assert str(same_origin.url) == "https://configured:8000/v2/a"
+
+
+@pytest.fixture
+def no_plain_http_allow(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PLAIN_HTTP_KEY_HOSTS_VAR, raising=False)  # a value exported in the shell must not leak in
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+@pytest.mark.parametrize(
+    "url", ["http://203.0.113.9:11434", "http://ollama.lan:11434", "http://[fd00::5]:8080", "http://localhost.evil.com"]
+)
+def test_credentials_are_not_sent_over_plain_http_to_a_host_nobody_allowed(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        b = RemoteBackend(url, api_key="hunter2", headers={"Cookie": "s=1", "X-Keep": "y"})
+    assert b.headers == {"X-Keep": "y"}
+    assert PLAIN_HTTP_KEY_HOSTS_VAR in caplog.text and "hunter2" not in caplog.text
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:11434", "http://127.9.9.9", "http://[::1]:8080", "http://localhost:1", "http://LOCALHOST."],
+)
+def test_loopback_keeps_the_key_over_plain_http(url: str) -> None:
+    assert RemoteBackend(url, api_key="tok").headers["Authorization"] == "Bearer tok"
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+@pytest.mark.parametrize("url", ["http://a.localhost", "http://evil.localhost:8080", "http://localhost.example.com"])
+def test_a_name_that_only_looks_like_localhost_gets_no_key_over_plain_http(url: str) -> None:
+    # Nothing is resolved, and a resolver may send "*.localhost" to DNS: only "localhost" itself counts as loopback.
+    assert "Authorization" not in RemoteBackend(url, api_key="tok").headers
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_a_backend_with_no_configured_url_calls_the_url_a_lease_names() -> None:
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    b = RemoteBackend(api_key="tok")
+    b._http = httpx.Client(headers=b.headers, transport=httpx.MockTransport(handler))
+    assert b.post_json("/api/chat", {}, base_url="https://node:11434/") == {"ok": True}
+    assert [str(r.url) for r in seen] == ["https://node:11434/api/chat"]
+    # No configured server, so no origin the key belongs to: the node a lease names never receives it.
+    assert "authorization" not in seen[0].headers
+    with pytest.raises(BackendError, match="no base_url"):
+        b.get_json("/api/tags")
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx")
+def test_the_real_client_builds_without_a_configured_url() -> None:
+    b = RemoteBackend()
+    try:
+        assert b._client() is not None
+    finally:
+        b.unload()
+
+
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+@pytest.mark.parametrize("configured", ["http://configured:abc", "http://configured:99999"])
+def test_a_configured_url_with_a_bad_port_is_a_clean_backend_error(configured: str) -> None:
+    b, seen = _recording_backend("http://configured:8000")
+    b.base_url = configured  # as if configured so; httpx itself never sees it, the client is injected
+    with pytest.raises(BackendError, match="port"):
+        b.post_json("/a", {}, base_url="http://other:1")
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("allow", "url", "kept"),
+    [
+        ("ollama.lan", "http://ollama.lan:11434", True),
+        ("192.0.2.7:11434, other", "http://192.0.2.7:11434", True),
+        ("[fd00::5]:8080", "http://[fd00::5]:8080", True),
+        ("192.0.2.7:11434", "http://192.0.2.7:9999", False),  # the port is part of the entry
+        ("ollama.lan", "http://ollama.lan.evil.com", False),
+    ],
+)
+def test_an_allow_listed_plain_http_host_keeps_the_key(
+    allow: str, url: str, kept: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, allow)
+    assert ("Authorization" in RemoteBackend(url, api_key="tok").headers) is kept
+
+
+def test_the_allow_list_variable_name_is_pinned() -> None:
+    from argus_cortex import backends
+
+    assert backends.PLAIN_HTTP_KEY_HOSTS_VAR == PLAIN_HTTP_KEY_HOSTS_VAR
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+def test_https_and_keyless_plain_http_are_unchanged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        assert RemoteBackend("https://203.0.113.9", api_key="tok").headers["Authorization"] == "Bearer tok"
+        assert RemoteBackend("http://203.0.113.9", headers={"X-Keep": "y"}).headers == {"X-Keep": "y"}
+    assert not caplog.text
+
+
+@pytest.mark.usefixtures("no_plain_http_allow")
+@pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")
+def test_a_same_origin_call_on_plain_http_carries_no_key_either() -> None:
+    b, seen = _recording_backend("http://203.0.113.9:8000", api_key="tok")
+    b.post_json("/a", {}, base_url="http://203.0.113.9:8000/v2")
+    b.post_json("/a", {})
+    assert len(seen) == 2  # both calls went out, so the check below is not vacuous
+    assert all("authorization" not in r.headers for r in seen)
 
 
 @pytest.mark.skipif(not _HAS_HTTPX, reason="needs httpx for MockTransport")

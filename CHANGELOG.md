@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
+  (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+
 ### Added
 - `tracing` (experimental, the #241 spike): OpenTelemetry spans for `RemoteBackend` calls and GPU leases, and
   `model_call()` for a stage's own GenAI attributes and token counts. `setup(service)` exports over OTLP/HTTP to the
@@ -14,6 +20,149 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing is traced. With tracing on, `gpu.coordinator_from_env()` returns a `TracedCoordinator` (the coordinator it
   would have returned is its `inner`). Spans carry metadata only: no full URL, body, prompt or subject name.
   `traceparent` goes only to servers the suite runs, never to a hosted provider. New `[otel]` extra.
+- **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
+  service package (`no-sibling-argus-packages`: a library imports no service) and keeps
+  `argus_cortex.server` off the library modules (`entrypoints-on-top`). `make imports` runs them.
+  CI calls argus-ci's `import-contracts.yml@v1`. NudeNet stays on the ruff `TID251` ban.
+- **`argus_cortex.pose_wire`: argus-puppet's body-pose wire contract** (`puppet_version` 1.4), moved from
+  argus-puppet's `models.py` unchanged, so curator, proof, lens, darkroom and mint validate puppet's replies with one
+  set of models instead of five hand parsers (argus-puppet#1). The committed `puppet-wire-schema.json` is
+  byte-identical to the schema puppet commits. Pydantic only: the `(133, 3)` array helpers import numpy when called.
+
+### Fixed
+- **A suite file other users can read is refused, root-owned too** ([ADR-0011](docs/adr/0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md),
+  superseding the rule half of ADR-0009): a root-owned `0444` file put the broker token, admin token and store
+  credentials in reach of every local account. Only a root-owned file may be group-readable (`root:argus` 640).
+  **Upgrading:** a root-owned `0444` suite file is no longer read; `chown root:argus` it and `chmod 640`.
+- **A suite-file line whose value holds a NUL sets nothing**: it is still reported bad, and an earlier line for the
+  same name stays in force, so a corrupted `GUARD=...` no longer replaces a valid one with a value read as off.
+- **A root-owned, group-readable suite file must belong to group `argus`** (gid 8120, or the host's `argus` group;
+  ADR-0011's layout): a `root:users` or `root:adm` 640 file handed its secrets to every member of that group.
+  **Upgrading:** a root-owned 640 suite file in any other group is no longer read; `chown root:argus` it.
+- **A suite file's lines end only at `\n`, `\r\n` or `\r`**: a form feed, `\x85`, U+2028 or U+2029 in a value no longer
+  cuts it short or shifts the line numbers a warning reports.
+- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
+  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
+  now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
+- **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
+  rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
+  the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,
+  SingGuard or OCR server on a LAN host behind Basic auth needs that host in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, or https.
+- **A hung sync health check holds one worker thread, not one per refresh.** A timeout cannot stop a thread, so each
+  refresh after the TTL took another from the loop's default executor until `to_thread` stalled service-wide. While
+  the last call still blocks, a refresh now reports `timeout` at once.
+- **`pose_wire.PoseAdherence` agrees with itself**: `close <= matched <= comparable <= target_people`, one match per
+  target person, `adheres` exactly when at least one target person is comparable and every one is close, `distance`
+  and `mean_distance` null exactly when nothing matched, and each match's `close` and `mirrored` agree with its
+  distances against `threshold`. An `AdherenceMatch` with an `unusable_reason` has no matched output. The committed
+  schema states `PoseSetSource`'s (and `StatsRequest`'s) "exactly one of `results` or `path`" as a `oneOf`, so
+  argus-puppet regenerates its committed copy when it moves to this release.
+- **Tests.** `test_schema_compat` finds `*_version` fields inside inline objects, `items`, `anyOf` and draft-07
+  `definitions`, and catches one removed in a patch release; `test_suite_map` counts only real bindings
+  (`obj.attr = 1` defines nothing) and fails on a table without its separator.
+- **`pose_wire.PoseAdherence.distance` and `mean_distance` must be the largest and the mean of the matched
+  distances**, not only null exactly when nothing matched (argus-puppet already computes them so).
+- **A GPU lease heartbeat survives any `ttl_s` the broker answers.** The interval, a third of the TTL, is kept within
+  0.5 s to 20 min (`MIN_BEAT_S`, `MAX_BEAT_S`): `ttl_s: Infinity` raised in `Event.wait` and ended the heartbeat
+  thread, so the broker expired a lease still in use, and a tiny one posted heartbeats in a busy loop.
+- **`BrokerCoordinator.unregister()` is True on a 404**: the broker had already forgotten the tenant, which is what
+  the goodbye asks. A 405 (a broker without the route) is still False.
+- **`settings.parse_env` accepts any whitespace after `export`**, a tab included; `export\tFOO=1` was a bad line.
+- **The release checks the wheel's version against the tag** before publishing: a tag that PEP 440 normalises
+  (`v1.0.0-rc.1`) built another version, which PyPI took, and `dispatch-stages` then waited 10 minutes for a wheel
+  that never came. The release workflow's actions are pinned by commit SHA, as CI's are.
+- `SUITE.md`: the local checkout paths are for reading a sibling's docs, never a dependency (`sibling-checkout-read`),
+  and an `argus-cortex` clone needs an `argus-core` link for the import block.
+- **Tests.** `test_schema_compat` walks draft-07 tuple `items`, `prefixItems`, `not`, `if`/`then`/`else` and
+  `dependentSchemas`; `test_suite_map` keeps a data row shaped like a separator and counts names bound by `except*`
+  and `match`; the pose_wire `oneOf` helper skips an absent optional property and fails on what it cannot check.
+- **Dependabot waits 7 days** after an action's release before proposing it (`cooldown`).
+- **`pose_wire` refuses documents its own field docs call impossible.** A path field (`PoseResult.image`,
+  `ImageOutcome.image`, `PoseLibraryEntry.source_image`, `ScanRequest.path`, `PoseSetSource.path`) with a leading `/`
+  or `\`, a drive letter, a `..` segment or a NUL is refused, so no reader joins one outside its root (puppet already
+  confines `path` with `safe_join`; this makes every reader do so). `PoseSetItem.cluster` and `xy` are set exactly
+  when the item is usable; `DistanceQuantiles` must be finite and ordered (`p01 <= p10 <= p50 <= p90`);
+  `AdherenceMatch` is never both `close` and `mirrored`, a `mirrored` match carries its `mirrored_distance`, and an
+  unmatched one has none. argus-puppet already produces only documents that pass. No field was added, removed or
+  renamed, so `puppet_version` stays 1.4, but the committed schema did change: the path fields gain a `pattern` and
+  the two sources a `oneOf`, so it is stricter than the copy puppet commits at 1.4, which argus-puppet regenerates
+  when it moves to this release. Nothing here was in a cortex release before, so there is no earlier cortex schema
+  for `test_schema_compat` to break.
+- **A GPU lease request whose first POST is lost twice is cancelled**, not left queued at the broker. `request_id`
+  makes a third, non-waiting POST answer with the lease the broker queued, which is then released `cancelled` before
+  the caller falls back; before, the broker could grant it later and hold VRAM until its TTL ran out.
+- **`RemoteBackend` without a configured `base_url` can call the URL a lease names** (`base_url=` per call); a call
+  with neither still raises `BackendError`. A configured `base_url` with a bad port (`:abc`, `:99999`) raises a
+  `BackendError` naming the port problem instead of a bare `ValueError`.
+- **Only `localhost` itself counts as loopback for the plain-http key check**, not every `*.localhost` name: nothing
+  is resolved there, and not every resolver keeps those names on loopback. **Upgrading:** a `http://<name>.localhost`
+  endpoint that takes a key needs `<name>.localhost` in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+- **Tests.** `test_schema_compat` refuses a wire `*_version` that moves in a patch release (0.16.1 moved
+  `service_version` to 1.1, which readers on 0.16.0 refuse); `test_suite_map` checks every table row, not only
+  rows that already start `| **`, and resolves names bound inside module-level `if`/`try`/`with`/`for` blocks.
+- **The GPU broker client and peer discovery no longer send tokens over plain `http://` to a host nobody allowed**
+  (#289), the rule #287 gave `RemoteBackend`. With an `http://` `ARGUS_GPU_BROKER_URL` whose host is neither
+  loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`: a broker token is never sent and the broker counts as unreachable,
+  so leases come from `ARGUS_GPU_BROKER_FALLBACK`; without a broker token, registrations go without the service's
+  admin token (`X-Argus-Admin-Token`, which opens its `/admin/*` routes), so the broker can't unload its models; and
+  peer discovery is off. Each says so once in a warning naming the variable, never a token. The shared check is
+  `net.plaintext_credential_host` (with `net.PLAIN_HTTP_KEY_HOSTS_VAR`). **Upgrading:** a broker on plain http needs
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS=<GPU_HOST>:8120` in the suite file, or iris served over https, before services bump.
+- **`RemoteBackend` no longer sends its key over plain `http://` to a host nobody allowed** (#287). An `api_key`
+  (or an `Authorization`, `Cookie` or `Proxy-Authorization` header) aimed at an `http://` URL whose host is not
+  loopback is dropped, with a warning that names the host and the variable to set, never the key. **Upgrading:** a
+  LAN model server that takes a key over plain http (a keyed Ollama or llama.cpp by IP) needs its `host` or
+  `host:port` in the new suite-wide `ARGUS_PLAIN_HTTP_KEY_HOSTS` (comma-separated, read through `settings`, the same
+  form as `net`'s allow-list), or it answers 401. `https://`, loopback and keyless hosts are unchanged.
+- **A mistyped quote in the suite file no longer switches a setting off.** In 0.19.0 a bad line (an unclosed quote,
+  or text after the closing quote) was skipped, so its variable read as unset; for a guard that turns on at any value
+  it does not recognise, such as argus-forge's `ARGUS_FORGE_READONLY`, `ARGUS_FORGE_READONLY="true` meant read-only
+  off. A bad line whose name is valid now sets that name to its whole value text, quotes included, and is still
+  reported by line number. The caller sees a value it does not recognise: `env_flag` and `get_int` warn, a guard
+  like forge's stays on, a token fails to match. A `Setting` default or example that would parse as a bad line is
+  refused.
+- **`FOO= # note` in the suite file leaves `FOO` blank.** It used to set `FOO` to `# note`: the value was stripped
+  before the comment was split off, so the space that marks ` #` as a comment was gone. `FOO=#x` is still the
+  literal `#x`.
+- **An async GPU broker lease is released even if the task is cancelled again during the release.** A second cancel
+  (a `wait_for` timeout, shutdown, or an anyio cancel scope, which cancels every await) abandoned the release POST,
+  so the broker held the VRAM until the lease's TTL ran out. The release now finishes, bounded by
+  `request_timeout_s`, before the cancel goes on; the same holds for giving up a queued request.
+
+## [0.19.0] - 2026-12-04
+
+### Added
+- **Declared settings** (#209 section 5, [ADR-0010](docs/adr/0010-name-service-variables-argus-service-and-declare-them.md)):
+  `settings.Setting` declares one variable a service reads (name, help, default or example, `secret`, `section`, and
+  old names as `aliases`). `Setting.get()` tries the name and then each alias in the environment, then the same in
+  the suite file, then the default, so the suite file never overrides a variable the process was given under any of
+  its names; a value found under an old name logs a deprecation warning once, naming the
+  variables and never the value. `service_env("lens", "CORS_ORIGINS")` gives the convention's name,
+  `ARGUS_LENS_CORS_ORIGINS`. `render_env_example()` and `sync_env_example()` turn a service's list into its
+  `.env.example`, every line commented out so a copy changes nothing, and
+  `python -m argus_cortex.settings --env-example MODULE:ATTRIBUTE [--check]` writes it or fails CI when it is stale.
+- **`utc_now()`**: the current time as an aware UTC `datetime`, beside `utc_now_iso()`, for code that compares or
+  subtracts times. Replaces the `utcnow()` / `_now()` copies in iris, survey, forge, mask and scout.
+- **`resident.ModelState`**: the resident contract's `model_state` as a `StrEnum` (`unloaded`, `loading`, `cpu`,
+  `gpu`, `error`), held equal to `gpu_wire.ResidentState` by a test. Replaces the `TTSState` / `State` enums in
+  argus-echo's engines and voluptas.
+- **`clamp01()`** (`argus_cortex.numeric`): a score limited to `[0, 1]`, replacing the `_clamp01` copies in
+  argus-echo's Miso, Qwen and XTTS servers and voluptas. NaN gives `0.0`; the copies gave `1.0`, so a reference clip
+  whose SNR could not be measured ranked as the best one.
+- **`settings.get_int(name, default)`**: an integer setting, read through the suite file like `get`. A value that is
+  not an integer logs a warning naming the variable (never the value) and gives the default. Replaces the `_env_int`
+  copies in argus-echo's Whisper server and agent-composer.
+
+### Changed
+- **Suite file quoting** (`settings.parse_env`). **Check your suite file when you upgrade.** A value that opens with a
+  quote now ends at the matching quote, so `KEY="abc" # note` reads `abc` (0.18 kept the quotes and the comment).
+  Anything after the closing quote but a ` #` comment, or no closing quote, makes the line bad. A bad line is skipped
+  with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
+  (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
+- **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
+  a binding, as does a type parameter (`def f[PAT]()`).
+- **ADR template** (#271): `docs/adr/0000-template.md` links ADR-0001 by absolute URL, worded as argus-pkg-template's
+  copy (`See the suite's [ADR-0001](…)`). The relative link was dead in every repo that copied the template from here.
 
 ## [0.18.1] - 2026-12-01
 
@@ -733,7 +882,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/smk762/argus-cortex/compare/v0.16.1...v0.17.0

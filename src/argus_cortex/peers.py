@@ -41,6 +41,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex import settings
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 from argus_cortex.peer_names import PEER_NAME_PATTERN
 
 __all__ = [
@@ -152,6 +153,15 @@ def _directory() -> tuple[str, str] | None:
     if not token:
         # The directory decides where work is sent. Without a token anyone on the network could have filled it.
         _say_once(("token", ""), "peer discovery is off: ARGUS_GPU_BROKER_TOKEN is not set")
+        return None
+    if plaintext := plaintext_credential_host(url):
+        # The token would cross the network in cleartext: discovery is off rather than the token sent.
+        _say_once(
+            ("plaintext", plaintext),
+            "peer discovery is off: the directory at %s is plain http; use https, or add the host to %s",
+            plaintext,
+            PLAIN_HTTP_KEY_HOSTS_VAR,
+        )
         return None
     return url.rstrip("/"), token
 

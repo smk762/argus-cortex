@@ -24,6 +24,7 @@ these in the consuming package; this module stays domain-agnostic.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from enum import StrEnum
@@ -31,6 +32,8 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from argus_cortex import tracing
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
+from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
 T = TypeVar("T")
 
@@ -164,10 +167,17 @@ _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
+_log = logging.getLogger(__name__)
+
+
 def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+    try:
+        port = parts.port  # raises on a non-numeric or out-of-range port
+    except ValueError:
+        raise BackendError("a base_url has a port that is not a number in 0-65535") from None
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:
@@ -196,7 +206,10 @@ class RemoteBackend(Backend):
     Point it at a service by ``base_url``, by ``host``/``port`` via
     :meth:`from_host`, or at a known provider via :meth:`from_provider`. An
     ``api_key`` becomes a bearer ``Authorization`` header unless one is already
-    supplied. httpx is imported lazily (``argus-cortex[remote]``); an injected
+    supplied. Credentials (that header, ``Cookie``, ``Proxy-Authorization``) are
+    never sent over plain ``http://`` to a host that is not loopback or listed in
+    :data:`PLAIN_HTTP_KEY_HOSTS_VAR`: they are dropped with a warning naming that
+    variable, so a keyless LAN host keeps working and a keyed one answers 401. httpx is imported lazily (``argus-cortex[remote]``); an injected
     ``_http`` client (tests) bypasses the import.
 
     Each call takes an optional ``base_url`` naming another server for that call
@@ -224,7 +237,21 @@ class RemoteBackend(Backend):
         self.headers = dict(headers or {})
         if api_key and not any(k.lower() == "authorization" for k in self.headers):
             self.headers["Authorization"] = f"Bearer {api_key}"
+        self._drop_plaintext_credentials()
         self._http = None  # lazily-created httpx.Client (or an injected fake)
+
+    def _drop_plaintext_credentials(self) -> None:
+        credentials = [k for k in self.headers if k.lower() in _CREDENTIAL_HEADERS]
+        target = _plaintext_host(self.base_url) if credentials and self.base_url else None
+        if target is None:
+            return
+        for name in credentials:
+            del self.headers[name]
+        _log.warning(
+            "RemoteBackend: not sending credentials to %s over plain http; use https, or add the host to %s",
+            target,
+            PLAIN_HTTP_KEY_HOSTS_VAR,
+        )
 
     @classmethod
     def from_host(cls, host: str, port: int, *, scheme: str = "http", **kwargs: object) -> RemoteBackend:
@@ -264,9 +291,8 @@ class RemoteBackend(Backend):
                 import httpx
             except ImportError as exc:
                 raise BackendError("remote backends need: pip install argus-cortex[remote]") from exc
-            if not self.base_url:
-                raise BackendError("remote backend has no base_url")
-            self._http = httpx.Client(base_url=self.base_url, timeout=self.timeout, headers=self.headers)
+            # Without a configured base_url every call must name its own (a lease's): _request checks that.
+            self._http = httpx.Client(base_url=self.base_url or "", timeout=self.timeout, headers=self.headers)
         return self._http
 
     @staticmethod
@@ -323,8 +349,10 @@ class RemoteBackend(Backend):
         On another origin the client's credential headers (``Authorization``, ``Cookie``) are left
         off, so a token meant for the configured server never reaches a node a broker picked.
         """
-        client = self._client()
         target = _checked_target(base_url) if base_url else None
+        if target is None and not self.base_url:
+            raise BackendError("remote backend has no base_url")
+        client = self._client()
         trace_headers = tracing.note_request(target or self.base_url)
         if trace_headers and self.provider not in _HOSTED_PROVIDERS:  # a hosted API gets no suite trace context
             kwargs["headers"] = {**kwargs.get("headers", {}), **trace_headers}

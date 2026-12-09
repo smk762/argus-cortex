@@ -21,6 +21,11 @@ When a URL comes from outside (a request, a manifest, a third-party catalogue), 
 * An *allow_hosts* entry (``host`` or ``host:port``) lets an internal service by name skip the
   global-address rule; it is still resolved and pinned.
 
+Credentials over plain ``http://`` are a separate rule, shared by every cortex client that holds a token
+(:mod:`~argus_cortex.backends`, :mod:`~argus_cortex.gpu_broker`, :mod:`~argus_cortex.peers`):
+:func:`plaintext_credential_host` says when a URL is plain http to a host that is neither loopback nor listed in
+``ARGUS_PLAIN_HTTP_KEY_HOSTS``, and each client then keeps its credentials to itself.
+
 Everything refused raises :class:`UrlRefused` (a ``ValueError``) with a reason that names the host
 but never a resolved address. Design: ``docs/paved-roads.md``. httpx is behind ``[remote]``.
 """
@@ -36,8 +41,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
+from argus_cortex import settings
+
 __all__ = [
     "MAX_BYTES",
+    "PLAIN_HTTP_KEY_HOSTS_VAR",
     "CheckedUrl",
     "FetchFailed",
     "Reply",
@@ -46,6 +54,7 @@ __all__ = [
     "check_url",
     "fetch",
     "is_public_ip",
+    "plaintext_credential_host",
 ]
 
 MAX_BYTES = 50 * 1024 * 1024
@@ -157,6 +166,42 @@ def _allowed(host: str, port: int, allow_hosts: Iterable[str]) -> bool:
         if h == host and (not p or p == str(port)):
             return True
     return False
+
+
+#: Suite-wide allow-list of plain-``http://`` hosts a cortex client may send credentials to: comma-separated ``host``
+#: or ``host:port``, as *allow_hosts* (e.g. a LAN Ollama or GPU broker that takes a token over plain http).
+PLAIN_HTTP_KEY_HOSTS_VAR = "ARGUS_PLAIN_HTTP_KEY_HOSTS"
+
+
+def _is_loopback(host: str) -> bool:
+    # Only "localhost" itself: nothing is resolved here, and not every resolver keeps "*.localhost" on loopback
+    # (RFC 6761 asks it to; musl and plain /etc/hosts setups can send it to DNS). List such a name in the allow-list.
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def plaintext_credential_host(url: str) -> str | None:
+    """``host:port`` when *url* is plain ``http://`` to a host neither loopback nor allow-listed, else ``None``.
+
+    Credentials sent there cross the network in cleartext, so a client holding a token sends none. The allow-list is
+    :data:`PLAIN_HTTP_KEY_HOSTS_VAR`, read through :mod:`argus_cortex.settings` on every call. Nothing is resolved:
+    the URL's host is judged as written.
+    """
+    parts = urlsplit(url)
+    if parts.scheme.lower() != "http":
+        return None
+    host = (parts.hostname or "").lower().rstrip(".")
+    try:
+        port = parts.port or 80
+    except ValueError:
+        return host or "?"
+    if _is_loopback(host) or _allowed(host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
+        return None
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def _parse(url: str) -> tuple[str, str, int]:

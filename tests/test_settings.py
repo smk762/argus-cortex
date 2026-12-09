@@ -47,6 +47,49 @@ def test_parse_env() -> None:
     assert bad == [10, 11]
 
 
+def test_export_may_be_followed_by_any_whitespace() -> None:
+    values, bad = settings.parse_env("export\tA=1\nexport  B=2\n export \t C=3\nexportD=4\nE=export F\n")
+    assert values == {"A": "1", "B": "2", "C": "3", "exportD": "4", "E": "export F"}
+    assert bad == []
+
+
+def test_a_nul_line_is_bad_and_leaves_an_earlier_value_in_force() -> None:
+    # A corrupted line must not replace a protection flag or a token that an earlier line set to a valid value.
+    values, bad = settings.parse_env("GUARD=on\nGUARD=tr\x00ue\nTOKEN='ab\x00c'\n")
+    assert values == {"GUARD": "on"}
+    assert bad == [2, 3]
+
+
+def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
+    text = 'A="abc" # prod key\nB=\'x y\'   # note\nC="a" x "b"\nD="unclosed\nE=\'a\'b\nF=""\nG="#" # c\n'
+    values, bad = settings.parse_env(text)
+    assert values == {"A": "abc", "B": "x y", "C": '"a" x "b"', "D": '"unclosed', "E": "'a'b", "F": "", "G": "#"}
+    assert bad == [3, 4, 5]
+
+
+def test_a_mistyped_quote_reaches_the_caller_as_an_unrecognised_value_not_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # argus-forge turns read-only on for any value it does not recognise: an unclosed quote must not switch it off.
+    path = tmp_path / "suite.env"
+    path.write_text('MADE_UP_GUARD="true\nMADE_UP_PORT="80\n')
+    path.chmod(0o600)
+    monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
+    with caplog.at_level("WARNING"):
+        assert settings.get("MADE_UP_GUARD") == '"true'
+        assert env_flag("MADE_UP_GUARD") is False
+        assert settings.get_int("MADE_UP_PORT", 7) == 7
+    assert "lines that are not NAME=value: 1, 2" in caplog.text
+    assert "MADE_UP_GUARD" in caplog.text and "MADE_UP_PORT" in caplog.text
+
+
+def test_a_blank_value_with_a_comment_is_blank_not_the_comment() -> None:
+    # "FOO= # optional" leaves FOO blank with a note; a "#" right after "=" is part of the value.
+    values, bad = settings.parse_env("A= # optional\nB=\t  # note\nC=#literal\nD=  x # c\n")
+    assert values == {"A": "", "B": "", "C": "#literal", "D": "x"}
+    assert bad == []
+
+
 def test_values_are_literal_no_interpolation() -> None:
     values, _ = settings.parse_env("A=$HOME/${USER}\nB=`id`\n")
     assert values == {"A": "$HOME/${USER}", "B": "`id`"}
@@ -61,6 +104,30 @@ def test_the_environment_wins_and_blank_falls_through(suite: Path, monkeypatch: 
     assert settings.get("ARGUS_BLANK") is None and settings.get("ARGUS_BLANK", "d") == "d"
     assert settings.get("ARGUS_MISSING") is None and settings.source("ARGUS_MISSING") is None
     assert settings.environ["ARGUS_Y"] == "from-file" and "ARGUS_BLANK" not in settings.environ
+
+
+def test_get_int_reads_the_env_then_the_file_and_falls_back(suite: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    suite.write_text("CORTEX_T_FROM_FILE=12\n", encoding="utf-8")
+    monkeypatch.setenv("CORTEX_T_FROM_ENV", " -3 ")
+    monkeypatch.setenv("CORTEX_T_BLANK", "")
+    assert settings.get_int("CORTEX_T_FROM_ENV", 5) == -3
+    assert settings.get_int("CORTEX_T_FROM_FILE", 5) == 12
+    assert settings.get_int("CORTEX_T_BLANK", 5) == 5
+    assert settings.get_int("CORTEX_T_UNSET", 5) == 5
+
+
+@pytest.mark.parametrize("bad", [SECRET, "1.5", "0x10", "ten"])
+def test_get_int_warns_on_a_bad_value_by_name_never_by_value(
+    bad: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("CORTEX_T_BAD", bad)
+    monkeypatch.setattr(settings, "_not_int", set())
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7
+        assert settings.get_int("CORTEX_T_BAD", 7) == 7  # warned once, not on every read
+    assert len(caplog.records) == 1
+    assert "CORTEX_T_BAD" in caplog.text
+    assert bad not in caplog.text
 
 
 def test_no_file_is_no_settings(
@@ -96,20 +163,26 @@ def test_a_file_others_can_read_or_write_is_not_read(suite: Path, mode: int, cap
 
 
 @posix_only
-def test_root_owned_read_only_mount_is_accepted_but_never_a_writable_one(suite: Path, monkeypatch) -> None:
-    """A root-owned 0444 file is how a container secret is mounted. Group- or world-writable is refused for anyone."""
+def test_root_owned_group_file_is_accepted_but_never_a_world_readable_or_writable_one(suite: Path, monkeypatch) -> None:
+    """A root-owned file may be readable by its group (root:argus 640), never by others (ADR-0011), and group- or
+    world-writable is refused for anyone."""
     real = os.fstat
 
     def as_root(mode: int):
         def fake(fd: int):
             st = real(fd)
-            return os.stat_result((0o100000 | mode, *st[1:4], 0, *st[5:]))
+            return os.stat_result((0o100000 | mode, *st[1:4], 0, settings.SUITE_GID, *st[6:]))  # root:argus
 
         return fake
 
     suite.write_text("ARGUS_X=1\n", encoding="utf-8")
-    monkeypatch.setattr(os, "fstat", as_root(0o444))
-    assert settings.read_suite_file(suite) == {"ARGUS_X": "1"}
+    for mode in (0o640, 0o440, 0o600, 0o400):
+        monkeypatch.setattr(os, "fstat", as_root(mode))
+        assert settings.read_suite_file(suite) == {"ARGUS_X": "1"}
+    for mode in (0o444, 0o644, 0o604):
+        monkeypatch.setattr(os, "fstat", as_root(mode))
+        with pytest.raises(settings.SettingsRefused, match="readable by others .*chmod 640"):
+            settings.read_suite_file(suite)
     monkeypatch.setattr(os, "fstat", as_root(0o664))
     with pytest.raises(settings.SettingsRefused, match="writable"):
         settings.read_suite_file(suite)
@@ -224,6 +297,23 @@ def test_one_root_owned_group_file_serves_root_and_non_root_images_and_a_host_us
     assert "another user" in (_refusal_for(path, mine, 0, []) or "")  # root can open it, and still must not trust it
     # The group may read, never write.
     assert "writable" in (_refusal_for(path, _stat(0, settings.SUITE_GID, 0o660), 10001, [settings.SUITE_GID]) or "")
+
+
+@posix_only
+def test_a_root_owned_file_is_readable_only_by_the_suite_group() -> None:
+    path = Path(settings.SYSTEM_SUITE_FILE)
+    settings._check_owner_only(path, _stat(0, settings.SUITE_GID, 0o640))
+    settings._check_owner_only(path, _stat(0, 4242, 0o600))  # the group cannot read it, so its gid does not matter
+    for broad in (100, 4242):  # users, or any other group
+        with pytest.raises(settings.SettingsRefused, match=f"chown root:{settings.SUITE_GROUP}"):
+            settings._check_owner_only(path, _stat(0, broad, 0o640))
+
+
+def test_only_cr_and_lf_end_a_line() -> None:
+    text = "A=one\x0ctwo\nB='x\u2028y'\r\nC=a\x85b\rbad line\nD=4\n"
+    values, bad = settings.parse_env(text)
+    assert values == {"A": "one\x0ctwo", "B": "x\u2028y", "C": "a\x85b", "D": "4"}
+    assert bad == [4]  # the number an editor shows
 
 
 @posix_only

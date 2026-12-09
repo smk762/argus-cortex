@@ -11,7 +11,8 @@ detector servers are, store credentials) goes in one **suite file** instead of a
 ``get(name)`` reads the process environment first and the suite file second, so anything set for one service still
 wins. Everything cortex itself reads (``gpu``, ``store``, ``auth``, ``server.env_flag``, ``peers``) goes through it,
 so a service picks the file up with no code change. ``apply()`` copies the file's values into ``os.environ`` for
-code that reads the environment directly (a service's own settings, ``HF_TOKEN``).
+code that reads the environment directly (a service's own settings, ``HF_TOKEN``). A service declares what it reads
+as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also render its ``.env.example``.
 
 * **Where.** ``ARGUS_ENV_FILE`` names the file (``off`` or ``none`` disables it). Unset, the first of
   ``$XDG_CONFIG_HOME/argus/suite.env`` (``~/.config/argus/suite.env``) and ``/etc/argus/suite.env`` that exists.
@@ -23,8 +24,8 @@ code that reads the environment directly (a service's own settings, ``HF_TOKEN``
   container's user before you start it.
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
-  group or others, and must not be readable by them unless root owns it (a root-owned ``0444`` secret mount is the
-  one accepted exception). A refused, unreadable or missing file is the same as no file: a warning, then every
+  group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
+  by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
   feature it would have configured is off, and a token it would have supplied leaves its route closed.
 * **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
   nothing else.
@@ -46,19 +47,25 @@ from pathlib import Path
 
 __all__ = [
     "ENV_FILE_VAR",
+    "EnvExampleSync",
     "MAX_FILE_BYTES",
     "SUITE_GID",
     "SUITE_GROUP",
+    "Setting",
     "SettingsRefused",
     "apply",
     "environ",
     "get",
+    "get_int",
     "parse_env",
     "read_suite_file",
+    "render_env_example",
+    "service_env",
     "source",
     "suite_file",
     "suite_file_candidates",
     "suite_settings",
+    "sync_env_example",
 ]
 
 _log = logging.getLogger(__name__)
@@ -80,6 +87,13 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_APPLIED = re.compile(r"(PATH|IFS|ENV|BASH_ENV|LD_.*|DYLD_.*|PYTHON.*|" + ENV_FILE_VAR + ")")
 
 
+_TRAILING_COMMENT = re.compile(r"\s+#.*")
+# Only \r\n, \r and \n end a line: str.splitlines also breaks on \f, \v, \x1c-\x1e, \x85, U+2028 and U+2029, which
+# would cut a literal value short and shift every line number reported after it.
+_LINE_END = re.compile(r"\r\n|\r|\n")
+_EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab included)
+
+
 class SettingsRefused(ValueError):
     """The suite file exists but will not be read. The message names the file and the reason, never a value."""
 
@@ -87,27 +101,44 @@ class SettingsRefused(ValueError):
 def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
     """Parse ``NAME=value`` lines into a dict, with the 1-based numbers of the lines that were not understood.
 
-    Blank lines and ``#`` comments are skipped, a leading ``export`` is allowed, and one pair of matching quotes
-    around a value is removed. There is no interpolation, escaping or line continuation: a value is literal. An
-    unquoted value ends at `` #``. A later line wins.
+    Blank lines and ``#`` comments are skipped, and a leading ``export`` is allowed. A value that opens with a quote
+    is the text up to the matching closing quote, which may be followed only by a `` #`` comment; anything else
+    after it, or no closing quote, makes the line bad. There is no interpolation, escaping or line continuation: a
+    value is literal. An unquoted value ends at `` #``. A later line wins.
+
+    A bad line whose name is valid still sets that name, to the line's whole value text, quotes included. A typo then
+    reaches the caller as a value it does not recognise, which it refuses or warns about, rather than as unset, which
+    for a protection flag or a token can mean switched off. A line whose value holds a NUL is the exception: it is
+    bad and sets nothing, so an earlier line for that name stays in force (the environment cannot hold a NUL, and a
+    corrupted line must not replace a value that was valid).
     """
     values: dict[str, str] = {}
     bad: list[int] = []
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in enumerate(_LINE_END.split(text), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        line = line.removeprefix("export ").lstrip()
+        line = _EXPORT.sub("", line, count=1)
         name, sep, value = line.partition("=")
         name = name.strip()
-        if not sep or not _NAME.fullmatch(name) or "\x00" in value:
+        if not sep or not _NAME.fullmatch(name):
             bad.append(number)
             continue
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        if "\x00" in value:
+            bad.append(number)
+            continue
+        unstripped, value = value, value.strip()
+        if value[:1] in ("'", '"'):
+            close = value.find(value[0], 1)
+            rest = value[close + 1 :] if close > 0 else ""
+            if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
+                if not bad or bad[-1] != number:
+                    bad.append(number)
+            else:
+                value = value[1:close]
         else:
-            value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
+            # Split before stripping, so the space in "FOO= # note" still marks a comment and FOO is blank.
+            value = re.split(r"\s+#", unstripped, maxsplit=1)[0].strip()
         values[name] = value
     return values, bad
 
@@ -153,13 +184,34 @@ def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -
         )
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: chmod 600 {path}")
-    if st.st_uid != 0 and mode & (stat.S_IRGRP | stat.S_IROTH):
-        raise SettingsRefused(f"{path} is readable by group or others (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IROTH:
+        fix = f"chmod 640 {path} (root:{SUITE_GROUP})" if st.st_uid == 0 else f"chmod 600 {path}"
+        raise SettingsRefused(f"{path} is readable by others (mode {mode:o}); run: {fix}")
+    if st.st_uid != 0 and mode & stat.S_IRGRP:
+        raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IRGRP and st.st_gid not in _suite_gids():
+        # Root-owned and group-readable: only the suite group may read it (ADR-0011), not users, staff or adm.
+        raise SettingsRefused(
+            f"{path} is readable by group {st.st_gid}, not {SUITE_GROUP} ({SUITE_GID}); "
+            f"run: chown root:{SUITE_GROUP} {path} (or chmod 600 {path})"
+        )
+
+
+def _suite_gids() -> frozenset[int]:
+    """The gids that may read a root-owned suite file: :data:`SUITE_GID`, and the host's ``argus`` group if its gid
+    differs. A container usually has no ``argus`` group name, only the gid from ``group_add``."""
+    gids = {SUITE_GID}
+    with contextlib.suppress(ImportError, KeyError):
+        import grp  # POSIX only, and only reached on POSIX
+
+        gids.add(grp.getgrnam(SUITE_GROUP).gr_gid)
+    return frozenset(gids)
 
 
 def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
     """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
-    cannot be opened. Lines that do not parse are skipped with a warning that gives their numbers."""
+    cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
+    :func:`parse_env` for what a bad line still sets."""
     path = Path(path)
     with open(path, "rb") as handle:
         # Checked on the open descriptor, so the file that was checked is the file that is read.
@@ -173,7 +225,7 @@ def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
         raise SettingsRefused(f"{path} is not UTF-8 text") from exc
     values, bad = parse_env(text)
     if bad:
-        _warn_once(path, f"skipped lines that are not NAME=value: {', '.join(map(str, bad))}")
+        _warn_once(path, f"lines that are not NAME=value: {', '.join(map(str, bad))}")
     return values
 
 
@@ -239,6 +291,28 @@ def get(name: str, default: str | None = None) -> str | None:
     return value or default
 
 
+def get_int(name: str, default: int) -> int:
+    """The setting *name* as an ``int``, read as :func:`get` reads it; *default* when it is unset or blank.
+
+    A value that is not a base-10 integer logs a warning naming the variable (never the value) and gives *default*,
+    so a typo is visible in the logs instead of crashing the import that reads it. Bound the result yourself
+    (``max(1, get_int(...))``) where zero or a negative number makes no sense.
+    """
+    raw = get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw, 10)
+    except ValueError:
+        if name not in _not_int:  # once per name: a caller may read it on every request
+            _not_int.add(name)
+            _log.warning("setting %s is not an integer; using the default %d", name, default)
+        return default
+
+
+_not_int: set[str] = set()
+
+
 def source(name: str) -> str | None:
     """Where :func:`get` finds *name*: ``"env"``, ``"file"`` or ``None``."""
     if os.environ.get(name, "").strip():
@@ -287,5 +361,25 @@ def apply(names: Collection[str] | None = None) -> list[str]:
             _log.warning("suite settings: %s is not applied to the environment from a file", name)
             continue
         os.environ[name] = value.strip()
+        _applied[name] = value.strip()
         applied.append(name)
     return sorted(applied)
+
+
+_applied: dict[str, str] = {}  # what apply() put into os.environ, so a declared Setting still reads it as the file's
+
+
+def _applied_from_file(name: str) -> bool:
+    """Whether *name*'s environment value is the one :func:`apply` copied there from the suite file, unchanged."""
+    value = _applied.get(name)
+    return value is not None and os.environ.get(name, "").strip() == value
+
+
+# At the end: declared.py reads get() and source() from this module.
+from argus_cortex.settings.declared import (  # noqa: E402
+    EnvExampleSync,
+    Setting,
+    render_env_example,
+    service_env,
+    sync_env_example,
+)

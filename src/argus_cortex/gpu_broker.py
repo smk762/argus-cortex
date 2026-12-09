@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import re
 import threading
 import time
@@ -56,6 +57,7 @@ from argus_cortex.gpu_wire import (
     ReleaseOutcome,
     TenantManifest,
 )
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 from argus_cortex.wire import VersionError
 
 if TYPE_CHECKING:
@@ -67,6 +69,10 @@ DEFAULT_POLL_WAIT_S = 20.0
 DEFAULT_MIN_POLL_S = 0.5
 DEFAULT_REQUEST_TIMEOUT_S = 10.0
 DEFAULT_TTL_S = 60.0
+# A heartbeat goes every third of the lease's TTL, kept within these bounds whatever ttl_s the broker answers: the
+# longest TTL a lease may ask for is 3600 s, and a TTL far below a second would beat in a busy loop.
+MIN_BEAT_S = 0.5
+MAX_BEAT_S = 1200.0
 # The broker keeps tenants in memory, so the manifest is posted again this often (and at once after the broker was
 # unreachable or forgot a lease): a restarted broker would otherwise never learn it from a long-lived client.
 REREGISTER_S = 300.0
@@ -174,6 +180,16 @@ def _heartbeat_body(handle: GpuLease) -> dict[str, Any]:
     return beat.model_dump(mode="json")
 
 
+def _beat_interval(ttl_s: float) -> float:
+    """A third of the lease's TTL, the broker's ``ttl_s`` included, kept within [:data:`MIN_BEAT_S`,
+    :data:`MAX_BEAT_S`]: a TTL of ``inf`` or NaN (``threading.Event.wait`` raises on ``inf``) or a huge one still beats,
+    and a tiny one does not post heartbeats in a busy loop."""
+    third = ttl_s / 3
+    if not math.isfinite(third) or third > MAX_BEAT_S:
+        return MAX_BEAT_S
+    return max(third, MIN_BEAT_S)
+
+
 class _Ending:
     """How a sync lease ended, shared with its heartbeat thread.
 
@@ -236,6 +252,25 @@ class BrokerCoordinator:
         self.min_poll_s = min_poll_s
         self.request_timeout_s = request_timeout_s
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # A token over plain http to a host nobody allowed: never sent. With a broker token the broker counts as
+        # unreachable (every lease falls back); with only an admin token, registrations go without it.
+        plaintext = plaintext_credential_host(self.url) if token or admin_token else None
+        self._plaintext_refused = plaintext if token else None
+        if plaintext and not token:
+            _log.warning(
+                "GPU broker at %s is plain http: registering without this service's admin token, so the broker can't "
+                "unload its models; use https, or add the host to %s",
+                plaintext,
+                PLAIN_HTTP_KEY_HOSTS_VAR,
+            )
+            admin_token = None
+        elif plaintext:
+            _log.warning(
+                "GPU broker at %s is plain http: not sending ARGUS_GPU_BROKER_TOKEN, leases use the fallback "
+                "coordinator; use https, or add the host to %s",
+                plaintext,
+                PLAIN_HTTP_KEY_HOSTS_VAR,
+            )
         self._transport = transport
         self._async_transport = async_transport
         self._registered_at: float | None = None  # time.monotonic() of the last POST /tenants; None: post it next
@@ -386,7 +421,7 @@ class BrokerCoordinator:
     def _after_beat(self, reply: HeartbeatReply | None, handle: GpuLease, lost: list[bool]) -> float:
         """Apply a heartbeat reply to the handle; return the next interval."""
         if reply is None:
-            return self.ttl_s / 3
+            return _beat_interval(self.ttl_s)
         if reply.yield_requested and not handle.should_yield():
             _log.info("GPU broker asks lease %s to yield: %s", handle.lease_id, reply.reason or "higher priority work")
             handle._yield.set()
@@ -395,7 +430,7 @@ class BrokerCoordinator:
                 "GPU broker reports lease %s %s (%s); the work continues", handle.lease_id, reply.state, reply.reason
             )
             lost[0] = True
-        return reply.ttl_s / 3
+        return _beat_interval(reply.ttl_s)
 
     # --- registration --------------------------------------------------------------------------------------------
 
@@ -452,13 +487,17 @@ class BrokerCoordinator:
 
     def _note_unregistered(self, code: int) -> bool:
         self._forget_registration()
-        if code < 400 or code in (404, 405):  # 404/405: already gone, or a broker without the route
-            return code < 400
+        if code < 400 or code == 404:  # 404: the broker had already forgotten the tenant, which is what we asked
+            return True
+        if code == 405:  # a broker without the route: nothing to undo, and nothing acknowledged
+            return False
         _log.warning("GPU broker refused to unregister tenant %s (%d)", self.tenant, code)
         return False
 
     def unregister(self) -> bool:
-        """Tell the broker this process is going away (``DELETE /tenants/{tenant}``). True when it acknowledged."""
+        """Tell the broker this process is going away (``DELETE /tenants/{tenant}``). True when it acknowledged, or
+        answered 404 because it had already forgotten the tenant; False otherwise (a broker without the route
+        answers 405, which is not warned about)."""
         if self._registration() is None:
             return False
         try:
@@ -626,7 +665,12 @@ class BrokerCoordinator:
                     lease_id = handle.lease_id
                 self._release(client, lease_id, outcome, handle.peak_vram_mb, detail)
 
+    def _refuse_plaintext(self) -> None:
+        if self._plaintext_refused:
+            raise _Unreachable(f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}")
+
     def _send(self, call: Any, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_plaintext()
         try:
             return call(*args, **kwargs)
         except self._transport_errors() as exc:
@@ -664,7 +708,24 @@ class BrokerCoordinator:
             if not isinstance(exc.__cause__, _httpx().TimeoutException):
                 raise
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
-            return self._post_lease(client, req)
+            try:
+                return self._post_lease(client, req)
+            except _Unreachable as again:
+                if isinstance(again.__cause__, _httpx().TimeoutException):
+                    self._cancel_unanswered(client, req)
+                raise
+
+    def _cancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
+        """Both POSTs timed out, so the broker may hold *req* queued under a lease id we never saw. Ask once more
+        without waiting (``request_id`` answers with that same lease) and cancel it, or the broker could grant it
+        later and hold VRAM nobody uses. Best effort: the caller is on its way to the fallback either way."""
+        try:
+            status = self._post_lease(client, req.model_copy(update={"wait_s": 0.0}))
+        except (_Unreachable, BrokerError) as exc:
+            _log.debug("GPU broker still unanswered for request %s (%s); its TTL will expire it", req.request_id, exc)
+            return
+        if status.state in ("queued", "granted"):
+            self._release(client, status.lease_id, "cancelled", None, "the lease request went unanswered")
 
     def _acquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s
@@ -717,7 +778,7 @@ class BrokerCoordinator:
     ) -> None:
         httpx = _httpx()
         lost = [False]
-        interval = ttl_s / 3
+        interval = _beat_interval(ttl_s)
         with httpx.Client(transport=self._transport, timeout=self.request_timeout_s, **self._client_kwargs()) as client:
             while not stop.wait(interval):
                 try:
@@ -802,9 +863,10 @@ class BrokerCoordinator:
                 except Exception:  # noqa: BLE001 - a dead heartbeat must not skip the release or replace the result
                     _log.warning("GPU broker heartbeat for %s ended with an error", handle.lease_id, exc_info=True)
                 finally:
-                    await self._arelease(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
+                    await self._arelease_to_the_end(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
 
     async def _asend(self, call: Any, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_plaintext()
         try:
             return await call(*args, **kwargs)
         except self._transport_errors() as exc:
@@ -838,7 +900,25 @@ class BrokerCoordinator:
             if not isinstance(exc.__cause__, _httpx().TimeoutException):
                 raise
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
-            return await self._apost_lease(client, req)
+            try:
+                return await self._apost_lease(client, req)
+            except _Unreachable as again:
+                if isinstance(again.__cause__, _httpx().TimeoutException):
+                    with contextlib.suppress(Exception):
+                        await self._acancel_unanswered(client, req)
+                raise
+
+    async def _acancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
+        """:meth:`_cancel_unanswered`, async."""
+        try:
+            status = await self._apost_lease(client, req.model_copy(update={"wait_s": 0.0}))
+        except (_Unreachable, BrokerError) as exc:
+            _log.debug("GPU broker still unanswered for request %s (%s); its TTL will expire it", req.request_id, exc)
+            return
+        if status.state in ("queued", "granted"):
+            await self._arelease_to_the_end(
+                client, status.lease_id, "cancelled", None, "the lease request went unanswered"
+            )
 
     async def _aacquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s
@@ -865,7 +945,7 @@ class BrokerCoordinator:
         except BaseException as exc:  # see _acquire: never leave the request in the queue
             if status.state == "queued":
                 with contextlib.suppress(Exception):
-                    await asyncio.shield(self._arelease(client, status.lease_id, "cancelled", None, _gave_up(exc)))
+                    await self._arelease_to_the_end(client, status.lease_id, "cancelled", None, _gave_up(exc))
             raise
         return self._granted_or_raise(status)
 
@@ -896,7 +976,7 @@ class BrokerCoordinator:
 
     async def _aheartbeat_loop(self, client: Any, req: LeaseRequest, handle: GpuLease, ttl_s: float) -> None:
         lost = [False]
-        interval = ttl_s / 3
+        interval = _beat_interval(ttl_s)
         while True:
             await asyncio.sleep(interval)
             try:
@@ -905,6 +985,28 @@ class BrokerCoordinator:
                 _log.debug("GPU broker heartbeat for %s failed: %s", handle.lease_id, exc)
             except Exception:  # noqa: BLE001 - one odd reply must not end the heartbeat for the rest of the lease
                 _log.warning("GPU broker heartbeat for %s failed", handle.lease_id, exc_info=True)
+
+    async def _arelease_to_the_end(
+        self, client: Any, lease_id: str | None, outcome: ReleaseOutcome, peak_vram_mb: int | None, detail: str | None
+    ) -> None:
+        """:meth:`_arelease`, finished even if this task is cancelled again meanwhile, then that cancel re-raised.
+
+        A bare ``asyncio.shield`` is not enough: the caller's ``async with`` closes *client* as soon as the await
+        raises, which kills the shielded POST too, and an anyio cancel scope cancels every await until it exits. The
+        POST is bounded by ``request_timeout_s``.
+        """
+        release = asyncio.ensure_future(self._arelease(client, lease_id, outcome, peak_vram_mb, detail))
+        cancelled: asyncio.CancelledError | None = None
+        while not release.done():
+            try:
+                await asyncio.shield(release)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+            except Exception:  # noqa: BLE001 - the release is done; result() below raises it unless a cancel wins
+                break
+        if cancelled is not None:
+            raise cancelled
+        release.result()
 
     async def _arelease(
         self, client: Any, lease_id: str | None, outcome: ReleaseOutcome, peak_vram_mb: int | None, detail: str | None
