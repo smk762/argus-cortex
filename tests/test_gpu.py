@@ -30,18 +30,58 @@ def test_null_coordinator_grants_at_once() -> None:
         pass
 
 
-def test_lock_file_is_world_writable_despite_umask(tmp_path: Path) -> None:
-    """os.open's mode is umask-masked; without fchmod the next container UID cannot open the lock."""
+def test_lock_file_is_group_shared_and_never_world_writable(tmp_path: Path) -> None:
+    """#294: 0660 whatever the umask (os.open's mode is masked, so the next container UID in group argus could not
+    open it without the fchmod), and a file an older cortex made 0666 is narrowed, not left open to every user."""
     path = tmp_path / "locks" / "gpu.lock"
     previous = os.umask(0o077)
     try:
         with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=1, probe=lambda device: None).lease(
             caller="a", min_vram_mb=0
         ):
-            mode = path.stat().st_mode & 0o777
+            mode = path.stat().st_mode & 0o7777
     finally:
         os.umask(previous)
-    assert mode == 0o666
+    assert mode == gpu.LOCK_FILE_MODE == 0o660
+    path.chmod(0o666)
+    with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=1, probe=lambda device: None).lease(
+        caller="a", min_vram_mb=0
+    ):
+        assert path.stat().st_mode & 0o7777 == 0o660
+
+
+def test_the_lock_directory_is_root_argus_2770_made_by_tmpfiles() -> None:
+    """#294: the documented directory is outside /tmp, setgid, and shut to other users."""
+    assert gpu.LOCK_DIR == "/run/argus-gpu" and not gpu.LOCK_DIR.startswith("/tmp")
+    assert gpu.LOCK_DIR_MODE == 0o2770
+    assert gpu.TMPFILES_LINE == "d /run/argus-gpu 2770 root argus -"
+
+
+def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    assert gpu.default_lock_path() == os.path.join(gpu.tempfile.gettempdir(), "argus-gpu.lock")
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path))
+    assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
+
+
+def test_a_lock_directory_every_user_can_write_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The old /tmp/argus-gpu (1777) still works, but says how to move."""
+    shared = tmp_path / "open"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    coordinator = gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None)
+    with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
+        for _ in range(2):
+            with coordinator.lease(caller="a", min_vram_mb=0):
+                pass
+    warnings = [r for r in caplog.records if "writable by every local user" in r.getMessage()]
+    assert len(warnings) == 1 and gpu.TMPFILES_LINE in warnings[0].getMessage()
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="argus_cortex.gpu"), _lease(tmp_path).lease(caller="a", min_vram_mb=0):
+        pass
+    assert "writable by every local user" not in caplog.text
 
 
 def test_lock_path_symlink_is_refused_and_its_target_left_alone(tmp_path: Path) -> None:
@@ -319,3 +359,146 @@ def test_a_lease_won_after_its_loop_closed_is_given_back(tmp_path: Path) -> None
         assert _lock_is_free(lock)
     finally:
         gc.enable()
+
+
+def test_a_timed_out_waiter_names_the_holder_and_how_long(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#296: the timeout says who has the lock and for how long, in the log and in the exception."""
+    with (
+        _lease(tmp_path).lease(caller="lens-caption", min_vram_mb=0),
+        caplog.at_level("WARNING", logger="argus_cortex.gpu"),
+        pytest.raises(gpu.GpuLeaseTimeout) as caught,
+        _lease(tmp_path, timeout_s=0.05).lease(caller="curator-faces", min_vram_mb=0),
+    ):
+        pass
+    message = str(caught.value)
+    assert "lens-caption" in message and f"pid {os.getpid()}" in message and "s (since " in message
+    assert "curator-faces" in caplog.text and "held by lens-caption" in caplog.text
+
+
+def test_the_holder_record_is_cleared_when_the_lease_ends(tmp_path: Path) -> None:
+    lock = tmp_path / "locks" / "gpu.lock"
+    with _lease(tmp_path).lease(caller="lens-caption", min_vram_mb=0):
+        assert b'"caller":"lens-caption"' in lock.read_bytes()
+    assert lock.read_bytes() == b""
+
+
+@pytest.mark.parametrize(
+    "record",
+    [b"", b"not json", b"[1, 2]", b'{"caller": 7, "t": "soon"}', b'{"t": 1e999}', b"[" * 5000, b"\xff\xfe"],
+)
+def test_a_record_that_cannot_be_read_is_an_unknown_holder_never_a_crash(tmp_path: Path, record: bytes) -> None:
+    """A holder on an older cortex, another program, or a garbled file: the timeout still raises, naming nobody."""
+    import fcntl
+
+    lock = tmp_path / "locks" / "gpu.lock"
+    lock.parent.mkdir()
+    lock.write_bytes(record)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with (
+            pytest.raises(gpu.GpuLeaseTimeout, match="held by an (unknown holder|unnamed caller)"),
+            _lease(tmp_path, timeout_s=0.02).lease(caller="b", min_vram_mb=0),
+        ):
+            pass
+    finally:
+        os.close(fd)
+
+
+def test_a_holder_record_cannot_inject_lines_into_the_log(tmp_path: Path) -> None:
+    lock = tmp_path / "gpu.lock"
+    lock.write_text('{"caller": "x\\nFAKE ENTRY\\u001b[31m", "host": "h\\r", "pid": true, "t": 0}')
+    fd = os.open(lock, os.O_RDONLY)
+    try:
+        text = gpu.describe_holder(fd)
+    finally:
+        os.close(fd)
+    assert text.startswith("xFAKE ENTRY[31m (on h) for ") and "\n" not in text and "\x1b" not in text
+    assert "pid" not in text
+
+
+def test_a_lease_held_past_the_soft_cap_warns_once_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#296: the cap warns and lets the body see it; nothing is taken away."""
+    import time
+
+    coordinator = gpu.LeaseCoordinator(
+        lock_path=str(tmp_path / "gpu.lock"), timeout_s=1, probe=lambda device: None, max_hold_s=0.05
+    )
+    with (
+        caplog.at_level("WARNING", logger="argus_cortex.gpu"),
+        coordinator.lease(caller="batch", min_vram_mb=0) as lease,
+    ):
+        assert lease.max_hold_s == 0.05 and not lease.past_max_hold()
+        deadline = time.monotonic() + 3
+        while "past ARGUS_GPU_LEASE_MAX_HOLD_S" not in caplog.text and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert lease.past_max_hold() and lease.held_s > 0.05
+    assert caplog.text.count("past ARGUS_GPU_LEASE_MAX_HOLD_S") == 1 and "batch" in caplog.text
+
+
+def test_no_cap_means_no_timer_and_never_past_it(tmp_path: Path) -> None:
+    for cap in (None, 0, -1, float("inf"), float("nan")):
+        coordinator = gpu.LeaseCoordinator(
+            lock_path=str(tmp_path / "gpu.lock"), probe=lambda device: None, max_hold_s=cap
+        )
+        assert coordinator.max_hold_s is None
+        with coordinator.lease(caller="a", min_vram_mb=0) as lease:
+            assert not lease.past_max_hold() and lease.held_s >= 0
+        assert coordinator._start_hold_timer("a") is None
+
+
+def test_a_timer_does_not_outlive_its_lease(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    import time
+
+    coordinator = gpu.LeaseCoordinator(lock_path=str(tmp_path / "gpu.lock"), probe=lambda device: None, max_hold_s=0.1)
+    with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
+        with coordinator.lease(caller="quick", min_vram_mb=0):
+            pass
+        time.sleep(0.2)
+    assert "past ARGUS_GPU_LEASE_MAX_HOLD_S" not in caplog.text
+
+
+async def test_the_async_lease_records_its_holder_and_reports_its_hold(tmp_path: Path) -> None:
+    coordinator = gpu.LeaseCoordinator(
+        lock_path=str(tmp_path / "locks" / "gpu.lock"), timeout_s=1, probe=lambda device: None, max_hold_s=60
+    )
+    async with coordinator.alease(caller="async-caller", min_vram_mb=0) as lease:
+        assert lease.max_hold_s == 60 and lease.held_s >= 0 and not lease.past_max_hold()
+        with pytest.raises(gpu.GpuLeaseTimeout, match="held by async-caller"):
+            async with _lease(tmp_path, timeout_s=0.05).alease(caller="other", min_vram_mb=0):
+                pass
+
+
+def test_every_lease_handle_reports_its_hold() -> None:
+    """The broker's and the null coordinator's handles carry held_s too, with no cap."""
+    with gpu.NullCoordinator().lease(caller="a", min_vram_mb=0) as lease:
+        assert lease.held_s >= 0 and lease.max_hold_s is None and not lease.past_max_hold()
+
+
+def test_the_soft_cap_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARGUS_GPU_COORDINATOR", "lease")
+    monkeypatch.delenv("ARGUS_GPU_BROKER_URL", raising=False)
+    monkeypatch.setenv("ARGUS_GPU_LEASE_MAX_HOLD_S", "600")
+    assert gpu.coordinator_from_env().max_hold_s == 600
+    monkeypatch.setenv("ARGUS_GPU_LEASE_MAX_HOLD_S", "0")
+    assert gpu.coordinator_from_env().max_hold_s is None
+    monkeypatch.delenv("ARGUS_GPU_LEASE_MAX_HOLD_S")
+    assert gpu.coordinator_from_env().max_hold_s is None
+    lease = gpu.build_coordinator("broker", max_hold_s=30)  # no URL: the fallback lease keeps the cap
+    assert isinstance(lease, gpu.LeaseCoordinator) and lease.max_hold_s == 30
+
+
+def test_the_container_steps_print_the_gpu_lock_directory(capsys: pytest.CaptureFixture[str]) -> None:
+    """#294: `--container` says how to make the lock directory, next to the suite-file steps."""
+    from argus_cortex.settings.__main__ import main
+
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    assert gpu.TMPFILES_LINE in steps and "systemd-tmpfiles --create" in steps
+    assert (
+        "${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu" in steps
+        and "ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock" in steps
+    )
+    assert "1777" not in steps
