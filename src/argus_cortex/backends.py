@@ -31,6 +31,7 @@ from enum import StrEnum
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
+from argus_cortex import tracing
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
@@ -195,6 +196,10 @@ def _checked_target(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+# Providers whose default URL is a third party's hosted API: calls to them still get a span, but no traceparent.
+_HOSTED_PROVIDERS = frozenset({RemoteProvider.HF_INFERENCE, RemoteProvider.NVIDIA_NIM, RemoteProvider.REPLICATE})
+
+
 class RemoteBackend(Backend):
     """Base for backends that call a hosted HTTP endpoint.
 
@@ -329,8 +334,10 @@ class RemoteBackend(Backend):
         So callers catch one error type whether the endpoint was unreachable,
         returned a bad status, or sent a non-JSON body.
         """
+        method, _, path = label.partition(" ")
         try:
-            return with_retries(call, attempts=attempts, retry_on=self._transient_errors(idempotent))
+            with tracing.transport_span(method, path):
+                return with_retries(call, attempts=attempts, retry_on=self._transient_errors(idempotent))
         except self._wrap_errors() as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             detail = f"HTTP {status}" if isinstance(status, int) else str(exc)  # httpx's status text names the URL
@@ -346,13 +353,21 @@ class RemoteBackend(Backend):
         if target is None and not self.base_url:
             raise BackendError("remote backend has no base_url")
         client = self._client()
+        trace_headers = tracing.note_request(target or self.base_url)
+        if trace_headers and self.provider not in _HOSTED_PROVIDERS:  # a hosted API gets no suite trace context
+            kwargs["headers"] = {**kwargs.get("headers", {}), **trace_headers}
         if target is None or target == self.base_url:
-            return getattr(client, method.lower())(path, **kwargs)
-        request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)
-        if self.base_url is None or _origin(target) != _origin(self.base_url):
-            for name in _CREDENTIAL_HEADERS:
-                request.headers.pop(name, None)
-        return client.send(request)
+            resp = getattr(client, method.lower())(path, **kwargs)
+        else:
+            request = client.build_request(method, f"{target}/{path.lstrip('/')}", **kwargs)
+            if self.base_url is None or _origin(target) != _origin(self.base_url):
+                for name in _CREDENTIAL_HEADERS:
+                    request.headers.pop(name, None)
+            resp = client.send(request)
+        status = getattr(resp, "status_code", None)
+        if isinstance(status, int):
+            tracing.note_response(status)
+        return resp
 
     def post_json(
         self, path: str, payload: dict, *, attempts: int = 3, idempotent: bool = False, base_url: str | None = None

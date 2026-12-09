@@ -43,6 +43,7 @@ source_modules =
     argus_cortex.suite_links
     argus_cortex.taxonomy
     argus_cortex.timestamps
+    argus_cortex.tracing
     argus_cortex.wire
     argus_cortex.xmp
 forbidden_modules =

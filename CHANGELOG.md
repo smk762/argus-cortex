@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 
 ### Added
+- `tracing` (experimental, the #241 spike): OpenTelemetry spans for `RemoteBackend` calls and GPU leases, and
+  `model_call()` for a stage's own GenAI attributes and token counts. `setup(service)` exports over OTLP/HTTP to the
+  endpoint in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` (read through `settings`); unset,
+  nothing is traced. With tracing on, `gpu.coordinator_from_env()` returns a `TracedCoordinator` (the coordinator it
+  would have returned is its `inner`). Spans carry metadata only: no full URL, body, prompt or subject name.
+  `traceparent` goes only to servers the suite runs, never to a hosted provider. New `[otel]` extra.
 - **Import contracts** (ai-code-auditor#57). `.importlinter` forbids cortex from importing an argus
   service package (`no-sibling-argus-packages`: a library imports no service) and keeps
   `argus_cortex.server` off the library modules (`entrypoints-on-top`). `make imports` runs them.
