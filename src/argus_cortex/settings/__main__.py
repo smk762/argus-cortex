@@ -142,6 +142,39 @@ Check before starting a container: python -m argus_cortex.settings --as <uid>:{g
 """
 
 
+GPU_LOCK_STEPS = """
+The host GPU lease (ARGUS_GPU_COORDINATOR=lease, or a broker's fallback) shares one lock file between every GPU
+service on the host. Its directory is {lock_dir}: root, group {group}, mode {dir_mode:o} (setgid, so the lock file
+gets group {group}; cortex makes it {file_mode:o}). /run is emptied at boot, so a tmpfiles.d line makes it:
+
+  echo '{tmpfiles_line}' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
+  sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
+
+In each GPU service's compose file, mount it at the same path (group_add above covers the group):
+
+    volumes:
+      - ${{ARGUS_GPU_LOCK_DIR:-{lock_dir}}}:{lock_dir}
+    environment:
+      - ARGUS_GPU_LEASE_PATH={lock_dir}/{lock_name}
+
+Moving from /tmp/argus-gpu: stop the GPU services, set up {lock_dir}, change each compose file (or ARGUS_GPU_LOCK_DIR
+in its .env), start them again, then remove /tmp/argus-gpu and any tmpfiles.d line that made it.
+"""
+
+
+def _gpu_lock_steps() -> str:
+    from argus_cortex import gpu  # noqa: PLC0415 - only this command needs it
+
+    return GPU_LOCK_STEPS.format(
+        lock_dir=gpu.LOCK_DIR,
+        lock_name=gpu.LOCK_NAME,
+        group=SUITE_GROUP,
+        dir_mode=gpu.LOCK_DIR_MODE,
+        file_mode=gpu.LOCK_FILE_MODE,
+        tmpfiles_line=gpu.TMPFILES_LINE,
+    )
+
+
 def _container() -> int:
     candidates = [c for c in suite_file_candidates() if str(c) != SYSTEM_SUITE_FILE]
     mine = candidates[0] if candidates else Path("~/.config/argus/suite.env")
@@ -156,6 +189,7 @@ def _container() -> int:
         ),
         end="",
     )
+    print(_gpu_lock_steps(), end="")
     return 0
 
 

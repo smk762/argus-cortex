@@ -20,7 +20,7 @@ and an Ollama-backed SingGuard) takes the same lease.
   and evicts idle models to make room. Behind ``[remote]``; when the broker cannot
   be reached it falls back to another coordinator rather than failing.
 * :func:`coordinator_from_env`: ``ARGUS_GPU_COORDINATOR`` (``none``/``lease``/``broker``),
-  ``ARGUS_GPU_LEASE_PATH``, ``ARGUS_GPU_LEASE_TIMEOUT_S``, ``ARGUS_GPU_DEVICE``.
+  ``ARGUS_GPU_LEASE_PATH``, ``ARGUS_GPU_LEASE_TIMEOUT_S``, ``ARGUS_GPU_LEASE_MAX_HOLD_S``, ``ARGUS_GPU_DEVICE``.
   The names are host-wide, not per stage: every process must agree on them.
   One lock serialises every argus GPU job on the host; ``ARGUS_GPU_DEVICE``
   only selects which card NVML probes. ``broker`` adds ``ARGUS_GPU_BROKER_URL``,
@@ -39,19 +39,38 @@ still allocate between the check and the job. Each stage owns its footprint
 estimates (``min_vram_mb``); a probe that cannot run (no driver, no NVML, a CPU
 host) lets the lease through rather than blocking forever.
 
-Containers have their own ``/tmp``: the lock only coordinates processes that see
-the same file, so point ``ARGUS_GPU_LEASE_PATH`` at a volume every GPU service
-mounts. ``flock`` works across containers on one host kernel. NVML is behind the
-``[gpu]`` extra (``nvidia-ml-py``) and imported only when probed.
+Where the lock lives (ADR-0014): the lock only coordinates processes that see the
+same file, and anyone who can open it can hold it. So it lives in :data:`LOCK_DIR`
+(``/run/argus-gpu``), ``root:argus`` (gid 8120) mode ``2770``, made at boot by the
+tmpfiles.d line :data:`TMPFILES_LINE`. Each GPU container mounts that directory at the
+same path and joins the group (``group_add: ["8120"]``); setgid gives the lock file
+group ``argus``, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
+world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
+exists and ``<tempdir>/argus-gpu.lock`` otherwise; ``ARGUS_GPU_LEASE_PATH`` overrides
+both. A lock directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``)
+still works, with one warning per coordinator. ``flock`` works across containers on
+one host kernel. NVML is behind the ``[gpu]`` extra (``nvidia-ml-py``) and imported
+only when probed.
+
+How long a holder keeps it (ADR-0014): ``flock`` has no expiry and no stealing, so the
+lease observes instead. The holder writes who it is into the lock file (caller, pid,
+hostname, since when: never a secret) and clears it before letting go; a waiter that
+times out reads it and names the holder and how long it has held the lock, in its log
+and in the :class:`GpuLeaseTimeout`. ``ARGUS_GPU_LEASE_MAX_HOLD_S`` (unset or ``0``: no
+cap) is a soft cap: past it the holder logs one warning, and ``GpuLease.held_s`` and
+``GpuLease.past_max_hold()`` let a batch caller stop at a safe boundary. Nothing is
+killed or taken away.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
 import os
+import socket
 import stat
 import tempfile
 import threading
@@ -67,6 +86,7 @@ from argus_cortex.gpu_lease import (
     NullCoordinator,
 )
 from argus_cortex.gpu_lease import GpuLeaseRefused as GpuLeaseRefused  # re-exported: argus_cortex.gpu.GpuLeaseRefused
+from argus_cortex.timestamps import utc_now_iso
 
 _log = logging.getLogger(__name__)
 
@@ -186,9 +206,75 @@ def free_vram_mb(device: int = 0) -> int | None:
     return max(0, int(info.free) // (1024 * 1024))
 
 
+LOCK_DIR = "/run/argus-gpu"
+"""The host's lock directory, mounted at the same path in every GPU container (ADR-0014)."""
+LOCK_DIR_MODE = 0o2770
+""":data:`LOCK_DIR`'s mode: ``root:argus``, setgid so the lock file inherits group ``argus``, nothing for others."""
+LOCK_FILE_MODE = 0o660
+"""The lock file's mode: its owner and group ``argus`` may open it, other users may not."""
+LOCK_NAME = "argus-gpu.lock"
+TMPFILES_LINE = f"d {LOCK_DIR} {LOCK_DIR_MODE:o} root {settings.SUITE_GROUP} -"
+"""The ``/etc/tmpfiles.d/argus-gpu.conf`` line that makes :data:`LOCK_DIR` at every boot (``/run`` is a tmpfs)."""
+
+_UNKNOWN_HOLDER = "an unknown holder"
+_HOLDER_MAX_BYTES = 1024
+_HOLDER_FIELD_MAX = 64
+
+
 def default_lock_path() -> str:
-    """``<tempdir>/argus-gpu.lock``: shared only by processes that share that directory."""
-    return os.path.join(tempfile.gettempdir(), "argus-gpu.lock")
+    """``/run/argus-gpu/argus-gpu.lock`` when :data:`LOCK_DIR` exists, else ``<tempdir>/argus-gpu.lock``.
+
+    The fallback is shared only by processes that share that temp directory, and every local user can write there.
+    """
+    if os.path.isdir(LOCK_DIR):
+        return os.path.join(LOCK_DIR, LOCK_NAME)
+    return os.path.join(tempfile.gettempdir(), LOCK_NAME)
+
+
+def _clean(value: object) -> str | None:
+    """A holder-record string fit for a log line: printable and short (anyone in the group can write the file)."""
+    if not isinstance(value, str):
+        return None
+    return "".join(ch for ch in value if ch.isprintable())[:_HOLDER_FIELD_MAX] or None
+
+
+def _holder_record(caller: str) -> bytes:
+    """What the holder writes into the lock file: who, and since when. Never a secret."""
+    record = {
+        "caller": caller[:_HOLDER_FIELD_MAX],  # short, so the record always fits what a waiter reads
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "since": utc_now_iso(),
+        "t": time.time(),
+    }
+    return json.dumps(record, separators=(",", ":")).encode()
+
+
+def describe_holder(fd: int) -> str:
+    """Who holds the lock file open on *fd*, and for how long, from the holder's record.
+
+    ``"an unknown holder"`` when there is no record or it can't be read: a holder on an older cortex, another
+    program, or a write in progress. Never raises: it only ever adds detail to a timeout.
+    """
+    try:
+        record = json.loads(os.pread(fd, _HOLDER_MAX_BYTES, 0))
+    except (OSError, ValueError, RecursionError):
+        return _UNKNOWN_HOLDER
+    if not isinstance(record, dict):
+        return _UNKNOWN_HOLDER
+    pid, host, started = record.get("pid"), _clean(record.get("host")), record.get("t")
+    where = []
+    if isinstance(pid, int) and not isinstance(pid, bool):
+        where.append(f"pid {pid}")
+    if host:
+        where.append(f"on {host}")
+    text = (_clean(record.get("caller")) or "an unnamed caller") + (f" ({' '.join(where)})" if where else "")
+    if isinstance(started, (int, float)) and not isinstance(started, bool) and math.isfinite(started):
+        text += f" for {max(0.0, time.time() - started):.0f}s"
+        since = _clean(record.get("since"))
+        if since:
+            text += f" (since {since})"
+    return text
 
 
 class LeaseCoordinator:
@@ -210,6 +296,7 @@ class LeaseCoordinator:
         poll_s: float = DEFAULT_POLL_S,
         device: int = 0,
         probe: Callable[[int], int | None] = free_vram_mb,
+        max_hold_s: float | None = None,
     ) -> None:
         if not math.isfinite(timeout_s):
             raise ValueError("timeout_s must be a finite number")
@@ -220,6 +307,10 @@ class LeaseCoordinator:
         self.poll_s = max(_MIN_POLL_S, poll_s)  # 0 would busy-spin flock and the VRAM probe; < 0 makes sleep() raise
         self.device = device
         self.probe = probe
+        # 0, negative or not finite: no cap.
+        capped = max_hold_s is not None and math.isfinite(max_hold_s) and max_hold_s > 0
+        self.max_hold_s = max_hold_s if capped else None
+        self._warned_open_dir = False
 
     def alease(self, *, caller: str, min_vram_mb: int, **_: object) -> contextlib.AbstractAsyncContextManager[GpuLease]:
         return _sync_lease_in_thread(self.lease(caller=caller, min_vram_mb=min_vram_mb))
@@ -235,12 +326,13 @@ class LeaseCoordinator:
         directory = os.path.dirname(self.lock_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        # The lock lives in a directory several UIDs can write to, so never
-        # follow a symlink planted at the lock path (the fchmod below would make
-        # its target world-writable), and only touch a regular file we own.
+            self._warn_if_open(directory)
+        # Several UIDs can write the lock directory, so never follow a symlink
+        # planted at the lock path (the fchmod below would change its target's
+        # mode), and only touch a regular file we own.
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            fd = os.open(self.lock_path, flags, 0o666)
+            fd = os.open(self.lock_path, flags, LOCK_FILE_MODE)
         except OSError as exc:
             if os.path.islink(self.lock_path):
                 raise RuntimeError(f"GPU lock path {self.lock_path} is a symlink; refusing to follow it") from exc
@@ -249,31 +341,100 @@ class LeaseCoordinator:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
                 raise RuntimeError(f"GPU lock path {self.lock_path} is not a regular file")
-            # 0o666: services in different containers may run as different users.
-            # os.open's mode is masked by umask, so chmod the fd or the file is
-            # 0644/0600 and the next UID cannot open it. Only the owner may chmod.
+            # 0o660, never 0o666: services in different containers run as
+            # different users but share group argus, which the setgid LOCK_DIR
+            # gives the file. os.open's mode is masked by umask, so chmod the fd or
+            # the file is 0640/0600 and the next UID cannot open it; this also
+            # narrows a file an older cortex made 0666. Only the owner may chmod.
             if st.st_uid == os.geteuid():
                 with contextlib.suppress(OSError):
-                    os.fchmod(fd, 0o666)
+                    os.fchmod(fd, LOCK_FILE_MODE)
             while True:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
+                        holder = describe_holder(fd)
+                        _log.warning(
+                            "gpu lease for %s not acquired within %gs (%s): held by %s",
+                            caller,
+                            self.timeout_s,
+                            self.lock_path,
+                            holder,
+                        )
                         raise GpuLeaseTimeout(
-                            f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path})"
+                            f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}); held by {holder}"
                         ) from None
                     self._nap(deadline)
+            locked_at = time.monotonic()
+            self._write_holder(fd, caller)
+            timer = self._start_hold_timer(caller)
             try:
                 self._wait_for_room(caller, min_vram_mb, deadline)
                 _log.debug("gpu lease acquired by %s (min %d MB, %s)", caller, min_vram_mb, self.lock_path)
-                yield GpuLease()
+                yield GpuLease(acquired_at=locked_at, max_hold_s=self.max_hold_s)
             finally:
+                if timer is not None:
+                    timer.cancel()
+                with contextlib.suppress(OSError):
+                    os.ftruncate(fd, 0)  # cleared before the unlock, so no waiter reads a holder that has left
                 with contextlib.suppress(OSError):
                     fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
+
+    def _warn_if_open(self, directory: str) -> None:
+        """Warn once per coordinator when every local user can write the lock directory (the old ``1777`` one)."""
+        if self._warned_open_dir:
+            return
+        try:
+            mode = os.stat(directory).st_mode
+        except OSError:
+            return
+        if mode & stat.S_IWOTH:
+            self._warned_open_dir = True
+            _log.warning(
+                "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
+                "use %s instead (tmpfiles.d: %s; ADR-0014)",
+                directory,
+                LOCK_DIR,
+                TMPFILES_LINE,
+            )
+
+    def _write_holder(self, fd: int, caller: str) -> None:
+        """Record who holds the lock, for a waiter that times out. Write, then trim: no reader sees it empty."""
+        record = _holder_record(caller)
+        try:
+            os.pwrite(fd, record, 0)
+            os.ftruncate(fd, len(record))
+        except OSError:
+            _log.debug("could not record the GPU lease holder in %s", self.lock_path, exc_info=True)
+
+    def _start_hold_timer(self, caller: str) -> threading.Timer | None:
+        """A timer that logs once if the lease is still held past :attr:`max_hold_s`; cancelled on release.
+
+        A timer, not a check made when the caller touches its :class:`GpuLease`: the holder a cap is for (a hung model
+        call, a deadlocked worker) is the one that never calls back into the lease, so only another thread sees it.
+        """
+        if self.max_hold_s is None:
+            return None
+        cap, path = self.max_hold_s, self.lock_path
+
+        def _warn() -> None:
+            _log.warning(
+                "gpu lease held by %s past ARGUS_GPU_LEASE_MAX_HOLD_S (%gs, %s); every other argus GPU job on the "
+                "host waits for it",
+                caller,
+                cap,
+                path,
+            )
+
+        timer = threading.Timer(cap, _warn)
+        timer.daemon = True
+        timer.name = "gpu-lease-max-hold"
+        timer.start()
+        return timer
 
     def _wait_for_room(self, caller: str, min_vram_mb: int, deadline: float) -> None:
         if min_vram_mb <= 0:
@@ -299,6 +460,7 @@ def build_coordinator(
     lock_path: str | None = None,
     timeout_s: float | None = None,
     device: int = 0,
+    max_hold_s: float | None = None,
     broker_url: str | None = None,
     broker_token: str | None = None,
     tenant: str | None = None,
@@ -320,13 +482,16 @@ def build_coordinator(
             lock_path=lock_path,
             timeout_s=DEFAULT_TIMEOUT_S if timeout_s is None else timeout_s,
             device=device,
+            max_hold_s=max_hold_s,
         )
     if key == "broker":
         fallback_key = (fallback or "lease").strip().lower()
         if fallback_key not in ("none", "lease"):
             _log.warning("GPU broker fallback %r is not 'lease' or 'none'; using 'lease'", fallback)
             fallback_key = "lease"
-        local = build_coordinator(fallback_key, lock_path=lock_path, timeout_s=timeout_s, device=device)
+        local = build_coordinator(
+            fallback_key, lock_path=lock_path, timeout_s=timeout_s, device=device, max_hold_s=max_hold_s
+        )
         if not broker_url:
             _log.warning("ARGUS_GPU_COORDINATOR=broker but no broker URL is set; using the %r coordinator", local.name)
             return local
@@ -413,6 +578,7 @@ def coordinator_from_env() -> GpuCoordinator:
             lock_path=settings.get("ARGUS_GPU_LEASE_PATH"),
             timeout_s=_env_number("ARGUS_GPU_LEASE_TIMEOUT_S", float),
             device=0 if device is None else int(device),
+            max_hold_s=_env_number("ARGUS_GPU_LEASE_MAX_HOLD_S", float),
             broker_url=broker_url,
             broker_token=settings.get("ARGUS_GPU_BROKER_TOKEN"),
             tenant=settings.get("ARGUS_GPU_TENANT"),

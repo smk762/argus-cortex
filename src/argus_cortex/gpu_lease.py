@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
@@ -58,6 +59,10 @@ class GpuLease:
       real footprint.
     * :meth:`report_progress`: how far the work has got, for the broker's dashboard.
       Sent with the next heartbeat; the broker shows it and decides nothing on it.
+    * :attr:`held_s`: seconds since the lease was granted (for the host lease, since
+      the lock was taken). :meth:`past_max_hold`: past ``max_hold_s``, the host lease's
+      soft cap (``ARGUS_GPU_LEASE_MAX_HOLD_S``; ``None``, the default, is no cap), so
+      batch work can stop at its next safe boundary. Nothing enforces it (ADR-0014).
     """
 
     via: Literal["local", "broker", "fallback"] = "local"
@@ -68,7 +73,18 @@ class GpuLease:
     peak_vram_mb: int | None = None
     progress: float | None = None
     stage: str | None = None
+    max_hold_s: float | None = None
+    acquired_at: float = field(default_factory=time.monotonic, repr=False, compare=False)  # time.monotonic()
     _yield: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
+
+    @property
+    def held_s(self) -> float:
+        """Seconds since the lease was granted."""
+        return max(0.0, time.monotonic() - self.acquired_at)
+
+    def past_max_hold(self) -> bool:
+        """Held longer than ``max_hold_s``; always false without a cap."""
+        return self.max_hold_s is not None and self.held_s > self.max_hold_s
 
     def should_yield(self) -> bool:
         return self._yield.is_set()

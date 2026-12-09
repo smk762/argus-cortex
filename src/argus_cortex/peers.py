@@ -25,6 +25,12 @@ given, then ``ARGUS_<PEER>_URL``, then *default*.
   ``ARGUS_GPU_BROKER_TOKEN``, and httpx (``[remote]``). See :func:`resolve_peer`; on an event loop use
   :func:`apeer_url` / :func:`aresolve_peer`.
 
+* **A peer's service token** comes from the same order: ``peer_token("lens", "LENS_API_TOKEN")`` reads the caller's
+  own names, then the suite-wide ``ARGUS_<PEER>_API_TOKEN`` (:func:`peer_token_env`), the variable the peer's server
+  checks with :func:`argus_cortex.server.api_token` (ADR-0012). :func:`peer_auth_headers` turns it into an
+  ``Authorization`` header, and sends nothing over plain ``http://`` to a host that is neither loopback nor in
+  ``ARGUS_PLAIN_HTTP_KEY_HOSTS``. Neither ever logs the value.
+
 Standard library only without discovery. The clients take the URL as an argument, as before; this module only
 finds it.
 """
@@ -51,7 +57,10 @@ __all__ = [
     "PeerRefused",
     "apeer_url",
     "aresolve_peer",
+    "peer_auth_headers",
     "peer_env",
+    "peer_token",
+    "peer_token_env",
     "peer_url",
     "resolve_peer",
 ]
@@ -320,3 +329,53 @@ async def apeer_url(name: str, *env: str, default: str | None = None, discover: 
     """:func:`aresolve_peer`'s URL, or ``None`` when the peer is not configured."""
     peer = await aresolve_peer(name, *env, default=default, discover=discover)
     return peer.url if peer else None
+
+
+# ── the token a caller sends a peer (ADR-0012) ───────────────────────────────────────────────────────────────────
+
+
+def peer_token_env(name: str) -> str:
+    """The suite-wide service-token variable for peer *name*: ``lens`` → ``ARGUS_LENS_API_TOKEN``.
+
+    The peer's server checks it (:func:`argus_cortex.server.api_token`) and its callers send it (:func:`peer_token`),
+    so one line in the suite file configures both ends. It is ``service_env(name, "API_TOKEN")`` too: the peer's own
+    variable, named as ADR-0010 names one.
+    """
+    return peer_env(name).removesuffix("_URL") + "_API_TOKEN"
+
+
+def peer_token(name: str, *env: str) -> str | None:
+    """The token to send peer *name*: each variable in *env* (the caller's own or legacy names, e.g.
+    ``ARGUS_MINT_LENS_TOKEN``, ``LENS_API_TOKEN``), then ``ARGUS_<PEER>_API_TOKEN``; ``None`` when none is set.
+
+    Each is read through :mod:`argus_cortex.settings` (environment, then the suite file); blank is unset and falls
+    through. The value is never logged: only the variable it came from, at debug level.
+    """
+    for var in (*env, peer_token_env(name)):
+        if value := settings.get(var):
+            _log.debug("peer %s: token from %s", name, var)
+            return value
+    return None
+
+
+def peer_auth_headers(name: str, url: str, *env: str) -> dict[str, str]:
+    """``{"Authorization": "Bearer <token>"}`` for a call to peer *name* at *url*, or ``{}``.
+
+    Empty when :func:`peer_token` finds no token, and when *url* is plain ``http://`` to a host that is neither
+    loopback nor in ``ARGUS_PLAIN_HTTP_KEY_HOSTS``: the token would cross the network in cleartext, so it is kept back
+    with a warning naming the host and that variable (once per peer and host), never the token. The peer then answers
+    ``401`` or ``503``, which names the problem. ``RemoteBackend`` and the broker client follow the same rule.
+    """
+    token = peer_token(name, *env)
+    if not token:
+        return {}
+    if plaintext := plaintext_credential_host(url):
+        _say_once(
+            ("token-plaintext", f"{name}@{plaintext}"),
+            "peer %s: not sending its token to %s over plain http; use https, or add the host to %s",
+            name,
+            plaintext,
+            PLAIN_HTTP_KEY_HOSTS_VAR,
+        )
+        return {}
+    return {"Authorization": f"Bearer {token}"}
