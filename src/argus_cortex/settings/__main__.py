@@ -22,6 +22,7 @@ from argus_cortex.settings import (
     SYSTEM_SUITE_FILE,
     SettingsRefused,
     _check_owner_only,
+    _other_entries,
     read_suite_file,
     source,
     suite_file,
@@ -88,6 +89,8 @@ def _show() -> int:
         print(f"suite file: {path}\n  NOT READ: {reason}", file=sys.stderr)
         return 1
     print(f"suite file: {path}")
+    if path.parent == Path(SYSTEM_SUITE_FILE).parent:  # the directory containers mount
+        _say_neighbours(path)
     names = sorted(name for name, value in values.items() if value.strip())
     if not names:
         print("  sets nothing")
@@ -126,7 +129,10 @@ rotated token would not reach the container; and because a host with no suite fi
 creates an empty directory). `group_add` is harmless for an image that runs as root.
 
 Keep only {system_name} in {system_dir}: every container that mounts it can read every file there, so put any
-other secret, backup or per-service file somewhere else.
+other secret, backup or per-service file somewhere else. Every argus container reads every value in
+{system_name}, so put in it only values every argus container may hold (an HF token: a fine-grained read-only
+one); a secret only one service needs goes in that service's own environment or secret. A service logs a
+warning naming anything else it finds in {system_dir} (ADR-0013).
 
 Not this: bind-mounting your own mode-600 file. A non-root image cannot open it, and a root image refuses it
 because it belongs to another user. Rootless Docker and user-namespace remapping show a root-owned file as
@@ -215,7 +221,7 @@ def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> s
 def _say_neighbours(path: Path) -> None:
     """Warn about other files beside the suite file: a container mounts the directory, so it can read them all."""
     try:
-        others = sorted(p.name for p in path.parent.iterdir() if p.name != path.name)
+        others = _other_entries(path)
     except OSError:
         return
     if others:

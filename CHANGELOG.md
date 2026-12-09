@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/etc/argus` holds only `suite.env`, and `suite.env` only what every argus container may read**
+  ([ADR-0013](docs/adr/0013-etc-argus-holds-only-what-every-argus-container-may-read.md), #297, #308). Every
+  container that mounts the directory can read every file in it and every value in the suite file, `HF_TOKEN`
+  included: use a fine-grained, read-only HF token, and keep a secret one service needs in that service's own
+  environment. No compose change. `settings` now logs one warning per process, the first time it reads
+  `/etc/argus/suite.env`, naming every other entry in that directory (hidden and temporary files included) by name
+  only; a directory it cannot list is skipped and the file is still read. `python -m argus_cortex.settings
+  --container` states the rule, and the default report names other entries beside the system file as `--as` does.
 - **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `2770`, and the lock file is `0660`** (#294,
   [ADR-0014](docs/adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md)). The lease opened it `0666`
   so any local user could hold the lock (a host-wide GPU stall) or replace it; it now makes it `0660` (narrowing a
