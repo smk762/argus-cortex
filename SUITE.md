@@ -23,7 +23,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-realms** | UI (static) + server | 8110 | Demo sites for atlas: styled real-world maps, and a tick-based territory game on those maps. |
 | **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI, and records every attempt. |
 | **argus-survey** | service | 8107 | Survey-grade point-cloud deliverables for land surveyors, with explicit datum operations and a recorded job. |
-| **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. |
+| **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
 | **argus-mask** | service | 8109 | A talking face in the browser, driven by audio or text, with consent-checked faces and voices. |
 | **argus-puppet** | service | 8220 | Body pose for LoRA sets: keypoints, pose diversity, pose copying, and ControlNet pose images. |
 | **argus-iris** | service | 8120 (agent 9110) | GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
@@ -98,7 +98,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Text from speech | **echo** whisper `POST /transcribe` | Bundle an ASR model in your service. |
 | A face that speaks | **mask** `POST /speak` | Drive a face's animation yourself. |
 | A talking splat head from a portrait | **mask** guided builder `/guided.html` | Call LAM from another service. |
-| On-chain provenance, IPFS, game-asset cards, reviewed teasers | **mint** `argus-mint serve` | Send free text to a model. |
+| On-chain provenance, IPFS, game-asset cards, reviewed teasers (posed from a puppet pose) | **mint** `argus-mint serve` | Send free text to a model. |
 | Homelab briefings, spoken status updates, which services are down | **scout** (send it a status event) | Act on a recommendation without a person. |
 | Run the whole stack locally | **studio** `compose.yaml` | |
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
