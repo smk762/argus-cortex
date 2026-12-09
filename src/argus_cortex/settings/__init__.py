@@ -20,7 +20,9 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
   and mode 640. Mount the *directory* ``/etc/argus`` read-only and give the service ``group_add: ["8120"]``. That
   one file works for an image that runs as root, for one that does not, and for a host user in the group, and no
   other local user can read it. A bind mount of your own mode-600 file works for neither kind of image. Every
-  container that mounts ``/etc/argus`` sees every file in it, so keep only ``suite.env`` there.
+  container that mounts ``/etc/argus`` sees every file in it, so keep only ``suite.env`` there, and put in it only
+  values every argus container may hold (ADR-0013). The first time a process reads ``/etc/argus/suite.env`` it
+  lists that directory once and logs a warning naming anything else there, by name only.
   ``python -m argus_cortex.settings --container`` prints the steps; ``--as UID:GID`` checks a file against a
   container's user before you start it, and names any other file beside it.
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
@@ -246,6 +248,8 @@ _lock = threading.Lock()
 _cache: tuple[tuple[object, ...], Mapping[str, str]] | None = None
 _NO_SETTINGS: Mapping[str, str] = types.MappingProxyType({})
 _warned: set[tuple[str, str]] = set()
+_scanned: set[str] = set()
+_MAX_NAMED = 20
 
 
 def _warn_once(path: Path, message: str) -> None:
@@ -253,6 +257,49 @@ def _warn_once(path: Path, message: str) -> None:
     if key not in _warned:
         _warned.add(key)
         _log.warning("suite settings file %s: %s", path, message)
+
+
+def _other_entries(path: Path) -> list[str]:
+    """The names of the entries beside *path* in its directory, sorted; raises ``OSError`` if it cannot be listed.
+
+    Everything counts, hidden files and directories included: an editor's swap file, a backup or an interrupted
+    atomic write's temporary file holds a full copy of the secrets, and a container that mounts the directory can
+    read it as easily as the suite file. A name that is not printable is shown escaped, so it cannot forge a log line.
+    """
+    with os.scandir(path.parent) as entries:
+        names = [entry.name for entry in entries if entry.name != path.name]
+    return sorted(name if name.isprintable() else ascii(name) for name in names)
+
+
+def _warn_about_neighbours(path: Path) -> None:
+    """Once per process and path: warn if the mounted directory holds anything besides the suite file (ADR-0013).
+
+    Only for the file in the system directory, the one containers mount; a host user's own directory is mounted
+    nowhere. Names only, never content. Never raises: a directory that cannot be listed is a debug line.
+    """
+    if path.parent != Path(SYSTEM_SUITE_FILE).parent:
+        return
+    with _lock:
+        if str(path) in _scanned:
+            return
+        _scanned.add(str(path))
+    try:
+        others = _other_entries(path)
+    except OSError as exc:
+        _log.debug("suite settings directory %s: not listed (%s)", path.parent, type(exc).__name__)
+        return
+    if not others:
+        return
+    shown = ", ".join(others[:_MAX_NAMED])
+    if len(others) > _MAX_NAMED:
+        shown += f" and {len(others) - _MAX_NAMED} more"
+    _log.warning(
+        "suite settings directory %s also holds %s: every container that mounts it can read them; keep only %s there "
+        "(ADR-0013)",
+        path.parent,
+        shown,
+        path.name,
+    )
 
 
 def suite_settings() -> Mapping[str, str]:
@@ -288,6 +335,8 @@ def suite_settings() -> Mapping[str, str]:
             _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
         except OSError as exc:
             _warn_once(path, f"not read ({type(exc).__name__})")
+        else:
+            _warn_about_neighbours(path)
         with _lock:
             _cache = (key, values)
         return values

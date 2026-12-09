@@ -346,7 +346,9 @@ def test_the_container_steps_and_the_as_check_warn_about_other_files_in_the_moun
 ) -> None:
     """Containers mount the directory, so a secret placed beside the suite file is readable by every one of them."""
     assert main(["--container"]) == 0
-    assert "Keep only suite.env in /etc/argus" in capsys.readouterr().out
+    steps = capsys.readouterr().out
+    assert "Keep only suite.env in /etc/argus" in steps
+    assert "only values every argus container may hold" in steps and "ADR-0013" in steps
     assert main(["--as", str(os.geteuid())]) == 0
     assert "also in" not in capsys.readouterr().err
     (suite.parent / "backup.env").write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
@@ -472,3 +474,100 @@ def test_a_refused_file_is_not_replaced_by_a_later_candidate(tmp_path: Path, mon
     assert settings.suite_settings() == {} and settings.get("ARGUS_T_WHERE") is None
     user.chmod(0o600)
     assert settings.get("ARGUS_T_WHERE") == "user"
+
+
+@pytest.fixture
+def mounted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A suite file in a stand-in for the system directory ``/etc/argus``, the one containers mount."""
+    path = tmp_path / "etc-argus" / "suite.env"
+    path.parent.mkdir()
+    path.write_text(f"ARGUS_T_MOUNTED={SECRET}\n", encoding="utf-8")
+    path.chmod(0o600)
+    monkeypatch.setattr(settings, "SYSTEM_SUITE_FILE", str(path))
+    monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
+    return path
+
+
+def _neighbour_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [m for m in caplog.messages if "also holds" in m]
+
+
+@posix_only
+def test_another_entry_in_the_mounted_directory_is_warned_about_once_by_name_never_by_content(
+    mounted: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-0013: every container that mounts the directory can read whatever sits beside the suite file."""
+    (mounted.parent / "admin.env").write_text("ARGUS_T_OTHER=other-value-never-printed\n", encoding="utf-8")
+    with caplog.at_level(logging.DEBUG, logger="argus_cortex.settings"):
+        assert settings.get("ARGUS_T_MOUNTED") == SECRET
+        assert settings.get("ARGUS_T_MOUNTED") == SECRET
+        mounted.write_text(f"ARGUS_T_MOUNTED={SECRET}\nARGUS_T_MORE=1\n", encoding="utf-8")  # re-read: no second one
+        assert settings.get("ARGUS_T_MORE") == "1"
+    [warning] = _neighbour_warnings(caplog)
+    assert "admin.env" in warning and str(mounted.parent) in warning and "ADR-0013" in warning
+    assert SECRET not in caplog.text and "other-value-never-printed" not in caplog.text
+
+
+@posix_only
+def test_a_hidden_temporary_or_backup_entry_counts_too(mounted: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """An editor's swap file or an interrupted atomic write is a full copy of the secrets, so it is named, not ignored."""
+    (mounted.parent / ".suite.env.tmp1a2b").write_text(f"ARGUS_T_MOUNTED={SECRET}\n", encoding="utf-8")
+    (mounted.parent / "old").mkdir()
+    (mounted.parent / "bad\nname").write_text("", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        settings.suite_settings()
+    [warning] = _neighbour_warnings(caplog)
+    assert ".suite.env.tmp1a2b" in warning and "old" in warning and "bad\\nname" in warning
+    assert "\n" not in warning and SECRET not in caplog.text
+
+
+@posix_only
+def test_only_the_suite_file_in_the_mounted_directory_is_silent(
+    mounted: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="argus_cortex.settings"):
+        assert settings.get("ARGUS_T_MOUNTED") == SECRET
+    assert not caplog.records
+
+
+@posix_only
+def test_a_directory_that_cannot_be_listed_still_gives_the_settings_and_no_warning(
+    mounted: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (mounted.parent / "admin.env").write_text("", encoding="utf-8")
+
+    def denied(path: object) -> object:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(settings.os, "scandir", denied)
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        assert settings.get("ARGUS_T_MOUNTED") == SECRET
+    assert not caplog.records
+
+
+@posix_only
+def test_a_suite_file_outside_the_mounted_directory_is_not_scanned(
+    suite: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A host user's own directory is mounted into no container, so what else it holds is not the loader's business."""
+    suite.write_text("ARGUS_T_MINE=1\n", encoding="utf-8")
+    (suite.parent / "notes.txt").write_text("", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
+        assert settings.get("ARGUS_T_MINE") == "1"
+    assert not _neighbour_warnings(caplog)
+
+
+@posix_only
+def test_show_names_other_entries_in_the_mounted_directory(
+    mounted: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from argus_cortex.settings import __main__ as cli
+
+    monkeypatch.setattr(cli, "SYSTEM_SUITE_FILE", str(mounted))
+    assert main([]) == 0
+    assert "also in" not in capsys.readouterr().err
+    (mounted.parent / "admin.env").write_text("ARGUS_T_OTHER=other-value-never-printed\n", encoding="utf-8")
+    assert main([]) == 0
+    out, err = capsys.readouterr()
+    assert "admin.env" in err and "ARGUS_T_MOUNTED" in out
+    assert SECRET not in out + err and "other-value-never-printed" not in out + err
