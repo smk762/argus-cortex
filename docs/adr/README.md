@@ -22,5 +22,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0010](0010-name-service-variables-argus-service-and-declare-them.md) | Name a service's variables `ARGUS_<SERVICE>_<NAME>`, and generate `.env.example` from declared settings | proposed | 2026-12-02 |
 | [0011](0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md) | Refuse a suite file other users can read, root-owned too | accepted | 2026-12-06 |
 | [0012](0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md) | Services bind loopback by default; write routes need a service token off loopback | proposed | 2026-12-09 |
+| [0014](0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md) | Keep the host GPU lock in a `root:argus 2770` directory, and observe holders with a soft cap | proposed | 2026-12-09 |
 
 `0000-template.md` is the template, not a decision.
