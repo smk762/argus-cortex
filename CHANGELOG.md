@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-09
+
+**Upgrading, in short** (details under each entry below):
+
+- **Suite file:** a root-owned file must be `root:argus` mode `640`; `0444`, or a root-owned file in another group, is
+  no longer read. `/etc/argus` should hold only `suite.env` (a warning names anything else), and `suite.env` only what
+  every argus container may read (ADR-0011, ADR-0013).
+- **GPU lock:** on each GPU host add `d /run/argus-gpu 2770 root argus -` to tmpfiles.d, then move every GPU service's
+  lock mount from `/tmp/argus-gpu` to `/run/argus-gpu` at once (ADR-0014). `python -m argus_cortex.settings
+  --container` prints the steps.
+- **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
+  dropped for a plain `http://` host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`; list such a host,
+  or use https.
+- **For services:** bind `server.DEFAULT_BIND` and gate write routes with `server.api_token` (ADR-0012); callers send
+  `peers.peer_auth_headers`. `allow_hosts` takes `scheme://host:port` to pin the scheme too.
+
 ### Changed
 
 - **`/etc/argus` holds only `suite.env`, and `suite.env` only what every argus container may read**
@@ -984,7 +1000,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/smk762/argus-cortex/compare/v0.17.0...v0.18.0
