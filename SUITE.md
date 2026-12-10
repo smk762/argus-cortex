@@ -20,7 +20,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-forge** | service | 8103 | Turn a curated, captioned export into runnable LoRA training configs, and run training on a trusted host. |
 | **argus-proof** | service | 8104 | Evaluate a trained LoRA or voice fine-tune against its dataset with sample grids, scores and a pass/fail verdict. |
 | **argus-atlas** | service | 8105 | Bake georeferenced fantasy-map overlays from real terrain into GeoTIFF and PMTiles. |
-| **argus-realms** | UI (static) + server | 8110 | Demo sites for atlas: styled real-world maps, and a tick-based territory game on those maps. |
+| **argus-realms** | UI (static) + server | 8110 | Demo sites for atlas: styled real-world maps (big areas served from R2 by its tile Worker), and a tick-based territory game on them. |
 | **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI (optionally in a body pose, through puppet), and records every attempt. |
 | **argus-survey** | service | 8107 | Survey-grade point-cloud deliverables for land surveyors, with explicit datum operations and a recorded job. |
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
