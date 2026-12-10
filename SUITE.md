@@ -24,7 +24,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI, and records every attempt. |
 | **argus-survey** | service | 8107 | Survey-grade point-cloud deliverables for land surveyors, with explicit datum operations and a recorded job. |
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
-| **argus-mask** | service | 8109 | A talking face in the browser, driven by audio or text, with consent-checked faces and voices. |
+| **argus-mask** | service | 8109 | A talking face in the browser, driven by audio or text, with consent-checked faces and voices from any echo engine. |
 | **argus-puppet** | service | 8220 | Body pose for LoRA sets: keypoints, pose diversity, pose copying, and ControlNet pose images. |
 | **argus-iris** | service | 8120 (agent 9110) | GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
 | **argus-retina** | service (images) | 8130–8137 | Shared stateless detector servers (nudity, watermark, OCR, synthetic, C2PA, guard, faces); AGPL, reached only over HTTP. |
