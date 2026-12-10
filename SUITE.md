@@ -21,7 +21,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-proof** | service | 8104 | Evaluate a trained LoRA or voice fine-tune against its dataset with sample grids, scores and a pass/fail verdict. |
 | **argus-atlas** | service | 8105 | Bake georeferenced fantasy-map overlays from real terrain into GeoTIFF and PMTiles. |
 | **argus-realms** | UI (static) + server | 8110 | Demo sites for atlas: styled real-world maps, and a tick-based territory game on those maps. |
-| **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI, and records every attempt. |
+| **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI (optionally in a body pose, through puppet), and records every attempt. |
 | **argus-survey** | service | 8107 | Survey-grade point-cloud deliverables for land surveyors, with explicit datum operations and a recorded job. |
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
 | **argus-mask** | service | 8109 | A talking face in the browser, driven by audio or text, with consent-checked faces and voices from any echo engine. |
@@ -51,7 +51,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 | Need | Use | Don't |
 |---|---|---|
-| Generate, rework or inpaint an image | **darkroom** `POST /generate/stream` | Call ComfyUI directly, or drive your own backend for new work (proof's grids and atlas's bakes predate darkroom). |
+| Generate, rework or inpaint an image, optionally in a given body pose | **darkroom** `POST /generate/stream` (`pose`: a photo or puppet keypoints) | Call ComfyUI directly, or drive your own backend for new work (proof's grids and atlas's bakes predate darkroom). |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | suite rule agpl-import; no own nudity or policy definitions. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | suite rule agpl-import |
