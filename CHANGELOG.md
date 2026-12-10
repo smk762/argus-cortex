@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records
+  cortex's content rating per image, refuses cross-site browser writes (`cross_site_refuse`), and its `-score` image
+  scores identity on CUDA.
 - `SUITE.md`: argus-mint 0.4.0. A teaser can name a reviewed pose (argus-puppet keypoints), which darkroom paints the
   figure in; mint sends lens, curator and forge their `ARGUS_<PEER>_API_TOKEN` through `peers.peer_auth_headers`.
 - `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
