@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SUITE.md`: argus-mint 0.4.0. A teaser can name a reviewed pose (argus-puppet keypoints), which darkroom paints the
   figure in; mint sends lens, curator and forge their `ARGUS_<PEER>_API_TOKEN` through `peers.peer_auth_headers`.
+- `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
+  its `ARGUS_CURATOR_API_TOKEN` through `peers.peer_auth_headers`, and echo its own clone token on the clone routes.
 
 ## [0.20.0] - 2026-12-09
 
