@@ -71,11 +71,13 @@ def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> Non
     shared = tmp_path / "open"
     shared.mkdir()
     shared.chmod(0o1777)
-    with pytest.raises(RuntimeError, match="writable by every local user"):
-        with gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None).lease(
+    with (
+        pytest.raises(RuntimeError, match="writable by every local user"),
+        gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None).lease(
             caller="a", min_vram_mb=0
-        ):
-            pass
+        ),
+    ):
+        pass
 
 
 def test_an_open_lock_directory_is_allowed_only_with_the_cutover_flag(
