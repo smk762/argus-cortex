@@ -91,6 +91,12 @@ def _library_modules() -> set[str]:
     return names
 
 
+def _entry_point_exists(name: str) -> bool:
+    """Whether ``name`` is a top-level module. import-linter rejects a missing forbidden module."""
+    stem = name.removeprefix("argus_cortex.")
+    return (SRC / f"{stem}.py").is_file() or (SRC / stem / "__init__.py").is_file()
+
+
 def test_import_contracts_list_every_library_module() -> None:
     """``.importlinter`` names the service ban, and ``entrypoints-on-top`` lists every library module.
 
@@ -110,13 +116,11 @@ def test_import_contracts_list_every_library_module() -> None:
     assert "argus_lens" in forbidden
 
     entry = parser["importlinter:contract:entrypoints-on-top"]
-    assert _contract_lines(entry["forbidden_modules"]) == {
-        "argus_cortex.cli",
-        "argus_cortex.server",
-    }
     # cli, server and __main__ are the entry points the contract allows. They are not in
-    # source_modules; every other top-level module is.
+    # source_modules; every other top-level module is. A name is forbidden only once its
+    # module exists, because import-linter errors on a forbidden module that is not there.
     entry_points = {"argus_cortex.cli", "argus_cortex.server", "argus_cortex.__main__"}
+    assert _contract_lines(entry["forbidden_modules"]) == {name for name in entry_points if _entry_point_exists(name)}
     assert _contract_lines(entry["source_modules"]) == _library_modules() - entry_points
 
 
