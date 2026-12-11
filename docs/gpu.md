@@ -47,11 +47,19 @@ still works, and each coordinator logs one warning that names this directory.
 
 ### Moving from `/tmp/argus-gpu`
 
+`flock` only excludes holders of the **same** file. If some services still use `/tmp/argus-gpu` while others use
+`/run/argus-gpu`, both can hold a lease at once. Cut over in one stop:
+
 1. Make `/run/argus-gpu` as above.
-2. In each GPU service's compose file (curator, lens, cull, forge, retina's `singguard` and `faces`), change the mount's
-   default to `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}`, or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`. Every
-   service on the host must name the same directory, so switch them together.
-3. Restart them, then remove `/tmp/argus-gpu` and any tmpfiles.d line that made it.
+2. **Stop every GPU service on the host** (curator, lens, cull, forge, retina's `singguard` and `faces`, and any other
+   process that takes the host lease). Do not leave one running on the old path while another is switched.
+3. In each of those services' compose files, change the mount's default to
+   `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}`, or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`. Every service on
+   the host must name the same directory.
+4. Start them again on the new path.
+5. **Before removing the old directory**, confirm nothing still holds a lock there, e.g.
+   `fuser -v /tmp/argus-gpu/argus-gpu.lock` (or `lsof`) reports no process. Only then remove `/tmp/argus-gpu` and any
+   tmpfiles.d line that made it.
 
 ## How long a holder keeps it
 
