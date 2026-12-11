@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SUITE.md`: a row for argus-squire, the suite's acting agent (scaffolded, no release yet), so its `suite` check
+  finds it. No port is assigned yet.
 - `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records
   cortex's content rating per image, refuses cross-site browser writes (`cross_site_refuse`), and its `-score` image
   scores identity on CUDA.

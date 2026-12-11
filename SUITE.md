@@ -30,6 +30,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-retina** | service (images) | 8130–8137 | Shared stateless detector servers (nudity, watermark, OCR, synthetic, C2PA, guard, faces); AGPL, reached only over HTTP. |
 | **argus-echo** | service (images) | 8140–8142 and 8145 TTS, 8144 STT (Wyoming 10240–10244) | The suite's speech services: text to speech, voice cloning and speech to text, one image per engine. |
 | **argus-scout** | service | 8400 | Advisory homelab intelligence: briefings and recommendations from telemetry and status events; it never acts. |
+| **argus-squire** | service | unassigned | The suite's acting agent (scaffold): every action goes through a separate broker holding policy, caps, credentials and the audit log. |
 | **argus-herald** | CLI + UI | 8787 | Release broadcaster: drafts announcements per platform and publishes only what a person approves. |
 | **argus-studio** | UI + compose | 3000 | The suite web UI, and the compose stack that runs the services from images. |
 | **argus-safelight** | UI | 3097 | Demo UI for darkroom. |

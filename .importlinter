@@ -71,6 +71,7 @@ forbidden_modules =
     atlas_realms
     argus_retina
     argus_scout
+    argus_squire
     argus_survey
     argus_assay
     argus_lightbox
