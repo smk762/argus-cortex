@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from argus_cortex.settings import (
+    DISABLED,
     ENV_FILE_VAR,
     SUITE_GID,
     SUITE_GROUP,
@@ -240,11 +241,17 @@ def _as_user(spec: str) -> int:
         print("--as takes numeric ids: UID or UID:GID[,GID...]", file=sys.stderr)
         return 2
     # A container reads the file mounted at the system path (or the one ARGUS_ENV_FILE names), never this user's own.
-    candidates = suite_file_candidates()
-    path = candidates[0] if len(candidates) == 1 else Path(SYSTEM_SUITE_FILE)
-    if not candidates or not path.exists():
-        where = f"no {path}" if candidates else f"{ENV_FILE_VAR} disables it"
-        print(f"suite file: {where}, so nothing to check (a container with no file starts with no shared settings)")
+    # Do not pick suite_file_candidates()[0]: a single host-user candidate is not what a container sees.
+    named = os.environ.get(ENV_FILE_VAR, "").strip()
+    if named.lower() in DISABLED:
+        print(
+            f"suite file: {ENV_FILE_VAR} disables it, so nothing to check "
+            "(a container with no file starts with no shared settings)"
+        )
+        return 0
+    path = Path(named).expanduser() if named else Path(SYSTEM_SUITE_FILE)
+    if not path.exists():
+        print(f"suite file: no {path}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
     _say_neighbours(path)
     st = os.stat(path)
