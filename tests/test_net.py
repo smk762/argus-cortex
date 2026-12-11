@@ -544,10 +544,15 @@ def test_an_unknown_content_encoding_is_refused() -> None:
         fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
 
 
-def test_a_non_ascii_content_length_is_not_a_crash() -> None:
-    net = Net({PUBLIC: httpx.Response(200, headers=[(b"content-length", "²".encode())])})
-    r = fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
-    assert r.status == 200
+@pytest.mark.parametrize("bad", ["²", "-1", "1e3", "ten", "", "1, 2", "9" * 20])
+def test_a_malformed_content_length_is_refused(bad: str) -> None:
+    """Absent Content-Length is capped while streaming; a present garbage value must not fail open."""
+    if bad == "²":
+        net = Net({PUBLIC: httpx.Response(200, headers=[(b"content-length", "²".encode())], content=b"x")})
+    else:
+        net = Net({PUBLIC: httpx.Response(200, headers={"content-length": bad}, content=b"x")})
+    with pytest.raises(UrlRefused, match="Content-Length"):
+        fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
 
 
 def test_a_connect_timeout_falls_back_to_the_next_address() -> None:

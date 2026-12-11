@@ -332,9 +332,22 @@ async def _acheck_url(url: str, allow_hosts: Iterable[str], resolve: Resolver | 
 
 
 def _too_big(resp, max_bytes: int) -> bool:
-    declared = resp.headers.get("content-length", "").strip()
-    # isascii: "²" is isdigit() but int() refuses it
-    return declared.isascii() and declared.isdigit() and int(declared) > max_bytes
+    """True when Content-Length says the body is over *max_bytes*.
+
+    No header (chunked / streamed) is fine: the caller caps while reading. A present but
+    empty, non-digit, multi-valued (``5, 5``) or absurdly long value is refused — fail closed,
+    matching :func:`argus_cortex.limits._declared`.
+    """
+    raw = resp.headers.get("content-length")
+    if raw is None:
+        return False
+    declared = raw.strip()
+    # isascii: "²" is isdigit() but int() refuses it; comma-joined duplicates are not digits
+    if not declared or not (declared.isascii() and declared.isdigit()):
+        raise UrlRefused("Content-Length is not a number")
+    if len(declared) > 19:  # past any real body; int() of huge digit strings is slow
+        raise UrlRefused("Content-Length is too long")
+    return int(declared) > max_bytes
 
 
 def _hop_headers(base, checked: CheckedUrl, origin: tuple[str, str, int]):
