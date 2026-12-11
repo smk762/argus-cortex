@@ -47,10 +47,11 @@ same path and joins the group (``group_add: ["8120"]``); setgid gives the lock f
 group ``argus``, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
 exists and ``<tempdir>/argus-gpu.lock`` otherwise; ``ARGUS_GPU_LEASE_PATH`` overrides
-both. A lock directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``)
-still works, with one warning per coordinator. ``flock`` works across containers on
-one host kernel. NVML is behind the ``[gpu]`` extra (``nvidia-ml-py``) and imported
-only when probed.
+both. A lock directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
+or a world-writable temp dir) is refused: any local user could hold the lock forever.
+Set :data:`ALLOW_OPEN_LOCK_DIR_VAR` to keep that path during cutover (one warning per
+coordinator). ``flock`` works across containers on one host kernel. NVML is behind the
+``[gpu]`` extra (``nvidia-ml-py``) and imported only when probed.
 
 How long a holder keeps it (ADR-0014): ``flock`` has no expiry and no stealing, so the
 lease observes instead. The holder writes who it is into the lock file (caller, pid,
@@ -237,6 +238,8 @@ LOCK_FILE_MODE = 0o660
 LOCK_NAME = "argus-gpu.lock"
 TMPFILES_LINE = f"d {LOCK_DIR} {LOCK_DIR_MODE:o} root {settings.SUITE_GROUP} -"
 """The ``/etc/tmpfiles.d/argus-gpu.conf`` line that makes :data:`LOCK_DIR` at every boot (``/run`` is a tmpfs)."""
+ALLOW_OPEN_LOCK_DIR_VAR = "ARGUS_GPU_ALLOW_OPEN_LOCK_DIR"
+"""Opt-in to take a lease in a world-writable lock directory (the old ``1777`` path) during cutover."""
 
 _UNKNOWN_HOLDER = "an unknown holder"
 _HOLDER_MAX_BYTES = 1024
@@ -348,7 +351,7 @@ class LeaseCoordinator:
         directory = os.path.dirname(self.lock_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-            self._warn_if_open(directory)
+            self._refuse_if_open(directory)
         # Several UIDs can write the lock directory, so never follow a symlink
         # planted at the lock path (the fchmod below would change its target's
         # mode), and only touch a regular file we own. A hard link planted there
@@ -410,23 +413,30 @@ class LeaseCoordinator:
         finally:
             os.close(fd)
 
-    def _warn_if_open(self, directory: str) -> None:
-        """Warn once per coordinator when every local user can write the lock directory (the old ``1777`` one)."""
-        if self._warned_open_dir:
-            return
+    def _refuse_if_open(self, directory: str) -> None:
+        """Refuse a lock directory every local user can write (the old ``1777`` one), unless opted in."""
         try:
             mode = os.stat(directory).st_mode
         except OSError:
             return
-        if mode & stat.S_IWOTH:
-            self._warned_open_dir = True
-            _log.warning(
-                "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
-                "use %s instead (tmpfiles.d: %s; ADR-0014)",
-                directory,
-                LOCK_DIR,
-                TMPFILES_LINE,
-            )
+        if not mode & stat.S_IWOTH:
+            return
+        if settings.get(ALLOW_OPEN_LOCK_DIR_VAR, "").lower() in {"1", "true", "yes", "on"}:
+            if not self._warned_open_dir:
+                self._warned_open_dir = True
+                _log.warning(
+                    "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
+                    "use %s instead (tmpfiles.d: %s; ADR-0014)",
+                    directory,
+                    LOCK_DIR,
+                    TMPFILES_LINE,
+                )
+            return
+        raise RuntimeError(
+            f"GPU lock directory {directory} is writable by every local user, who can then hold or replace the lock; "
+            f"use {LOCK_DIR} instead (tmpfiles.d: {TMPFILES_LINE}; ADR-0014), or set {ALLOW_OPEN_LOCK_DIR_VAR}=1 "
+            f"to keep this path during cutover"
+        )
 
     def _write_holder(self, fd: int, caller: str) -> None:
         """Record who holds the lock, for a waiter that times out. Write, then trim: no reader sees it empty."""

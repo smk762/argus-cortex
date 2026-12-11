@@ -66,11 +66,26 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
     assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
 
 
-def test_a_lock_directory_every_user_can_write_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The old /tmp/argus-gpu (1777) still works, but says how to move."""
+def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> None:
+    """The old /tmp/argus-gpu (1777) is refused: any local user could hold the lock forever."""
     shared = tmp_path / "open"
     shared.mkdir()
     shared.chmod(0o1777)
+    with pytest.raises(RuntimeError, match="writable by every local user"):
+        with gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ):
+            pass
+
+
+def test_an_open_lock_directory_is_allowed_only_with_the_cutover_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ARGUS_GPU_ALLOW_OPEN_LOCK_DIR keeps the old path during cutover, with one warning."""
+    shared = tmp_path / "open"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    monkeypatch.setenv("ARGUS_GPU_ALLOW_OPEN_LOCK_DIR", "1")
     coordinator = gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None)
     with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
         for _ in range(2):
