@@ -1,0 +1,5 @@
+# Agent instruction stubs can redirect tooling; changes need owner review.
+# Credential and merge authority stay on the audit API (house-rules / agent-flow),
+# not in these files.
+/AGENTS.md @smk762
+/.cursor/rules/agent-coding-packs.mdc @smk762

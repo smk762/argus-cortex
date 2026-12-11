@@ -162,3 +162,16 @@ def test_the_release_waits_for_its_own_wheel_by_its_literal_name() -> None:
     waits = [ln for ln in workflow.splitlines() if "pypi.org/simple/argus-cortex/" in ln]
     assert waits, "release.yml should wait for the wheel on the PyPI simple index"
     assert all('grep -qF "$wheel"' in ln for ln in waits), waits
+
+
+def test_agent_instruction_stubs_are_code_owned() -> None:
+    """AGENTS.md and the Cursor pack rule can redirect agents; CODEOWNERS must require owner review."""
+    root = Path(__file__).resolve().parents[1]
+    owners = (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    owned = {
+        line.split()[0]
+        for line in owners.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "/AGENTS.md" in owned
+    assert "/.cursor/rules/agent-coding-packs.mdc" in owned
