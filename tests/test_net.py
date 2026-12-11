@@ -72,9 +72,18 @@ INSIDE = [
     "2002:a9fe:a9fe::",
     "64:ff9b::a9fe:a9fe",
     "64:ff9b::7f00:1",
+    "64:ff9b:1::808:808",  # RFC 8215 local-use: low 32 bits look like 8.8.8.8 but must still be refused
     "2001:0:4136:e378:8000:63bf:80ff:fffe",
     "2002:808:808::",  # 6to4 is a legacy transition range: refused even around a public v4
 ]
+
+
+def test_nat64_local_use_prefix_is_not_decoded_with_the_well_known_layout() -> None:
+    """RFC 8215 local-use is not 64:ff9b::/96; do not pull IPv4 from the low 32 bits."""
+    crafted = ipaddress.IPv6Address("64:ff9b:1::0808:0808")
+    assert int(crafted) & 0xFFFFFFFF == int(ipaddress.IPv4Address("8.8.8.8"))
+    assert net_mod._embedded_v4(crafted) is None  # was wrongly 8.8.8.8 under the /96 layout
+    assert not is_public_ip(crafted)
 
 
 @pytest.mark.parametrize("ip", INSIDE)
@@ -544,10 +553,15 @@ def test_an_unknown_content_encoding_is_refused() -> None:
         fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
 
 
-def test_a_non_ascii_content_length_is_not_a_crash() -> None:
-    net = Net({PUBLIC: httpx.Response(200, headers=[(b"content-length", "²".encode())])})
-    r = fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
-    assert r.status == 200
+@pytest.mark.parametrize("bad", ["²", "-1", "1e3", "ten", "", "1, 2", "9" * 20])
+def test_a_malformed_content_length_is_refused(bad: str) -> None:
+    """Absent Content-Length is capped while streaming; a present garbage value must not fail open."""
+    if bad == "²":
+        net = Net({PUBLIC: httpx.Response(200, headers=[(b"content-length", "²".encode())], content=b"x")})
+    else:
+        net = Net({PUBLIC: httpx.Response(200, headers={"content-length": bad}, content=b"x")})
+    with pytest.raises(UrlRefused, match="Content-Length"):
+        fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
 
 
 def test_a_connect_timeout_falls_back_to_the_next_address() -> None:

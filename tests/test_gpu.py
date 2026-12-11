@@ -66,11 +66,28 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
     assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
 
 
-def test_a_lock_directory_every_user_can_write_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The old /tmp/argus-gpu (1777) still works, but says how to move."""
+def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> None:
+    """The old /tmp/argus-gpu (1777) is refused: any local user could hold the lock forever."""
     shared = tmp_path / "open"
     shared.mkdir()
     shared.chmod(0o1777)
+    with (
+        pytest.raises(RuntimeError, match="writable by every local user"),
+        gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+
+
+def test_an_open_lock_directory_is_allowed_only_with_the_cutover_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ARGUS_GPU_ALLOW_OPEN_LOCK_DIR keeps the old path during cutover, with one warning."""
+    shared = tmp_path / "open"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    monkeypatch.setenv("ARGUS_GPU_ALLOW_OPEN_LOCK_DIR", "1")
     coordinator = gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None)
     with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
         for _ in range(2):
@@ -511,6 +528,33 @@ def test_a_timer_does_not_outlive_its_lease(tmp_path: Path, caplog: pytest.LogCa
             pass
         time.sleep(0.2)
     assert "past ARGUS_GPU_LEASE_MAX_HOLD_S" not in caplog.text
+
+
+async def test_in_own_thread_orphans_when_settle_is_dropped_after_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the loop closes after call_soon_threadsafe queues _settle, the callback is discarded — release the lease."""
+    import asyncio
+
+    orphaned: list[object] = []
+    loop = asyncio.get_running_loop()
+    dropped = {"closed": False}
+    real_closed = loop.is_closed
+
+    def queue_without_running(callback, *args):  # noqa: ANN001
+        dropped["closed"] = True
+        return None
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_without_running)
+    monkeypatch.setattr(loop, "is_closed", lambda: dropped["closed"] or real_closed())
+
+    fut = gpu._in_own_thread(lambda: "lease-handle", on_orphan=orphaned.append)
+    for _ in range(100):
+        if orphaned:
+            break
+        await asyncio.sleep(0.02)
+    assert orphaned == ["lease-handle"]
+    fut.cancel()
 
 
 async def test_the_async_lease_records_its_holder_and_reports_its_hold(tmp_path: Path) -> None:
