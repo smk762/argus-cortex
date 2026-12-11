@@ -62,9 +62,7 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
 ) -> None:
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
-    assert gpu.default_lock_path() == os.path.join(
-        gpu.tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock"
-    )
+    assert gpu.default_lock_path() == os.path.join(gpu.tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
     runtime = tmp_path / "run"
     runtime.mkdir()
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
@@ -73,9 +71,7 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
     assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
 
 
-def test_the_temp_fallback_lock_name_includes_the_uid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_temp_fallback_lock_name_includes_the_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fixed name under a shared tempdir is a local DoS / symlink plant; uid scopes it."""
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
