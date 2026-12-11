@@ -332,6 +332,9 @@ def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFix
     assert main(["--container"]) == 0
     steps = capsys.readouterr().out
     assert f'- "{settings.SUITE_GID}"' in steps and "/etc/argus:/etc/argus:ro" in steps and "-m 640" in steps
+    # install must succeed before rm: a failed install must not delete the user's only copy
+    assert "&& rm " in steps
+    assert "m 640 " in steps and steps.index("m 640 ") < steps.index("&& rm ")
     assert main(["--as", str(os.geteuid())]) == 0
     assert "would read" in capsys.readouterr().out
     assert main(["--as", f"{os.geteuid() + 1}:{settings.SUITE_GID}"]) == 1
