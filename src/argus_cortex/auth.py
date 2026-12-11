@@ -61,8 +61,10 @@ def check_bearer(header: str | None, token: str) -> bool:
 def _token(env_var: str | Setting) -> str:
     """The configured token, ``""`` when unset or blank: a declared ``Setting`` (its aliases too), else the name."""
     if isinstance(env_var, Setting):
-        return env_var.get() or ""
-    return settings.get(env_var, "") or ""
+        value = env_var.get() or ""
+    else:
+        value = settings.get(env_var, "") or ""
+    return value.strip()
 
 
 def bearer(
