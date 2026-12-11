@@ -616,6 +616,16 @@ def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server, hea
     assert fake.seen == []
 
 
+@pytest.mark.parametrize("content_type", ["text/plain\r\nX-Evil: 1", "a\nb", "x\ry"])
+def test_post_json_refuses_a_content_type_line_break_as_a_config_error(ocr_server, content_type: str) -> None:
+    from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
+
+    fake, url = ocr_server
+    with pytest.raises(ModerationConfigError, match="Content-Type.*line break"):
+        post_json(f"{url}/infer", b"", content_type, 5, "OCR", OcrCheckFailed)
+    assert fake.seen == []
+
+
 def test_ocr_transcript_keeps_reading_order_and_filters_by_score(ocr_server) -> None:
     _fake, url = ocr_server
     diploma = OcrClient(url, timeout=5).read(_png(40))
