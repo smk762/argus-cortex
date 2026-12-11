@@ -148,9 +148,13 @@ def _check_relative(path: str) -> str:
 # A path relative to a root (the scanned folder, the data root, a library's root), or an upload's name.
 RelPath = Annotated[str, AfterValidator(_check_relative)]
 
-# _check_keypoints refuses a score outside [0, 1] (with the keypoint's index); the schema states the same bound, so a
-# reader that validates with the committed schema alone refuses it too.
-_Score = Annotated[float, WithJsonSchema({"type": "number", "minimum": 0.0, "maximum": 1.0})]
+# Bound on the type and in _check_keypoints (which names the keypoint index); WithJsonSchema keeps the same
+# bound for a reader that validates with the committed schema alone.
+_Score = Annotated[
+    float,
+    Field(ge=0.0, le=1.0),
+    WithJsonSchema({"type": "number", "minimum": 0.0, "maximum": 1.0}),
+]
 Keypoint = tuple[float, float, _Score]
 Keypoints = Annotated[
     list[Keypoint],
@@ -477,9 +481,11 @@ class PoseSetStats(_Versioned):
     def _counts_agree(self) -> PoseSetStats:
         if self.usable > self.count:
             raise ValueError(f"usable {self.usable} exceeds count {self.count}")
-        _check_reason_counts(self.unusable_reasons, self.count - self.usable, "unusable_reasons")
-        if _since(self.puppet_version, (1, 2)) and any(not i.usable and i.unusable_reason is None for i in self.items):
-            raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
+        # Reasons exist from puppet_version 1.2; pre-1.2 payloads carry {} and must not be judged against the tally.
+        if _since(self.puppet_version, (1, 2)):
+            _check_reason_counts(self.unusable_reasons, self.count - self.usable, "unusable_reasons")
+            if any(not i.usable and i.unusable_reason is None for i in self.items):
+                raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
         if self.comparable_pairs > self.usable * (self.usable - 1) // 2:
             raise ValueError(f"comparable_pairs {self.comparable_pairs} exceeds the {self.usable} usable poses' pairs")
         if self.cluster_count != len(self.clusters):

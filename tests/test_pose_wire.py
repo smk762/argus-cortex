@@ -118,7 +118,8 @@ def test_keypoints_are_exactly_133_finite_points_scored_in_unit_range() -> None:
         PoseResult.model_validate(_result(people=[person | {"keypoints": person["keypoints"][:-1]}], primary=None))
     bad = [list(p) for p in person["keypoints"]]
     bad[0][2] = 1.5
-    with pytest.raises(ValidationError, match="outside"):
+    # Field(ge/le) on _Score refuses first; _check_keypoints would say "outside [0, 1]".
+    with pytest.raises(ValidationError, match="less than or equal to 1|outside"):
         PoseResult.model_validate(_result(people=[person | {"keypoints": bad}], primary=None))
 
 
@@ -167,9 +168,14 @@ _STATS = {
 
 
 def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
-    # Before puppet_version 1.2 there were no reasons: an empty map with unusable images is not a miscount.
+    # Before puppet_version 1.2 there were no reasons: an empty map with unusable images is not a miscount,
+    # and a leftover / ignored reasons map must not reject the payload either.
     old = PoseSetStats.model_validate(_STATS | {"puppet_version": "1.1"})
     assert old.unusable_reasons == {} and old.count - old.usable == 2
+    leftover = PoseSetStats.model_validate(_STATS | {"puppet_version": "1.1", "unusable_reasons": {"no_person": 99}})
+    assert leftover.unusable_reasons == {"no_person": 99}
+    with pytest.raises(ValidationError, match="unusable_reasons"):
+        PoseSetStats.model_validate(_STATS | {"puppet_version": "1.2", "unusable_reasons": {"no_person": 99}})
 
 
 def test_an_unusable_item_names_its_reason_from_1_2() -> None:
