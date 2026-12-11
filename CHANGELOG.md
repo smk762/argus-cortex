@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
   its `ARGUS_CURATOR_API_TOKEN` through `peers.peer_auth_headers`, and echo its own clone token on the clone routes.
 
+### Fixed
+
+- **A world-writable GPU lock directory is refused** (the old `/tmp/argus-gpu` at `1777`, or a world-writable temp
+  dir): any local user could create the lock first and hold it forever. Set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only
+  during cutover to `/run/argus-gpu`; that path still logs one warning per coordinator. ADR-0014 and `docs/gpu.md`
+  say so.
+
 ## [0.20.0] - 2026-12-09
 
 **Upgrading, in short** (details under each entry below):
