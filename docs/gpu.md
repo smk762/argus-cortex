@@ -14,13 +14,13 @@ lives in a directory only the suite's group can enter:
 
 | | Path | Owner | Mode |
 |---|---|---|---|
-| Directory | `/run/argus-gpu` (`gpu.LOCK_DIR`) | `root:argus` (gid 8120) | `2770`: setgid, so the file gets group `argus` |
+| Directory | `/run/argus-gpu` (`gpu.LOCK_DIR`) | `root:argus` (gid 8120) | `3770`: setgid + sticky, so the file gets group `argus` and another UID cannot unlink a held lock |
 | Lock file | `/run/argus-gpu/argus-gpu.lock` | whichever service made it, group `argus` | `0660` (`gpu.LOCK_FILE_MODE`) |
 
 `/run` is a tmpfs, emptied at boot, so a tmpfiles.d line makes the directory (`gpu.TMPFILES_LINE`):
 
 ```sh
-echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
+echo 'd /run/argus-gpu 3770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
 ```
 

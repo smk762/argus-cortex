@@ -50,11 +50,11 @@ def test_lock_file_is_group_shared_and_never_world_writable(tmp_path: Path) -> N
         assert path.stat().st_mode & 0o7777 == 0o660
 
 
-def test_the_lock_directory_is_root_argus_2770_made_by_tmpfiles() -> None:
-    """#294: the documented directory is outside /tmp, setgid, and shut to other users."""
+def test_the_lock_directory_is_root_argus_3770_made_by_tmpfiles() -> None:
+    """#294: the documented directory is outside /tmp, setgid+sticky, and shut to other users."""
     assert gpu.LOCK_DIR == "/run/argus-gpu" and not gpu.LOCK_DIR.startswith("/tmp")
-    assert gpu.LOCK_DIR_MODE == 0o2770
-    assert gpu.TMPFILES_LINE == "d /run/argus-gpu 2770 root argus -"
+    assert gpu.LOCK_DIR_MODE == 0o3770  # setgid + sticky: group inherits; others can't unlink a held lock
+    assert gpu.TMPFILES_LINE == "d /run/argus-gpu 3770 root argus -"
 
 
 def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
@@ -148,6 +148,41 @@ def test_lock_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None
     ):
         pass
     assert fifo.stat().st_mode & 0o777 == 0o600
+
+
+def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Path) -> None:
+    """A waiter that opened the old inode must not treat an orphaned flock as holding the path."""
+    import fcntl
+    import time
+
+    path = tmp_path / "gpu.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o660)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    old_ino = os.fstat(fd).st_ino
+    got: list[int] = []
+    err: list[BaseException] = []
+
+    def waiter() -> None:
+        try:
+            with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=2, poll_s=0.01, probe=lambda device: None).lease(
+                caller="waiter", min_vram_mb=0
+            ):
+                got.append(os.stat(path).st_ino)
+        except BaseException as exc:  # noqa: BLE001 — surface in the test thread
+            err.append(exc)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    time.sleep(0.05)
+    os.unlink(path)
+    path.touch()
+    new_ino = path.stat().st_ino
+    assert new_ino != old_ino
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    thread.join(timeout=3)
+    assert not thread.is_alive() and not err
+    assert got == [new_ino]
 
 
 def test_lease_released_when_the_body_raises(tmp_path: Path) -> None:

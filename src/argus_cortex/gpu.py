@@ -41,10 +41,11 @@ host) lets the lease through rather than blocking forever.
 
 Where the lock lives (ADR-0014): the lock only coordinates processes that see the
 same file, and anyone who can open it can hold it. So it lives in :data:`LOCK_DIR`
-(``/run/argus-gpu``), ``root:argus`` (gid 8120) mode ``2770``, made at boot by the
-tmpfiles.d line :data:`TMPFILES_LINE`. Each GPU container mounts that directory at the
-same path and joins the group (``group_add: ["8120"]``); setgid gives the lock file
-group ``argus``, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
+(``/run/argus-gpu``), ``root:argus`` (gid 8120) mode ``3770`` (setgid + sticky), made at
+boot by the tmpfiles.d line :data:`TMPFILES_LINE`. Each GPU container mounts that
+directory at the same path and joins the group (``group_add: ["8120"]``); setgid gives
+the lock file group ``argus``, sticky stops another UID from unlinking it while a job
+holds the flock, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
 exists and ``<tempdir>/argus-gpu.lock`` otherwise; ``ARGUS_GPU_LEASE_PATH`` overrides
 both. A lock directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
@@ -231,8 +232,9 @@ def free_vram_mb(device: int = 0) -> int | None:
 
 LOCK_DIR = "/run/argus-gpu"
 """The host's lock directory, mounted at the same path in every GPU container (ADR-0014)."""
-LOCK_DIR_MODE = 0o2770
-""":data:`LOCK_DIR`'s mode: ``root:argus``, setgid so the lock file inherits group ``argus``, nothing for others."""
+LOCK_DIR_MODE = 0o3770
+""":data:`LOCK_DIR`'s mode: ``root:argus``, setgid so the lock file inherits group ``argus``, sticky so another
+UID cannot unlink a held lock, nothing for others."""
 LOCK_FILE_MODE = 0o660
 """The lock file's mode: its owner and group ``argus`` may open it, other users may not."""
 LOCK_NAME = "argus-gpu.lock"
@@ -358,44 +360,68 @@ class LeaseCoordinator:
         # is refused too: the holder record and the release's ftruncate would
         # overwrite and empty whatever file it names.
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-        try:
-            fd = os.open(self.lock_path, flags, LOCK_FILE_MODE)
-        except OSError as exc:
-            if os.path.islink(self.lock_path):
-                raise RuntimeError(f"GPU lock path {self.lock_path} is a symlink; refusing to follow it") from exc
-            raise
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise RuntimeError(f"GPU lock path {self.lock_path} is not a regular file")
-            if st.st_nlink != 1:
-                raise RuntimeError(f"GPU lock path {self.lock_path} has other hard links; refusing to write it")
-            # 0o660, never 0o666: services in different containers run as
-            # different users but share group argus, which the setgid LOCK_DIR
-            # gives the file. os.open's mode is masked by umask, so chmod the fd or
-            # the file is 0640/0600 and the next UID cannot open it; this also
-            # narrows a file an older cortex made 0666. Only the owner may chmod.
-            if st.st_uid == os.geteuid():
-                with contextlib.suppress(OSError):
-                    os.fchmod(fd, LOCK_FILE_MODE)
-            while True:
+        # Open+flock may need a retry: another UID can unlink the path while we wait, so a waiter would flock a
+        # fresh inode and run beside the real holder. After flock, the path must still name this fd's inode.
+        while True:
+            try:
+                fd = os.open(self.lock_path, flags, LOCK_FILE_MODE)
+            except OSError as exc:
+                if os.path.islink(self.lock_path):
+                    raise RuntimeError(f"GPU lock path {self.lock_path} is a symlink; refusing to follow it") from exc
+                raise
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise RuntimeError(f"GPU lock path {self.lock_path} is not a regular file")
+                if st.st_nlink != 1:
+                    raise RuntimeError(f"GPU lock path {self.lock_path} has other hard links; refusing to write it")
+                # 0o660, never 0o666: services in different containers run as
+                # different users but share group argus, which the setgid LOCK_DIR
+                # gives the file. os.open's mode is masked by umask, so chmod the fd or
+                # the file is 0640/0600 and the next UID cannot open it; this also
+                # narrows a file an older cortex made 0666. Only the owner may chmod.
+                if st.st_uid == os.geteuid():
+                    with contextlib.suppress(OSError):
+                        os.fchmod(fd, LOCK_FILE_MODE)
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            holder = describe_holder(fd)
+                            _log.warning(
+                                "gpu lease for %s not acquired within %gs (%s): held by %s",
+                                caller,
+                                self.timeout_s,
+                                self.lock_path,
+                                holder,
+                            )
+                            raise GpuLeaseTimeout(
+                                f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}); "
+                                f"held by {holder}"
+                            ) from None
+                        self._nap(deadline)
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
+                    path_st = os.stat(self.lock_path, follow_symlinks=False)
+                except OSError:
+                    path_st = None
+                if path_st is None or (path_st.st_dev, path_st.st_ino) != (st.st_dev, st.st_ino):
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    os.close(fd)
                     if time.monotonic() >= deadline:
-                        holder = describe_holder(fd)
-                        _log.warning(
-                            "gpu lease for %s not acquired within %gs (%s): held by %s",
-                            caller,
-                            self.timeout_s,
-                            self.lock_path,
-                            holder,
-                        )
                         raise GpuLeaseTimeout(
-                            f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}); held by {holder}"
-                        ) from None
+                            f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}): "
+                            "lock path was replaced while waiting"
+                        )
                     self._nap(deadline)
+                    continue
+                break
+            except BaseException:
+                os.close(fd)
+                raise
+        try:
             locked_at = time.monotonic()
             self._write_holder(fd, caller)
             timer = self._start_hold_timer(caller)
