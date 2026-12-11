@@ -644,10 +644,9 @@ class PoseSetComparison(_Versioned):
             raise ValueError(f"{len(self.matches)} matches for output_count {self.output_count}")
         if sum(m.nearest is not None for m in self.matches) != self.matched_count:
             raise ValueError("matched_count disagrees with the matches that have a nearest reference")
-        if self.output_unusable_reasons:
-            per_match = Counter(m.unusable_reason for m in self.matches if m.unusable_reason is not None)
-            if dict(per_match) != self.output_unusable_reasons:
-                raise ValueError("output_unusable_reasons disagrees with the matches' unusable_reason")
+        per_match = Counter(m.unusable_reason for m in self.matches if m.unusable_reason is not None)
+        if dict(per_match) != self.output_unusable_reasons:
+            raise ValueError("output_unusable_reasons disagrees with the matches' unusable_reason")
         if self.close_eligible > self.matched_count:
             raise ValueError(f"close_eligible {self.close_eligible} exceeds matched_count {self.matched_count}")
         if self.baseline_eligible > self.reference_count:
