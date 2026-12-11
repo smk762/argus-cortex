@@ -46,6 +46,9 @@ source_modules =
     argus_cortex.tracing
     argus_cortex.wire
     argus_cortex.xmp
+# Only entry points that exist. cli and __main__ are reserved names with no module
+# yet; import-linter errors ("Module does not exist") if one is listed before its
+# file is added. tests/test_rules.py requires each name here once that file exists.
 forbidden_modules =
     argus_cortex.server
 
