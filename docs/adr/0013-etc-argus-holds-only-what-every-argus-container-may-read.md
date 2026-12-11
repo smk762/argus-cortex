@@ -71,13 +71,23 @@ every value in it; `--as` and the default report name any other entry beside the
 as kept by ADR-0011 does not change, and neither do the rules in `_check_owner_only`. This record adds to those two and
 supersedes neither.
 
+## Compliance today
+
+Status stays `proposed` on purpose. The directory half of the Decision (only `suite.env` in `/etc/argus`, with the
+neighbour warning) is already in force. The file-contents half is **not** yet satisfied on a typical host: `HF_TOKEN`
+still lives in `suite.env` and is readable by every argus container that mounts `/etc/argus`, including retina's
+`faces` and its model libraries. That is a known, accepted exception until `HF_TOKEN` moves into SingGuard's own
+environment in argus-retina (no dated deadline yet; owner: that move in argus-retina). Until that lands, treat the
+file-contents rule as aspirational, keep the HF token fine-grained and read-only, and do not treat this ADR as
+`accepted`. New single-service secrets must not be added to the suite file in the meantime.
+
 ## Consequences
 
 - Good: no compose change anywhere; rotation keeps working.
 - Good: a second file in `/etc/argus` shows up in every service's log at startup, by name.
-- Bad: every container that mounts `/etc/argus` can read every value in `suite.env`, `HF_TOKEN` included. Accepted:
-  use a fine-grained, read-only HF token, and keep a single-service secret in that service's own environment. The first
-  follow-up is moving `HF_TOKEN` out of the suite file into SingGuard's own environment in argus-retina.
+- Bad: every container that mounts `/etc/argus` can read every value in `suite.env`, `HF_TOKEN` included. Accepted for
+  now as above; the first follow-up that can move this ADR to `accepted` is moving `HF_TOKEN` out of the suite file
+  into SingGuard's own environment in argus-retina.
 - Bad: the rule relies on operators; the warning reports drift, it does not prevent it, and it fires once per process,
   so a file added later shows at the next restart.
 
