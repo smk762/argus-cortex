@@ -281,6 +281,42 @@ def _comparison(**over: object) -> dict:
     return doc | over
 
 
+def test_output_unusable_reasons_must_agree_even_when_the_dict_is_empty() -> None:
+    """An empty summary cannot hide matches that carry unusable_reason (the check is bidirectional)."""
+    unusable = {
+        "image": "bad.png",
+        "nearest": None,
+        "distance": None,
+        "shared_joints": None,
+        "close": False,
+        "unusable_reason": "no_person",
+    }
+    with pytest.raises(ValidationError, match="output_unusable_reasons disagrees"):
+        PoseSetComparison.model_validate(
+            _comparison(
+                matches=[unusable],
+                output_count=1,
+                matched_count=0,
+                close_eligible=0,
+                close_share=0.0,
+                output_nn_distance=None,
+                output_unusable_reasons={},
+            )
+        )
+    ok = PoseSetComparison.model_validate(
+        _comparison(
+            matches=[unusable],
+            output_count=1,
+            matched_count=0,
+            close_eligible=0,
+            close_share=0.0,
+            output_nn_distance=None,
+            output_unusable_reasons={"no_person": 1},
+        )
+    )
+    assert ok.output_unusable_reasons == {"no_person": 1}
+
+
 def test_nearest_distance_quantiles_are_null_exactly_when_nothing_was_eligible() -> None:
     assert PoseSetComparison.model_validate(_comparison()).output_nn_distance is not None
     far = {"image": "o.png", "nearest": "r.png", "distance": 0.5, "shared_joints": 6, "close": False}
