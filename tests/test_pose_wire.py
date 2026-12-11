@@ -118,7 +118,8 @@ def test_keypoints_are_exactly_133_finite_points_scored_in_unit_range() -> None:
         PoseResult.model_validate(_result(people=[person | {"keypoints": person["keypoints"][:-1]}], primary=None))
     bad = [list(p) for p in person["keypoints"]]
     bad[0][2] = 1.5
-    with pytest.raises(ValidationError, match="outside"):
+    # Field(ge/le) on _Score refuses first; _check_keypoints would say "outside [0, 1]".
+    with pytest.raises(ValidationError, match="less than or equal to 1|outside"):
         PoseResult.model_validate(_result(people=[person | {"keypoints": bad}], primary=None))
 
 

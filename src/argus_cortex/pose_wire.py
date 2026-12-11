@@ -148,9 +148,13 @@ def _check_relative(path: str) -> str:
 # A path relative to a root (the scanned folder, the data root, a library's root), or an upload's name.
 RelPath = Annotated[str, AfterValidator(_check_relative)]
 
-# _check_keypoints refuses a score outside [0, 1] (with the keypoint's index); the schema states the same bound, so a
-# reader that validates with the committed schema alone refuses it too.
-_Score = Annotated[float, WithJsonSchema({"type": "number", "minimum": 0.0, "maximum": 1.0})]
+# Bound on the type and in _check_keypoints (which names the keypoint index); WithJsonSchema keeps the same
+# bound for a reader that validates with the committed schema alone.
+_Score = Annotated[
+    float,
+    Field(ge=0.0, le=1.0),
+    WithJsonSchema({"type": "number", "minimum": 0.0, "maximum": 1.0}),
+]
 Keypoint = tuple[float, float, _Score]
 Keypoints = Annotated[
     list[Keypoint],
