@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite file:** a root-owned file must be `root:argus` mode `640`; `0444`, or a root-owned file in another group, is
   no longer read. `/etc/argus` should hold only `suite.env` (a warning names anything else), and `suite.env` only what
   every argus container may read (ADR-0011, ADR-0013).
-- **GPU lock:** on each GPU host add `d /run/argus-gpu 2770 root argus -` to tmpfiles.d, then move every GPU service's
+- **GPU lock:** on each GPU host add `d /run/argus-gpu 3770 root argus -` to tmpfiles.d, then move every GPU service's
   lock mount from `/tmp/argus-gpu` to `/run/argus-gpu` at once (ADR-0014). `python -m argus_cortex.settings
   --container` prints the steps.
 - **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/etc/argus/suite.env`, naming every other entry in that directory (hidden and temporary files included) by name
   only; a directory it cannot list is skipped and the file is still read. `python -m argus_cortex.settings
   --container` states the rule, and the default report names other entries beside the system file as `--as` does.
-- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `2770`, and the lock file is `0660`** (#294,
+- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `3770`, and the lock file is `0660`** (#294,
   [ADR-0014](docs/adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md)). The lease opened it `0666`
   so any local user could hold the lock (a host-wide GPU stall) or replace it; it now makes it `0660` (narrowing a
   file an older cortex made `0666`) and relies on the setgid directory for group `argus`. `gpu.default_lock_path()`
@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `TMPFILES_LINE`; `python -m argus_cortex.settings --container` prints the host steps. The symlink and
   regular-file guards are unchanged. [`docs/gpu.md`](docs/gpu.md) is new.
   **Upgrading:** on each GPU host, add the tmpfiles.d line and create the directory
-  (`echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
+  (`echo 'd /run/argus-gpu 3770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
   `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`); change each GPU service's compose mount to
   `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu` (or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`),
   all services together, since they must share one file; restart them; then remove `/tmp/argus-gpu` and any

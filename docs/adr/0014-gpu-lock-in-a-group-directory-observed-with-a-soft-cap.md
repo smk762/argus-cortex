@@ -7,7 +7,7 @@ superseded-by: []
 tags: [gpu, cortex, security]
 ---
 
-# 0014. Keep the host GPU lock in a `root:argus 2770` directory, and observe holders with a soft cap
+# 0014. Keep the host GPU lock in a `root:argus 3770` directory, and observe holders with a soft cap
 
 ## Context and problem
 
@@ -34,7 +34,8 @@ model call or a debugger left attached holds every argus GPU service on the host
 
 ## Considered options
 
-1. **A `root:argus 2770` directory at `/run/argus-gpu`, made by tmpfiles.d, and a `0660` lock file** (chosen).
+1. **A `root:argus 3770` directory at `/run/argus-gpu`, made by tmpfiles.d, and a `0660` lock file** (chosen; sticky
+   added so another UID in `argus` cannot unlink a held lock and open a fresh inode beside it).
 2. **`/var/lib/argus/gpu`** with the same owner and mode (argus-cortex#294). Rejected: a lock needs nothing to survive a
    reboot, and `/run/argus-gpu` is already the path every compose file mounts the directory at inside its containers,
    so with it the host and container paths are the same.
@@ -45,13 +46,15 @@ model call or a debugger left attached holds every argus GPU service on the host
 
 ## Decision
 
-The lock directory is `/run/argus-gpu` (`gpu.LOCK_DIR`), `root:argus`, mode `2770` (`gpu.LOCK_DIR_MODE`), created at
-boot by the tmpfiles.d line `d /run/argus-gpu 2770 root argus -` (`gpu.TMPFILES_LINE`). Each GPU container mounts it at
-the same path and sets `ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock`. The lease opens the file with mode `0660`
-and `fchmod`s it to `0660` (`gpu.LOCK_FILE_MODE`) when it owns it, never `0666`; setgid keeps its group `argus`.
-`gpu.default_lock_path()` is in `/run/argus-gpu` when that directory exists, else `<tempdir>/argus-gpu.lock`. A lock
-directory every user can write to still works, with one warning per coordinator. `python -m argus_cortex.settings
---container` prints the host steps. The symlink and regular-file guards stay.
+The lock directory is `/run/argus-gpu` (`gpu.LOCK_DIR`), `root:argus`, mode `3770` (`gpu.LOCK_DIR_MODE`: setgid +
+sticky), created at boot by the tmpfiles.d line `d /run/argus-gpu 3770 root argus -` (`gpu.TMPFILES_LINE`). Each GPU
+container mounts it at the same path and sets `ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock`. The lease opens
+the file with mode `0660` and `fchmod`s it to `0660` (`gpu.LOCK_FILE_MODE`) when it owns it, never `0666`; setgid
+keeps its group `argus`, and sticky stops another UID from replacing the path under a held flock. After flock the
+lease also checks the path still names that inode and retries if not. `gpu.default_lock_path()` is in
+`/run/argus-gpu` when that directory exists, else `<tempdir>/argus-gpu.lock`. A lock directory every user can write to
+still works, with one warning per coordinator. `python -m argus_cortex.settings --container` prints the host steps.
+The symlink and regular-file guards stay.
 
 For the hold: once it has the lock, the holder writes a record into the lock file (caller, pid, hostname, acquire
 time; never a secret) and truncates it before unlocking. A waiter that times out reads it and names the holder and how
