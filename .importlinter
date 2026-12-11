@@ -47,6 +47,7 @@ source_modules =
     argus_cortex.wire
     argus_cortex.xmp
 forbidden_modules =
+    argus_cortex.cli
     argus_cortex.server
 
 [importlinter:contract:no-sibling-argus-packages]

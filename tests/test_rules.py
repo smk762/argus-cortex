@@ -110,7 +110,10 @@ def test_import_contracts_list_every_library_module() -> None:
     assert "argus_lens" in forbidden
 
     entry = parser["importlinter:contract:entrypoints-on-top"]
-    assert _contract_lines(entry["forbidden_modules"]) == {"argus_cortex.server"}
+    assert _contract_lines(entry["forbidden_modules"]) == {
+        "argus_cortex.cli",
+        "argus_cortex.server",
+    }
     # cli, server and __main__ are the entry points the contract allows. They are not in
     # source_modules; every other top-level module is.
     entry_points = {"argus_cortex.cli", "argus_cortex.server", "argus_cortex.__main__"}
