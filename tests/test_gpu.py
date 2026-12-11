@@ -147,9 +147,9 @@ def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Pa
 
     def waiter() -> None:
         try:
-            with gpu.LeaseCoordinator(
-                lock_path=str(path), timeout_s=2, poll_s=0.01, probe=lambda device: None
-            ).lease(caller="waiter", min_vram_mb=0):
+            with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=2, poll_s=0.01, probe=lambda device: None).lease(
+                caller="waiter", min_vram_mb=0
+            ):
                 got.append(os.stat(path).st_ino)
         except BaseException as exc:  # noqa: BLE001 — surface in the test thread
             err.append(exc)
