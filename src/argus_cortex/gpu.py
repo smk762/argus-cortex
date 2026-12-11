@@ -114,6 +114,9 @@ def _in_own_thread(
     """
     loop = asyncio.get_running_loop()
     fut: asyncio.Future = loop.create_future()
+    settled = threading.Event()
+    claimed = threading.Lock()
+    delivered = False
 
     def _orphan(result: object) -> None:
         if on_orphan is None:
@@ -124,6 +127,10 @@ def _in_own_thread(
             _log.warning("releasing an orphaned GPU lease failed", exc_info=True)
 
     def _settle(result: object, exc: BaseException | None) -> None:
+        nonlocal delivered
+        with claimed:
+            delivered = True
+        settled.set()
         if fut.cancelled():
             if exc is None and on_orphan is not None:
                 threading.Thread(target=_orphan, args=(result,), daemon=True, name="gpu-lease-orphan").start()
@@ -134,6 +141,7 @@ def _in_own_thread(
             fut.set_result(result)
 
     def _target() -> None:
+        nonlocal delivered
         try:
             result, exc = fn(*args), None
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting task
@@ -143,6 +151,20 @@ def _in_own_thread(
         except RuntimeError:  # the loop closed while we waited: nobody will take the result
             if exc is None:
                 _orphan(result)
+            return
+        # call_soon_threadsafe only fails if the loop is already closed. If it closes after
+        # the callback is queued, the callback is dropped and _settle never runs — release
+        # a successful result here rather than leave the lease to GC.
+        while not settled.wait(timeout=0.05):
+            if not loop.is_closed():
+                continue
+            with claimed:
+                if delivered:
+                    return
+                delivered = True
+            if exc is None:
+                _orphan(result)
+            return
 
     threading.Thread(target=_target, daemon=True, name="gpu-lease").start()
     return fut

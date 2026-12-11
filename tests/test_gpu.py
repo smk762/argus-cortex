@@ -478,6 +478,33 @@ def test_a_timer_does_not_outlive_its_lease(tmp_path: Path, caplog: pytest.LogCa
     assert "past ARGUS_GPU_LEASE_MAX_HOLD_S" not in caplog.text
 
 
+async def test_in_own_thread_orphans_when_settle_is_dropped_after_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the loop closes after call_soon_threadsafe queues _settle, the callback is discarded — release the lease."""
+    import asyncio
+
+    orphaned: list[object] = []
+    loop = asyncio.get_running_loop()
+    dropped = {"closed": False}
+    real_closed = loop.is_closed
+
+    def queue_without_running(callback, *args):  # noqa: ANN001
+        dropped["closed"] = True
+        return None
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_without_running)
+    monkeypatch.setattr(loop, "is_closed", lambda: dropped["closed"] or real_closed())
+
+    fut = gpu._in_own_thread(lambda: "lease-handle", on_orphan=orphaned.append)
+    for _ in range(100):
+        if orphaned:
+            break
+        await asyncio.sleep(0.02)
+    assert orphaned == ["lease-handle"]
+    fut.cancel()
+
+
 async def test_the_async_lease_records_its_holder_and_reports_its_hold(tmp_path: Path) -> None:
     coordinator = gpu.LeaseCoordinator(
         lock_path=str(tmp_path / "locks" / "gpu.lock"), timeout_s=1, probe=lambda device: None, max_hold_s=60
