@@ -46,8 +46,10 @@ tmpfiles.d line :data:`TMPFILES_LINE`. Each GPU container mounts that directory 
 same path and joins the group (``group_add: ["8120"]``); setgid gives the lock file
 group ``argus``, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
-exists and ``<tempdir>/argus-gpu.lock`` otherwise; ``ARGUS_GPU_LEASE_PATH`` overrides
-both. A lock directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``)
+exists, else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists, else
+``<tempdir>/argus-gpu-<uid>.lock`` (uid in the name so another user cannot pre-create
+the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides both. A lock
+directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``)
 still works, with one warning per coordinator. ``flock`` works across containers on
 one host kernel. NVML is behind the ``[gpu]`` extra (``nvidia-ml-py``) and imported
 only when probed.
@@ -222,13 +224,18 @@ _HOLDER_FIELD_MAX = 64
 
 
 def default_lock_path() -> str:
-    """``/run/argus-gpu/argus-gpu.lock`` when :data:`LOCK_DIR` exists, else ``<tempdir>/argus-gpu.lock``.
+    """``/run/argus-gpu/argus-gpu.lock`` when :data:`LOCK_DIR` exists.
 
-    The fallback is shared only by processes that share that temp directory, and every local user can write there.
+    Else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists (per-user runtime).
+    Else ``<tempdir>/argus-gpu-<uid>.lock``: a fixed name in a world-writable tempdir would
+    let another uid pre-create or symlink the path; the opener also uses ``O_NOFOLLOW``.
     """
     if os.path.isdir(LOCK_DIR):
         return os.path.join(LOCK_DIR, LOCK_NAME)
-    return os.path.join(tempfile.gettempdir(), LOCK_NAME)
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if runtime and os.path.isdir(runtime):
+        return os.path.join(runtime, LOCK_NAME)
+    return os.path.join(tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
 
 
 def _clean(value: object) -> str | None:

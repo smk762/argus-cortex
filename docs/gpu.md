@@ -39,11 +39,12 @@ Each GPU service's compose file mounts the directory at the same path and joins 
       - "8120"
 ```
 
-Without `ARGUS_GPU_LEASE_PATH`, the lock is `/run/argus-gpu/argus-gpu.lock` when that directory exists and
-`<tempdir>/argus-gpu.lock` otherwise (a bare-metal host that hasn't made it). The lease makes the file `0660` when it
-owns it, whatever the umask, and narrows a file an older cortex made `0666`. It still refuses a symlink or anything
-but a regular file at the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`)
-still works, and each coordinator logs one warning that names this directory.
+Without `ARGUS_GPU_LEASE_PATH`, the lock is `/run/argus-gpu/argus-gpu.lock` when that directory exists, else
+`$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else `<tempdir>/argus-gpu-<uid>.lock` (a fixed name in a
+shared tempdir would let another uid plant or hold the path). The lease makes the file `0660` when it owns it, whatever
+the umask, and narrows a file an older cortex made `0666`. It still refuses a symlink or anything but a regular file at
+the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`) still works, and each
+coordinator logs one warning that names this directory.
 
 ### Moving from `/tmp/argus-gpu`
 
