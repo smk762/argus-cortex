@@ -183,14 +183,13 @@ def test_api_token_required_says_what_the_dependency_does(monkeypatch: pytest.Mo
 
 def test_the_token_is_never_logged_or_echoed(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     monkeypatch.setenv(VAR, SECRET)
-    client = make_app(open_without_token=True)
     with caplog.at_level(logging.DEBUG):
-        replies = [
-            client.post("/items/1"),
-            client.post("/items/1", headers=auth("wrong")),
-            client.post("/items/1", headers=auth()),
-        ]
-    assert all(SECRET not in r.text and SECRET not in str(r.headers) for r in replies)
+        client = make_app(open_without_token=True)
+        missing = client.post("/items/1")
+        wrong = client.post("/items/1", headers=auth("wrong"))
+        ok = client.post("/items/1", headers=auth())
+    assert missing.status_code == 401 and wrong.status_code == 401 and ok.status_code == 200
+    assert all(SECRET not in r.text and SECRET not in str(r.headers) for r in (missing, wrong, ok))
     assert SECRET not in caplog.text
 
 
