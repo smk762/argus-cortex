@@ -109,11 +109,11 @@ On the host, once:
   sudo groupadd --gid {gid} {group}
   sudo usermod -aG {group} "$USER"
   sudo install -d -m 755 {system_dir}
-  sudo install -o root -g {group} -m 640 {mine} {system}
-  rm {mine}
+  sudo install -o root -g {group} -m 640 {mine} {system} && rm {mine}
 
-The group takes effect at your next login. Removing your own copy keeps one file: with none of your own, your
-shell reads {system} too.
+The group takes effect at your next login. The ``rm`` runs only after ``install`` succeeds, so a failed install
+leaves your copy. Removing your own copy then keeps one file: with none of your own, your shell reads {system}
+too.
 
 Edit it afterwards with: sudoedit {system}
 
