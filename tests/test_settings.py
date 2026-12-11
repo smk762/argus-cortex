@@ -207,6 +207,21 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
+def test_suite_settings_never_raises_on_an_unexpected_read_failure(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Docstring contract: a non-SettingsRefused failure from the reader yields empty settings, not a crash."""
+    suite.write_text("ARGUS_T_TOKEN=ok\n", encoding="utf-8")
+
+    def boom(_path: object) -> dict[str, str]:
+        raise ValueError("simulated parse blow-up")
+
+    monkeypatch.setattr(settings, "read_suite_file", boom)
+    with caplog.at_level(logging.WARNING):
+        assert settings.suite_settings() == {}
+    assert any("ValueError" in m for m in caplog.messages)
+
+
 def test_a_bad_line_is_reported_by_number_never_by_content(suite: Path, caplog: pytest.LogCaptureFixture) -> None:
     suite.write_text(f"GOOD=1\n{SECRET}\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
