@@ -168,10 +168,6 @@ def test_agent_instruction_stubs_are_code_owned() -> None:
     """AGENTS.md and the Cursor pack rule can redirect agents; CODEOWNERS must require owner review."""
     root = Path(__file__).resolve().parents[1]
     owners = (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
-    owned = {
-        line.split()[0]
-        for line in owners.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    }
+    owned = {line.split()[0] for line in owners.splitlines() if line.strip() and not line.lstrip().startswith("#")}
     assert "/AGENTS.md" in owned
     assert "/.cursor/rules/agent-coding-packs.mdc" in owned
