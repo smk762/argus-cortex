@@ -327,6 +327,27 @@ def test_only_cr_and_lf_end_a_line() -> None:
 
 
 @posix_only
+def test_as_checks_the_system_or_named_path_not_a_lone_host_user_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--as`` models a container: never use the host user's suite file just because candidates has one entry."""
+    from argus_cortex.settings import __main__ as settings_main
+
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    mine = tmp_path / "suite.env"
+    mine.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
+    mine.chmod(0o600)
+    system = tmp_path / "etc-argus" / "suite.env"  # does not exist: container path with no mount
+    # Trap: a single host-user candidate (the old branch used candidates[0] when len==1).
+    monkeypatch.setattr(settings_main, "suite_file_candidates", lambda: (mine,))
+    monkeypatch.setattr(settings_main, "SYSTEM_SUITE_FILE", str(system))
+    assert main(["--as", str(os.geteuid())]) == 0
+    out = capsys.readouterr().out
+    assert f"no {system}" in out
+    assert "would read" not in out
+
+
+@posix_only
 def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFixture[str]) -> None:
     suite.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
     assert main(["--container"]) == 0
