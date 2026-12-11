@@ -172,9 +172,7 @@ def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
     # and a leftover / ignored reasons map must not reject the payload either.
     old = PoseSetStats.model_validate(_STATS | {"puppet_version": "1.1"})
     assert old.unusable_reasons == {} and old.count - old.usable == 2
-    leftover = PoseSetStats.model_validate(
-        _STATS | {"puppet_version": "1.1", "unusable_reasons": {"no_person": 99}}
-    )
+    leftover = PoseSetStats.model_validate(_STATS | {"puppet_version": "1.1", "unusable_reasons": {"no_person": 99}})
     assert leftover.unusable_reasons == {"no_person": 99}
     with pytest.raises(ValidationError, match="unusable_reasons"):
         PoseSetStats.model_validate(_STATS | {"puppet_version": "1.2", "unusable_reasons": {"no_person": 99}})
