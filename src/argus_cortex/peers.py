@@ -290,6 +290,7 @@ async def _adiscover(name: str, transport: Any) -> Peer | None:
         peer, why = None, f"the directory could not be asked ({type(exc).__name__})"
     return _settle(key, name, peer, why)
 
+
 def resolve_peer(
     name: str, *env: str, default: str | None = None, discover: bool = False, transport: Any = None
 ) -> Peer | None:
