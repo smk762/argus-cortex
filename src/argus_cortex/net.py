@@ -135,8 +135,9 @@ def _embedded_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
         return ip.sixtofour
     if ip.teredo is not None:
         return ip.teredo[1]
-    if ip in _NAT64 or ip in _NAT64_LOCAL:
+    if ip in _NAT64:  # well-known 64:ff9b::/96 only: IPv4 sits in the low 32 bits
         return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    # RFC 8215 local-use (64:ff9b:1::/48) uses RFC 6052 layouts that vary by prefix length; not decoded here.
     # IPv4-compatible (::a.b.c.d, deprecated): anything in ::/96 except :: and ::1
     if int(ip) >> 32 == 0 and int(ip) > 1:
         return ipaddress.IPv4Address(int(ip))
@@ -147,6 +148,9 @@ def is_public_ip(ip: IP | str) -> bool:
     """Whether *ip* (and any IPv4 address embedded in it) is globally routable unicast."""
     addr = ipaddress.ip_address(str(ip).split("%", 1)[0])
     if isinstance(addr, ipaddress.IPv6Address):
+        # Local-use NAT64: refuse the whole prefix rather than guess the embedded IPv4 layout.
+        if addr in _NAT64_LOCAL:
+            return False
         inner = _embedded_v4(addr)
         if inner is not None and not is_public_ip(inner):
             return False
