@@ -152,7 +152,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changed it changed the settings for every other. Its docstring now says what the code always did: a refused
   suite file gives no settings, and a later candidate is not read in its place.
 - **`puppet-wire-schema.json` bounds a keypoint's score to [0, 1]**, as the models always have: a reader validating
-  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added".
+  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added". The file was not
+  in any earlier cortex tag (`v0.20.0` is the first that ships it, already with this bound), so
+  `test_schema_compat` had no prior tagged copy to compare and correctly did not flag the tighten.
 - **A re-run of the release workflow reaches the GitHub Release and the stage dispatch**: both PyPI uploads skip
   files already there instead of failing, which had skipped every job gated on the upload.
 - **Tests.** `test_suite_map` finds a section by its whole heading (not a prefix), counts a `type X = ...` alias
