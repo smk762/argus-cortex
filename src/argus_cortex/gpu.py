@@ -329,7 +329,9 @@ class LeaseCoordinator:
             self._warn_if_open(directory)
         # Several UIDs can write the lock directory, so never follow a symlink
         # planted at the lock path (the fchmod below would change its target's
-        # mode), and only touch a regular file we own.
+        # mode), and only touch a regular file we own. A hard link planted there
+        # is refused too: the holder record and the release's ftruncate would
+        # overwrite and empty whatever file it names.
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
             fd = os.open(self.lock_path, flags, LOCK_FILE_MODE)
@@ -341,6 +343,8 @@ class LeaseCoordinator:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
                 raise RuntimeError(f"GPU lock path {self.lock_path} is not a regular file")
+            if st.st_nlink != 1:
+                raise RuntimeError(f"GPU lock path {self.lock_path} has other hard links; refusing to write it")
             # 0o660, never 0o666: services in different containers run as
             # different users but share group argus, which the setgid LOCK_DIR
             # gives the file. os.open's mode is masked by umask, so chmod the fd or

@@ -101,6 +101,24 @@ def test_lock_path_symlink_is_refused_and_its_target_left_alone(tmp_path: Path) 
     assert target.stat().st_mode & 0o777 == 0o600
 
 
+def test_lock_path_hard_link_is_refused_and_its_target_left_alone(tmp_path: Path) -> None:
+    """A hard link planted at the shared lock path must not let the lease chmod, overwrite or empty its target."""
+    target = tmp_path / "secret.cfg"
+    target.write_text("token")
+    target.chmod(0o600)
+    link = tmp_path / "gpu.lock"
+    os.link(target, link)
+    with (
+        pytest.raises(RuntimeError, match="hard links"),
+        gpu.LeaseCoordinator(lock_path=str(link), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+    assert target.read_text() == "token"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
 def test_lock_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
     fifo = tmp_path / "gpu.lock"
     os.mkfifo(fifo)
