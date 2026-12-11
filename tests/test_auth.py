@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from argus_cortex import settings
 from argus_cortex.auth import bearer, check_bearer
 
 
@@ -73,6 +74,14 @@ def test_unset_token_closes_the_route(monkeypatch) -> None:
     assert r.status_code == 503 and "ARGUS_ADMIN_TOKEN" in r.text
     monkeypatch.setenv("ARGUS_ADMIN_TOKEN", "   ")  # blank counts as unset
     assert app_with(bearer()).post("/admin/unload").status_code == 503
+
+
+def test_token_strips_so_whitespace_only_is_blank(monkeypatch) -> None:
+    """Even if a source hands back spaces, _token must treat them as unset (docstring: blank → \"\")."""
+    from argus_cortex.auth import _token
+
+    monkeypatch.setattr(settings, "get", lambda name, default="": "  \n\t")
+    assert _token("ARGUS_ADMIN_TOKEN") == ""
 
 
 def test_open_when_unset_is_explicit_and_logged(monkeypatch, caplog) -> None:

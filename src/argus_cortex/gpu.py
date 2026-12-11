@@ -48,11 +48,12 @@ group ``argus``, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
 exists, else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists, else
 ``<tempdir>/argus-gpu-<uid>.lock`` (uid in the name so another user cannot pre-create
-the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides both. A lock
-directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``)
-still works, with one warning per coordinator. ``flock`` works across containers on
-one host kernel. NVML is behind the ``[gpu]`` extra (``nvidia-ml-py``) and imported
-only when probed.
+the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides that choice. A lock
+directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
+or a world-writable temp dir) is refused: any local user could hold the lock forever.
+Set :data:`ALLOW_OPEN_LOCK_DIR_VAR` to keep that path during cutover (one warning per
+coordinator). ``flock`` works across containers on one host kernel. NVML is behind the
+``[gpu]`` extra (``nvidia-ml-py``) and imported only when probed.
 
 How long a holder keeps it (ADR-0014): ``flock`` has no expiry and no stealing, so the
 lease observes instead. The holder writes who it is into the lock file (caller, pid,
@@ -116,6 +117,9 @@ def _in_own_thread(
     """
     loop = asyncio.get_running_loop()
     fut: asyncio.Future = loop.create_future()
+    settled = threading.Event()
+    claimed = threading.Lock()
+    delivered = False
 
     def _orphan(result: object) -> None:
         if on_orphan is None:
@@ -126,6 +130,10 @@ def _in_own_thread(
             _log.warning("releasing an orphaned GPU lease failed", exc_info=True)
 
     def _settle(result: object, exc: BaseException | None) -> None:
+        nonlocal delivered
+        with claimed:
+            delivered = True
+        settled.set()
         if fut.cancelled():
             if exc is None and on_orphan is not None:
                 threading.Thread(target=_orphan, args=(result,), daemon=True, name="gpu-lease-orphan").start()
@@ -136,6 +144,7 @@ def _in_own_thread(
             fut.set_result(result)
 
     def _target() -> None:
+        nonlocal delivered
         try:
             result, exc = fn(*args), None
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting task
@@ -145,6 +154,20 @@ def _in_own_thread(
         except RuntimeError:  # the loop closed while we waited: nobody will take the result
             if exc is None:
                 _orphan(result)
+            return
+        # call_soon_threadsafe only fails if the loop is already closed. If it closes after
+        # the callback is queued, the callback is dropped and _settle never runs — release
+        # a successful result here rather than leave the lease to GC.
+        while not settled.wait(timeout=0.05):
+            if not loop.is_closed():
+                continue
+            with claimed:
+                if delivered:
+                    return
+                delivered = True
+            if exc is None:
+                _orphan(result)
+            return
 
     threading.Thread(target=_target, daemon=True, name="gpu-lease").start()
     return fut
@@ -217,6 +240,8 @@ LOCK_FILE_MODE = 0o660
 LOCK_NAME = "argus-gpu.lock"
 TMPFILES_LINE = f"d {LOCK_DIR} {LOCK_DIR_MODE:o} root {settings.SUITE_GROUP} -"
 """The ``/etc/tmpfiles.d/argus-gpu.conf`` line that makes :data:`LOCK_DIR` at every boot (``/run`` is a tmpfs)."""
+ALLOW_OPEN_LOCK_DIR_VAR = "ARGUS_GPU_ALLOW_OPEN_LOCK_DIR"
+"""Opt-in to take a lease in a world-writable lock directory (the old ``1777`` path) during cutover."""
 
 _UNKNOWN_HOLDER = "an unknown holder"
 _HOLDER_MAX_BYTES = 1024
@@ -333,7 +358,7 @@ class LeaseCoordinator:
         directory = os.path.dirname(self.lock_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-            self._warn_if_open(directory)
+            self._refuse_if_open(directory)
         # Several UIDs can write the lock directory, so never follow a symlink
         # planted at the lock path (the fchmod below would change its target's
         # mode), and only touch a regular file we own. A hard link planted there
@@ -395,23 +420,30 @@ class LeaseCoordinator:
         finally:
             os.close(fd)
 
-    def _warn_if_open(self, directory: str) -> None:
-        """Warn once per coordinator when every local user can write the lock directory (the old ``1777`` one)."""
-        if self._warned_open_dir:
-            return
+    def _refuse_if_open(self, directory: str) -> None:
+        """Refuse a lock directory every local user can write (the old ``1777`` one), unless opted in."""
         try:
             mode = os.stat(directory).st_mode
         except OSError:
             return
-        if mode & stat.S_IWOTH:
-            self._warned_open_dir = True
-            _log.warning(
-                "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
-                "use %s instead (tmpfiles.d: %s; ADR-0014)",
-                directory,
-                LOCK_DIR,
-                TMPFILES_LINE,
-            )
+        if not mode & stat.S_IWOTH:
+            return
+        if settings.get(ALLOW_OPEN_LOCK_DIR_VAR, "").lower() in {"1", "true", "yes", "on"}:
+            if not self._warned_open_dir:
+                self._warned_open_dir = True
+                _log.warning(
+                    "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
+                    "use %s instead (tmpfiles.d: %s; ADR-0014)",
+                    directory,
+                    LOCK_DIR,
+                    TMPFILES_LINE,
+                )
+            return
+        raise RuntimeError(
+            f"GPU lock directory {directory} is writable by every local user, who can then hold or replace the lock; "
+            f"use {LOCK_DIR} instead (tmpfiles.d: {TMPFILES_LINE}; ADR-0014), or set {ALLOW_OPEN_LOCK_DIR_VAR}=1 "
+            f"to keep this path during cutover"
+        )
 
     def _write_holder(self, fd: int, caller: str) -> None:
         """Record who holds the lock, for a waiter that times out. Write, then trim: no reader sees it empty."""

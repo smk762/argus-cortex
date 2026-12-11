@@ -214,6 +214,24 @@ def test_cross_site_refuse_allows_same_host_by_address(host: str) -> None:
     assert client.post("/", headers={"Origin": f"http://{host}"}).status_code == 200
 
 
+@pytest.mark.parametrize(
+    "host",
+    ["localhost:8000", "LOCALHOST:8000", "127.0.0.1:8080", "[::1]:8080", "localhost", "127.0.0.1"],
+)
+def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) -> None:
+    """``_rebind_proof`` must strip the port itself; a raw Host header often includes one."""
+    from argus_cortex.server import _rebind_proof
+
+    assert _rebind_proof(host) is True
+
+
+@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80"])
+def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
+    from argus_cortex.server import _rebind_proof
+
+    assert _rebind_proof(host) is False
+
+
 def test_cross_site_read_is_never_gated() -> None:
     client = TestClient(_app(cross_site_refuse([])))
     assert client.get("/", headers={"Origin": "https://evil.example"}).status_code == 200

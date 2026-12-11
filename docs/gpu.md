@@ -43,16 +43,26 @@ Without `ARGUS_GPU_LEASE_PATH`, the lock is `/run/argus-gpu/argus-gpu.lock` when
 `$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else `<tempdir>/argus-gpu-<uid>.lock` (a fixed name in a
 shared tempdir would let another uid plant or hold the path). The lease makes the file `0660` when it owns it, whatever
 the umask, and narrows a file an older cortex made `0666`. It still refuses a symlink or anything but a regular file at
-the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`) still works, and each
-coordinator logs one warning that names this directory.
+the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`, or a world-writable
+temp dir) is refused: any local user could create the lock first and hold it forever. Set
+`ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only during cutover; then each coordinator logs one warning that names this
+directory.
 
 ### Moving from `/tmp/argus-gpu`
 
+`flock` only excludes holders of the **same** file. If some services still use `/tmp/argus-gpu` while others use
+`/run/argus-gpu`, both can hold a lease at once. Cut over in one stop:
+
 1. Make `/run/argus-gpu` as above.
-2. In each GPU service's compose file (curator, lens, cull, forge, retina's `singguard` and `faces`), change the mount's
-   default to `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}`, or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`. Every
-   service on the host must name the same directory, so switch them together.
-3. Restart them, then remove `/tmp/argus-gpu` and any tmpfiles.d line that made it.
+2. **Stop every GPU service on the host** (curator, lens, cull, forge, retina's `singguard` and `faces`, and any other
+   process that takes the host lease). Do not leave one running on the old path while another is switched.
+3. In each of those services' compose files, change the mount's default to
+   `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}`, or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`. Every service on
+   the host must name the same directory.
+4. Start them again on the new path.
+5. **Before removing the old directory**, confirm nothing still holds a lock there, e.g.
+   `fuser -v /tmp/argus-gpu/argus-gpu.lock` (or `lsof`) reports no process. Only then remove `/tmp/argus-gpu` and any
+   tmpfiles.d line that made it.
 
 ## How long a holder keeps it
 
