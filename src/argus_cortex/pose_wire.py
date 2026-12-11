@@ -477,9 +477,11 @@ class PoseSetStats(_Versioned):
     def _counts_agree(self) -> PoseSetStats:
         if self.usable > self.count:
             raise ValueError(f"usable {self.usable} exceeds count {self.count}")
-        _check_reason_counts(self.unusable_reasons, self.count - self.usable, "unusable_reasons")
-        if _since(self.puppet_version, (1, 2)) and any(not i.usable and i.unusable_reason is None for i in self.items):
-            raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
+        # Reasons exist from puppet_version 1.2; pre-1.2 payloads carry {} and must not be judged against the tally.
+        if _since(self.puppet_version, (1, 2)):
+            _check_reason_counts(self.unusable_reasons, self.count - self.usable, "unusable_reasons")
+            if any(not i.usable and i.unusable_reason is None for i in self.items):
+                raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
         if self.comparable_pairs > self.usable * (self.usable - 1) // 2:
             raise ValueError(f"comparable_pairs {self.comparable_pairs} exceeds the {self.usable} usable poses' pairs")
         if self.cluster_count != len(self.clusters):
