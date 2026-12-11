@@ -251,10 +251,7 @@ def _as_user(spec: str) -> int:
         return 0
     path = Path(named).expanduser() if named else Path(SYSTEM_SUITE_FILE)
     if not path.exists():
-        print(
-            f"suite file: no {path}, so nothing to check "
-            "(a container with no file starts with no shared settings)"
-        )
+        print(f"suite file: no {path}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
     _say_neighbours(path)
     st = os.stat(path)
