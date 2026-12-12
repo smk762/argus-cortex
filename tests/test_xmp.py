@@ -308,13 +308,13 @@ def test_a_plain_integer_rating_is_read(good: str) -> None:
 def test_the_sidecar_is_fsynced_before_it_replaces_the_old_one(tmp_path, monkeypatch) -> None:
     import os
 
-    import argus_cortex.xmp as xmp_mod
+    import argus_cortex.fs as fs_mod
 
     image = tmp_path / "a.jpg"
     events: list[str] = []
     real_fsync, real_replace = os.fsync, os.replace
-    monkeypatch.setattr(xmp_mod.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd))[1])
-    monkeypatch.setattr(xmp_mod.os, "replace", lambda a, b: (events.append("replace"), real_replace(a, b))[1])
+    monkeypatch.setattr(fs_mod.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd))[1])
+    monkeypatch.setattr(fs_mod.os, "replace", lambda a, b: (events.append("replace"), real_replace(a, b))[1])
     write_xmp(image, XmpData(keywords=["cat"]))
     assert events[:2] == ["fsync", "replace"]  # file data durable before the rename
     assert events[-1] == "fsync"  # then the directory, so the rename is too

@@ -21,7 +21,6 @@ import contextlib
 import io
 import os
 import re
-import tempfile
 import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -29,6 +28,8 @@ from typing import Literal
 from xml.parsers import expat
 
 from pydantic import BaseModel, Field
+
+from argus_cortex.fs import fsync_dir, write_atomic
 
 NS: dict[str, str] = {
     "x": "adobe:ns:meta/",
@@ -475,20 +476,6 @@ def write_xmp(image_path: str | os.PathLike[str], data: XmpData, *, replace: boo
         return _write_locked(sidecar, data, replace=replace)
 
 
-def _fsync_dir(directory: Path) -> None:
-    """Make a rename in *directory* durable (POSIX; a no-op where a directory can't be opened)."""
-    try:
-        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError:  # pragma: no cover - Windows
-        return
-    try:
-        os.fsync(fd)
-    except OSError:  # pragma: no cover - filesystems that refuse fsync on a directory
-        pass
-    finally:
-        os.close(fd)
-
-
 @contextlib.contextmanager
 def _dir_lock(directory: Path):
     """Exclusive advisory lock on *directory* itself, so no lock file is left
@@ -514,16 +501,6 @@ def _write_locked(sidecar: Path, data: XmpData, *, replace: bool) -> Path:
     # mkstemp creates 0600; keep the old sidecar's mode (or a world-readable
     # default) so other tools — e.g. an Immich container user — can still read it.
     mode = sidecar.stat().st_mode & 0o777 if exists else 0o644
-    fd, tmp = tempfile.mkstemp(dir=sidecar.parent, prefix=f".{sidecar.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(doc)
-            fh.flush()
-            os.fsync(fh.fileno())  # else a crash after the rename can leave an empty sidecar
-        os.chmod(tmp, mode)
-        os.replace(tmp, sidecar)
-        _fsync_dir(sidecar.parent)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    return sidecar
+    written = write_atomic(sidecar, doc, mode=mode, dir_fsync=False)
+    fsync_dir(sidecar.parent)  # best-effort fsync of the directory after the replace
+    return written
