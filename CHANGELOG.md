@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   figure in; mint sends lens, curator and forge their `ARGUS_<PEER>_API_TOKEN` through `peers.peer_auth_headers`.
 - `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
   its `ARGUS_CURATOR_API_TOKEN` through `peers.peer_auth_headers`, and echo its own clone token on the clone routes.
+- Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
 
 ### Fixed
 
