@@ -70,17 +70,18 @@ def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
 def test_a_mistyped_quote_reaches_the_caller_as_an_unrecognised_value_not_unset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # argus-forge turns read-only on for any value it does not recognise: an unclosed quote must not switch it off.
+    # A bad quote is the raw text, not unset. env_flag refuses that text instead of turning a guard off.
     path = tmp_path / "suite.env"
     path.write_text('MADE_UP_GUARD="true\nMADE_UP_PORT="80\n')
     path.chmod(0o600)
     monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
     with caplog.at_level("WARNING"):
         assert settings.get("MADE_UP_GUARD") == '"true'
-        assert env_flag("MADE_UP_GUARD") is False
+        with pytest.raises(ValueError, match="MADE_UP_GUARD"):
+            env_flag("MADE_UP_GUARD")
         assert settings.get_int("MADE_UP_PORT", 7) == 7
     assert "lines that are not NAME=value: 1, 2" in caplog.text
-    assert "MADE_UP_GUARD" in caplog.text and "MADE_UP_PORT" in caplog.text
+    assert "MADE_UP_PORT" in caplog.text
 
 
 def test_a_blank_value_with_a_comment_is_blank_not_the_comment() -> None:
