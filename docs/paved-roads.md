@@ -79,6 +79,9 @@ need timeouts, not an SSRF policy; `timeout=` is required by the `missing-timeou
 ```python
 bearer(env_var="ARGUS_ADMIN_TOKEN", *, open_when_unset=False)  # a FastAPI/Starlette dependency
 check_bearer(header, token) -> bool                           # the constant-time core
+admin_bearer(env_var="ARGUS_ADMIN_TOKEN", *, listen_host)     # bearer + the suite's one dev opt-out
+admin_insecure_refusal(listen_host) -> str | None             # why the opt-out is off now (None: it applies)
+ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 ```
 
 | Question | Decision | Why |
@@ -91,6 +94,30 @@ check_bearer(header, token) -> bool                           # the constant-tim
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
 | Shape | A per-route dependency, not middleware | Admin routes are a handful per server; read routes stay open |
 | Renamed variable | `env_var` may be a declared `Setting`; its aliases are read after the name | A token renamed to `ARGUS_<SERVICE>_<NAME>` (ADR-0010) keeps working under its old name |
+| A dev opt-out for admin routes | `admin_bearer`, never a hand-written one: open only while the token is unset **and** `ARGUS_ADMIN_INSECURE` is exactly `1` **and** `listen_host` is loopback **and** `ARGUS_PUBLISHED_BIND` is set and loopback, all read per request | Six repos wrote this by hand (ai-code-auditor#771) with two flag names, three ways of parsing the flag and bind checks in two of them; the reference is at least as strict as each (`tests/test_auth_admin_oracle.py`) |
+| The opt-out's name | `ARGUS_ADMIN_INSECURE`, the name with more uses across the suite (97 lines in 3 repos against 68 in 2 for `ARGUS_ADMIN_OPEN`, 2026-12-12). `ARGUS_ADMIN_OPEN` is read when the new name is unset, with a warning logged once, until 0.22.0 | One name, so one suite rule can find every use; the old name keeps working for a release so no dev setup breaks silently |
+| The opt-out's value | Exactly `1` (whitespace stripped). `true`, `yes` and any typo stay closed and the 503 says so | The strictest parse among the copies; a value nobody meant as "open" never opens |
+| A container | The opt-out never applies when the server listens on `0.0.0.0` | Every container on its network reaches it, whatever compose publishes, so in compose the token is required |
+| Neither token nor opt-out | `503` naming the token variable and what the opt-out still lacks; never a value | "Closed" should say how to open it, so nobody reaches for `open_when_unset=True` instead |
+| `open_when_unset` | Stays public, unchanged | Owner decision (ai-code-auditor#771). The suite rule flags a literal `True` outside cortex, so new uses go through `admin_bearer` |
+
+#### Migrating a hand-written admin check
+
+No codemod: the local copies differ in shape (a pair of `bearer`s picked per request, a local header compare, a
+`required=` switch). By hand, per server:
+
+1. Replace the local check (`_require_admin`, `_admin_open_allowed`, `admin_insecure`, the `bearer(...,
+   open_when_unset=True)` beside a closed one) with one module-level `require_admin = admin_bearer(listen_host=...)`.
+   Pass the address the server listens on: the `--host` it was started with, or a callable reading `UVICORN_HOST`
+   (`lambda: os.environ.get("UVICORN_HOST", "0.0.0.0")`), so an unset host counts as every interface.
+2. A server with no dev opt-out at all (a token that is optional on a write route) uses `bearer()` instead: closed.
+3. Rename `ARGUS_ADMIN_OPEN` to `ARGUS_ADMIN_INSECURE` in compose files, `.env.example` and docs, and set
+   `ARGUS_PUBLISHED_BIND` beside it where a developer runs with the opt-out.
+4. Delete the local flag parser and loopback check, and the repo's own test of them; keep a test that the admin
+   routes answer 503 with no token.
+
+argus-ci's suite rule `admin-fail-open` flags what is left: a literal `open_when_unset=True`/`open_without_token=True`,
+a hand-written "token unset, let it through" branch, and the old flag name.
 
 ### 3a. Bind loopback; gate write routes with a service token ([ADR-0012](adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md))
 
