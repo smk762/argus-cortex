@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+from pathlib import Path
 
 import pytest
 from hypothesis import given
@@ -82,6 +83,21 @@ def test_token_strips_so_whitespace_only_is_blank(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "get", lambda name, default="": "  \n\t")
     assert _token("ARGUS_ADMIN_TOKEN") == ""
+
+
+def test_migration_never_opens_a_mutating_admin_route() -> None:
+    """The paved-road auth table must not tell a migration to pass ``open_when_unset`` on a write.
+
+    ``api_token`` already refuses a network-reachable service with no token. The admin-token
+    migration has to say the same thing for routes that mutate or delete, and must not hand
+    that flag out for every route that happens to be open today.
+    """
+    text = (Path(__file__).resolve().parents[1] / "docs" / "paved-roads.md").read_text(encoding="utf-8")
+    section = text.split("## 3. ", 1)[1].split("### 3a.", 1)[0]
+    assert "codemod passes `open_when_unset=True`" not in section
+    assert "Never `open_when_unset=True`" in section
+    assert "network-reachable service" in section
+    assert "/admin/evict" in section and "DELETE /tenants" in section
 
 
 def test_open_when_unset_is_explicit_and_logged(monkeypatch, caplog) -> None:

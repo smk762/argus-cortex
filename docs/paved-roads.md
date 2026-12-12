@@ -83,8 +83,9 @@ check_bearer(header, token) -> bool                           # the constant-tim
 
 | Question | Decision | Why |
 |---|---|---|
-| Token not configured | **Refuse** (503 "admin token not configured") unless `open_when_unset=True` | The `fail_open` class: today most admin routes are open when the variable is unset, and nothing says so |
-| Migrating a route that's open today | The codemod passes `open_when_unset=True` explicitly | Behaviour doesn't change silently; the open default becomes visible in code and can be removed per repo |
+| Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
+| Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
+| A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is a loopback-only read-only exemption, as `open_without_token` is. A service that can be reached off the box never runs an admin route unauthenticated |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
 | Header format | `Authorization: Bearer <token>`, scheme case-insensitive, surrounding whitespace ignored | RFC 6750; comparing the whole header string rejects valid clients |
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
