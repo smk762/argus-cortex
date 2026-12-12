@@ -22,6 +22,19 @@
 * *env_var* may be a declared :class:`~argus_cortex.settings.Setting` instead of a name, so a token renamed to
   ``ARGUS_<SERVICE>_<NAME>`` (ADR-0010) still reads its old name as an alias.
 
+``admin_bearer()`` is the same check with the suite's one dev opt-out (ai-code-auditor#771), for a server that wants
+its admin routes usable on a developer's machine before anyone sets a token::
+
+    require_admin = admin_bearer(listen_host=lambda: os.environ.get("UVICORN_HOST", "0.0.0.0"))
+
+* A token, once set, always wins: the opt-out never opens a route that has one.
+* With no token the route is closed (``503``) unless **all** of these hold, read on every request:
+  ``ARGUS_ADMIN_INSECURE`` is exactly ``1``; *listen_host* is loopback; and ``ARGUS_PUBLISHED_BIND`` (where compose
+  publishes the port) is set and loopback. A container that listens on ``0.0.0.0`` is reachable from its network
+  whatever it publishes, so in compose the token is always required.
+* The ``503`` says which of those is missing, so "neither token nor opt-out configured" is never a silent refusal.
+* ``ARGUS_ADMIN_OPEN``, the opt-out's old name, is still read until 0.22.0, with a warning logged once.
+
 Design: ``docs/paved-roads.md``. Starlette is behind the ``[server]`` extra (FastAPI ships it).
 """
 
@@ -32,6 +45,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from argus_cortex import settings
+from argus_cortex.net import is_loopback_host
 from argus_cortex.settings import Setting
 
 try:
@@ -40,9 +54,19 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("argus_cortex.auth requires Starlette: pip install argus-cortex[server]") from exc
 
-__all__ = ["bearer", "check_bearer"]
+__all__ = ["ADMIN_INSECURE", "PUBLISHED_BIND", "admin_bearer", "admin_insecure_refusal", "bearer", "check_bearer"]
 
 _log = logging.getLogger(__name__)
+
+#: The suite's one dev opt-out for admin routes (ai-code-auditor#771): ``1`` opens them while no token is set, on a
+#: loopback listen and publish bind only (:func:`admin_bearer`).
+ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"
+#: Its old name: read when ``ARGUS_ADMIN_INSECURE`` is unset, with a warning logged once. Removed in 0.22.0.
+_DEPRECATED_ADMIN_INSECURE = "ARGUS_ADMIN_OPEN"
+#: The host address compose publishes the service's port on (``${<SVC>_BIND:-127.0.0.1}``), as the service sees it.
+PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
+
+_warned_deprecated = False
 
 
 def check_bearer(header: str | None, token: str) -> bool:
@@ -90,3 +114,71 @@ def bearer(
 
     require_bearer.__name__ = f"require_bearer_{name.lower()}"
     return require_bearer
+
+
+def _admin_insecure_value() -> str | None:
+    """``ARGUS_ADMIN_INSECURE``, else its deprecated name (warning once); ``None`` when neither is set."""
+    global _warned_deprecated
+    value = settings.get(ADMIN_INSECURE)
+    old = settings.get(_DEPRECATED_ADMIN_INSECURE)
+    if old is not None and not _warned_deprecated:
+        _warned_deprecated = True
+        _log.warning(
+            "%s is deprecated and %s: rename it %s. The old name is dropped in argus-cortex 0.22.0",
+            _DEPRECATED_ADMIN_INSECURE,
+            "ignored because the new name is set" if value is not None else "still read for now",
+            ADMIN_INSECURE,
+        )
+    return value if value is not None else old
+
+
+def admin_insecure_refusal(listen_host: str | None) -> str | None:
+    """Why the dev opt-out does not open admin routes right now, or ``None`` when it does.
+
+    It opens only when ``ARGUS_ADMIN_INSECURE`` is exactly ``1`` (any other value, ``true`` included, stays closed),
+    *listen_host* is loopback, and ``ARGUS_PUBLISHED_BIND`` is set and loopback. The token is not consulted here:
+    :func:`admin_bearer` asks only while no token is set. The reason names variables, never a value.
+    """
+    flag = _admin_insecure_value()
+    if flag is None:
+        return f"set it, or for local development set {ADMIN_INSECURE}=1 on a loopback bind"
+    if flag != "1":
+        return f"{ADMIN_INSECURE} opens admin routes only when it is exactly 1"
+    if not listen_host or not is_loopback_host(listen_host):
+        return f"{ADMIN_INSECURE}=1 counts only while the server listens on loopback"
+    published = settings.get(PUBLISHED_BIND)
+    if not published or not is_loopback_host(published):
+        return f"{ADMIN_INSECURE}=1 counts only while {PUBLISHED_BIND} is set to a loopback address"
+    return None
+
+
+def admin_bearer(
+    env_var: str | Setting = "ARGUS_ADMIN_TOKEN", *, listen_host: str | Callable[[], str | None] | None
+) -> Callable[[HTTPConnection], Awaitable[None]]:
+    """:func:`bearer`, closed when the token is unset, with the suite's one dev opt-out (:data:`ADMIN_INSECURE`).
+
+    *listen_host* is the address the server listens on, or a callable read on every request; ``None`` means unknown,
+    and the opt-out never applies. A set token always wins. With none set the route answers ``503`` naming what is
+    missing (:func:`admin_insecure_refusal`), or passes with a warning logged once when the opt-out applies.
+    """
+    closed = bearer(env_var)
+    warned = False
+    name = env_var.name if isinstance(env_var, Setting) else env_var
+
+    async def require_admin(conn: HTTPConnection) -> None:
+        nonlocal warned
+        if not _token(env_var):
+            host = listen_host() if callable(listen_host) else listen_host
+            reason = admin_insecure_refusal(host)
+            if reason is not None:
+                raise HTTPException(
+                    status_code=503, detail=f"{name} is not configured, so this route is closed: {reason}"
+                )
+            if not warned:
+                _log.warning("%s is not set and %s=1: admin routes are open to this host", name, ADMIN_INSECURE)
+                warned = True
+            return
+        await closed(conn)
+
+    require_admin.__name__ = f"require_admin_{name.lower()}"
+    return require_admin
