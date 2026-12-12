@@ -412,6 +412,17 @@ def test_a_wire_version_moves_only_in_a_minor_or_major_release() -> None:
     assert version_moves(old, old, "v0.16.0", "0.16.1") == []  # a patch that leaves the version alone
 
 
+def test_the_0200_pose_wire_notes_do_not_deny_the_schema_change() -> None:
+    """0.20.0's pose_wire notes must not say the schema is unchanged and also that it tightened.
+
+    Those notes were unreleased when the scan ran. They shipped in 0.20.0.
+    """
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = text.split("## [0.20.0]", 1)[1].split("\n## [", 1)[0]
+    assert "no field or schema changes" not in section
+    assert "reviewed exception to the schema-compat rule" in section
+
+
 def test_a_root_model_version_is_tracked_too() -> None:
     v = {"type": "string", "default": "1.3"}
     assert wire_versions(obj({"puppet_version": v, "x": STR})) == {"$.puppet_version": "1.3"}
