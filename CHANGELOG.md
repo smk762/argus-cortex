@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/immich/caption/stream` too: lens captions an Immich album or library, writes descriptions back, keeps one a
   person wrote unless asked (`write_back_mode`), and reads Immich 3 albums. Its write routes take
   `ARGUS_LENS_API_TOKEN` on every bind address, stricter than ADR-0012.
+- `server.env_flag` refuses a set-but-unrecognised value (`ARGUS_PROOF_READ_ONLY=enabled`) with `ValueError`.
+  It used to warn and return off, which left a protection flag disabled on a typo. Unset and `0`/`false`/`no`/`off`
+  are still off.
 - `SUITE.md`: a row for argus-squire, the suite's acting agent (scaffolded, no release yet), so its `suite` check
   finds it. No port is assigned yet.
 - `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records
@@ -124,7 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused (an infinite threshold made every person close, so `adheres` held for any pose). `PoseSetComparison`'s
   `output_nn_distance` is null exactly when `close_eligible` is 0, and `reference_nn_distance` exactly when
   `baseline_close_share` is null. From `puppet_version` 1.2, an unusable `PoseSetStats` item must name its
-  `unusable_reason`. argus-puppet already produces payloads that pass; no field or schema changes.
+  `unusable_reason`. argus-puppet already produces payloads that pass. No field was added, removed or renamed.
+  The committed schema is stricter where the other `pose_wire` notes say so (a score bound of [0, 1], path
+  `pattern`s, `oneOf`). That is a reviewed exception to the schema-compat rule: those documents are ones the field
+  docs already called impossible, `puppet_version` stays 1.4, and no earlier cortex tag shipped this schema.
 - `net.plaintext_credential_host` takes `::ffff:127.0.0.1` (a local IPv4 client on a dual-stack listener) for
   loopback on Python 3.11 and 3.12 too.
 - A health check's `detail` drops the whole URL userinfo, up to the authority's last `@`, so a password holding an
@@ -397,17 +403,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.16.1] - 2026-11-23
 
-### Added
-- `ServiceHealth.capabilities` also accepts a map of every capability to whether it is on
-  (`{"identity_check": false}`), beside the list of names (`service_version` 1.1). A service whose clients already
-  read `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
+### Changed
+- **Breaking.** `service_version` moved from 1.0 to 1.1 in this patch release. That bump belongs in a minor or a
+  major: a reader pinned to 0.16.0 refuses a body on 1.1, so a service that moved to the map form looks off the
+  contract until the reader moves too. `ServiceHealth.capabilities` also accepts a map of every capability to
+  whether it is on (`{"identity_check": false}`), beside the list of names. A service whose clients already read
+  `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
   `install_health(capabilities=...)` takes a map, or a callable returning one. Values must be booleans.
-- `ServiceHealth.capability_names` and `service.capability_names()`: the names that are on, whichever form the body
-  used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a list
-  of the names that are on.
-
-A reader on cortex 0.16.0 refuses a body that uses the map, so it sees that service as off the contract until it
-moves to 0.16.1. Bodies that use the list are unchanged.
+  `ServiceHealth.capability_names` and `service.capability_names()` are the names that are on, whichever form the
+  body used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a
+  list of the names that are on. Bodies that use the list are unchanged. A wire `*_version` does not move in a
+  patch release again; `test_schema_compat` refuses a repeat.
 
 ## [0.16.0] - 2026-11-23
 
