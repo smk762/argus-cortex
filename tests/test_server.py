@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
 import pytest
 from starlette.applications import Starlette
@@ -79,15 +78,14 @@ def test_env_flag_unset_is_false(monkeypatch: pytest.MonkeyPatch) -> None:
     assert env_flag("ARGUS_TEST_FLAG") is False
 
 
-def test_env_flag_unrecognised_warns_and_is_off(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A typo (e.g. ``=enabled``) must resolve OFF *and* be visible in the logs,
-    so a mistyped protection flag doesn't silently leave the guard disabled."""
+def test_env_flag_unrecognised_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A typo (e.g. ``=enabled``) is a configuration error, not off.
+
+    Off would leave a protection flag disabled. Unset and a recognised falsy value stay off.
+    """
     monkeypatch.setenv("ARGUS_TEST_FLAG", "enabled")
-    with caplog.at_level(logging.WARNING, logger="argus_cortex.server"):
-        assert env_flag("ARGUS_TEST_FLAG") is False
-    assert any("unrecognised" in r.message for r in caplog.records)
+    with pytest.raises(ValueError, match="unrecognised"):
+        env_flag("ARGUS_TEST_FLAG")
 
 
 # ----- WriteGuard + constant_refuse (read-only mode) -----------------------

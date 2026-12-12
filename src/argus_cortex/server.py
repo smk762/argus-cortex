@@ -101,16 +101,16 @@ _log = logging.getLogger(__name__)
 def env_flag(name: str) -> bool:
     """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
 
-    A set-but-unrecognised value (a typo like ``ARGUS_PROOF_READ_ONLY=enabled``)
-    logs a warning and is treated as **off**, so a mistyped protection flag is
-    visible in the logs rather than silently leaving the guard disabled.
+    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
+    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
+    off would leave a protection flag disabled.
     """
     raw = settings.get(name, "").lower()
     if raw in TRUTHY:
         return True
-    if raw not in FALSY:
-        _log.warning("env flag %s set to an unrecognised value %r; treating as off", name, raw)
-    return False
+    if raw in FALSY:
+        return False
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
 
 
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a

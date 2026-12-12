@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `server.env_flag` refuses a set-but-unrecognised value (`ARGUS_PROOF_READ_ONLY=enabled`) with `ValueError`.
+  It used to warn and return off, which left a protection flag disabled on a typo. Unset and `0`/`false`/`no`/`off`
+  are still off.
 - `SUITE.md`: a row for argus-squire, the suite's acting agent (scaffolded, no release yet), so its `suite` check
   finds it. No port is assigned yet.
 - `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records
@@ -120,7 +123,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused (an infinite threshold made every person close, so `adheres` held for any pose). `PoseSetComparison`'s
   `output_nn_distance` is null exactly when `close_eligible` is 0, and `reference_nn_distance` exactly when
   `baseline_close_share` is null. From `puppet_version` 1.2, an unusable `PoseSetStats` item must name its
-  `unusable_reason`. argus-puppet already produces payloads that pass; no field or schema changes.
+  `unusable_reason`. argus-puppet already produces payloads that pass. No field was added, removed or renamed.
+  The committed schema is stricter where the other `pose_wire` notes say so (a score bound of [0, 1], path
+  `pattern`s, `oneOf`). That is a reviewed exception to the schema-compat rule: those documents are ones the field
+  docs already called impossible, `puppet_version` stays 1.4, and no earlier cortex tag shipped this schema.
 - `net.plaintext_credential_host` takes `::ffff:127.0.0.1` (a local IPv4 client on a dual-stack listener) for
   loopback on Python 3.11 and 3.12 too.
 - A health check's `detail` drops the whole URL userinfo, up to the authority's last `@`, so a password holding an
