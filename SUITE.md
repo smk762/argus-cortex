@@ -90,7 +90,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score, dedupe, rank or split images or speech clips | **curator** `POST /export` | Re-rank or re-split a curated set yourself. |
 | Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose`; read its replies with `argus_cortex.pose_wire` | Load a pose model, or parse pose JSON by hand. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
-| Caption or keyword images | **lens** `POST /caption` | Prompt your own VLM for training captions. |
+| Caption or keyword images, or an Immich library | **lens** `POST /caption`, `/immich/caption/stream` | Prompt your own VLM for training captions. |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
