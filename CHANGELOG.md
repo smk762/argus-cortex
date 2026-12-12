@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SUITE.md`: argus-lens 0.19.0, row unchanged. The "Caption or keyword images" row names
+  `/immich/caption/stream` too: lens captions an Immich album or library, writes descriptions back, keeps one a
+  person wrote unless asked (`write_back_mode`), and reads Immich 3 albums. Its write routes take
+  `ARGUS_LENS_API_TOKEN` on every bind address, stricter than ADR-0012.
 - `server.env_flag` refuses a set-but-unrecognised value (`ARGUS_PROOF_READ_ONLY=enabled`) with `ValueError`.
   It used to warn and return off, which left a protection flag disabled on a typo. Unset and `0`/`false`/`no`/`off`
   are still off.
