@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`auth.admin_bearer(listen_host=...)`: admin routes with the suite's one dev opt-out** (ai-code-auditor#771).
+  `bearer`, closed while the token is unset, unless `ARGUS_ADMIN_INSECURE` is exactly `1`, the server listens on
+  loopback and `ARGUS_PUBLISHED_BIND` is set and loopback, all read per request. A set token always wins. The 503
+  says what is missing. It replaces the hand-written admin checks in agent-composer, argus-echo, argus-retina, voluptas,
+  argus-iris and argus-mask, and is at least as strict as each
+  of them (`tests/test_auth_admin_oracle.py`). `admin_insecure_refusal`, `ADMIN_INSECURE` and `PUBLISHED_BIND` are
+  public too. `bearer(open_when_unset=...)` is unchanged and stays public. Migration: `docs/paved-roads.md` section 3.
+
+### Deprecated
+
+- **`ARGUS_ADMIN_OPEN`**, the opt-out's other name, is read by `admin_bearer` while `ARGUS_ADMIN_INSECURE` is unset,
+  with a warning logged once. Rename it; it is dropped in 0.22.0.
+
 ### Changed
 
 - `server.env_flag` refuses a set-but-unrecognised value (`ARGUS_PROOF_READ_ONLY=enabled`) with `ValueError`.

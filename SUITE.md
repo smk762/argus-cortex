@@ -73,7 +73,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
 | Join a request path onto a directory, or name a file from an id or upload | `argus_cortex.fs` `safe_join`, `safe_name` | suite rule request-path-to-fs |
 | Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch` | suite rule request-url-outbound |
-| Protect an admin route with a token | `argus_cortex.auth` `bearer` | suite rule token-compare |
+| Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
 | Read a request body, upload, base64 or image from a client | `argus_cortex.limits` `read_body` | Read client bytes without a size cap. |
 | Read an audio clip from a client or a folder | `argus_cortex.limits.open_audio` | Trust a header's length. |
 | Link a package (a post, a card, a README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
