@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SUITE.md`: argus-lens 0.19.0, row unchanged. A new "Need it? Use it" row for captioning an Immich album or
+  library: lens writes descriptions back, keeps one a person wrote unless asked (`write_back_mode`), and reads
+  Immich 3 albums. Its write routes take `ARGUS_LENS_API_TOKEN` off loopback (ADR-0012).
 - `SUITE.md`: a row for argus-squire, the suite's acting agent (scaffolded, no release yet), so its `suite` check
   finds it. No port is assigned yet.
 - `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records

@@ -91,6 +91,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose`; read its replies with `argus_cortex.pose_wire` | Load a pose model, or parse pose JSON by hand. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
 | Caption or keyword images | **lens** `POST /caption` | Prompt your own VLM for training captions. |
+| Caption an Immich album or library, descriptions written back | **lens** `POST /immich/caption/stream` | Overwrite a description a person wrote. |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
