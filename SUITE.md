@@ -40,7 +40,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and composite actions (CI with an opt-in mypy check and coverage floor, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
 **How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
