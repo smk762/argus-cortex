@@ -48,7 +48,7 @@ from argus_cortex.embeddings import (
     comparable,
     embedding_space,
 )
-from argus_cortex.hashing import sha256_hex
+from argus_cortex.hashing import CACHE_MAX, clear_cache, sha256_cached, sha256_file, sha256_hex
 from argus_cortex.moderation import (
     CheckFailed,
     GuardResult,
@@ -218,6 +218,10 @@ __all__ = [
     "comparable",
     "embedding_space",
     # hashing
+    "CACHE_MAX",
+    "clear_cache",
+    "sha256_cached",
+    "sha256_file",
     "sha256_hex",
     # numeric
     "clamp01",
