@@ -110,9 +110,7 @@ def env_flag(name: str) -> bool:
         return True
     if raw in FALSY:
         return False
-    raise ValueError(
-        f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off"
-    )
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
 
 
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a
