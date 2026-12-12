@@ -399,17 +399,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.16.1] - 2026-11-23
 
-### Added
-- `ServiceHealth.capabilities` also accepts a map of every capability to whether it is on
-  (`{"identity_check": false}`), beside the list of names (`service_version` 1.1). A service whose clients already
-  read `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
+### Changed
+- **Breaking.** `service_version` moved from 1.0 to 1.1 in this patch release. That bump belongs in a minor or a
+  major: a reader pinned to 0.16.0 refuses a body on 1.1, so a service that moved to the map form looks off the
+  contract until the reader moves too. `ServiceHealth.capabilities` also accepts a map of every capability to
+  whether it is on (`{"identity_check": false}`), beside the list of names. A service whose clients already read
+  `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
   `install_health(capabilities=...)` takes a map, or a callable returning one. Values must be booleans.
-- `ServiceHealth.capability_names` and `service.capability_names()`: the names that are on, whichever form the body
-  used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a list
-  of the names that are on.
-
-A reader on cortex 0.16.0 refuses a body that uses the map, so it sees that service as off the contract until it
-moves to 0.16.1. Bodies that use the list are unchanged.
+  `ServiceHealth.capability_names` and `service.capability_names()` are the names that are on, whichever form the
+  body used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a
+  list of the names that are on. Bodies that use the list are unchanged. A wire `*_version` does not move in a
+  patch release again; `test_schema_compat` refuses a repeat.
 
 ## [0.16.0] - 2026-11-23
 
