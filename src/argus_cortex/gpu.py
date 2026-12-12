@@ -27,6 +27,19 @@ and an Ollama-backed SingGuard) takes the same lease.
   ``ARGUS_GPU_BROKER_TOKEN``, ``ARGUS_GPU_TENANT``, ``ARGUS_GPU_TENANT_MANIFEST`` and
   ``ARGUS_GPU_BROKER_FALLBACK`` (``lease``, the default, or ``none``).
 
+:class:`Footprint` is the size a stage declares for one kind of work (``kind``, an optional
+``target``, and keyword-only ``vram_mb``, ``model_mb`` and ``preemptible``): the same calls
+atlas, proof and darkroom each built locally. :data:`LEASE_ERRORS` is
+``(GpuLeaseRefused, GpuLeaseTimeout, BrokerError)`` and :func:`lease_failure` is the message
+a stage records for one of them. :class:`BrokerError` is re-exported from here.
+:mod:`argus_cortex.gpu_broker` does not import this module, so that re-export does not cycle,
+and httpx stays inside the broker client (``[remote]``). :func:`coordinator_from_env` is the
+coordinator a stage used to wrap in its own one-line helper.
+
+:func:`registered` and :func:`aregistered` take ``None`` as a no-op, the same as a local
+coordinator, so a service that could not build a coordinator can still wrap its lifetime in
+them.
+
 Every ``lease()`` yields a :class:`GpuLease`. Code that ignores it keeps working;
 code that reads it learns where the broker placed the work (``node``,
 ``base_url``) and whether it should give the GPU back early (``should_yield()``).
@@ -80,8 +93,10 @@ import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, field
 
 from argus_cortex import settings, tracing
+from argus_cortex.gpu_broker import BrokerError as BrokerError  # re-exported; gpu_broker does not import this module
 from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
     GpuCoordinator,
@@ -564,7 +579,7 @@ def build_coordinator(
         if not broker_url:
             _log.warning("ARGUS_GPU_COORDINATOR=broker but no broker URL is set; using the %r coordinator", local.name)
             return local
-        from argus_cortex.gpu_broker import BrokerCoordinator  # noqa: PLC0415 - keeps the client out of the import
+        from argus_cortex.gpu_broker import BrokerCoordinator  # noqa: PLC0415 - httpx stays lazy inside gpu_broker
         from argus_cortex.gpu_wire import load_tenant_manifest  # noqa: PLC0415
 
         manifest = None
@@ -658,11 +673,68 @@ def coordinator_from_env() -> GpuCoordinator:
     )
 
 
+def _non_negative_mb(name: str, value: object) -> None:
+    """Reject a footprint size that is not an integer of zero or more. ``bool`` is an ``int`` and is not a size."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be an integer >= 0")
+
+
+@dataclass(frozen=True)
+class Footprint:
+    """The VRAM one kind of GPU work declares.
+
+    *kind* names the work (``bake``, ``generate``, ``score``) and must be non-empty after stripping.
+    *target* is where it runs (``comfyui``, ``in-process``, ``ollama:<model>``); ``None`` when the caller
+    has no target, which is how darkroom constructs one. *vram_mb* is the whole footprint (weights plus
+    working set). *model_mb* is the part that stays loaded after the lease. *preemptible* is whether the
+    work can give the GPU back between safe points.
+
+    ``Footprint("bake", "comfyui", vram_mb=12000, model_mb=9000)``,
+    ``Footprint("score", "in-process", vram_mb=2500, model_mb=0, preemptible=False)`` and
+    ``Footprint("generate", vram_mb=9000, model_mb=6500)`` are the calls the stages already make.
+    """
+
+    kind: str
+    target: str | None = None
+    vram_mb: int = field(kw_only=True)
+    model_mb: int = field(kw_only=True, default=0)
+    preemptible: bool = field(kw_only=True, default=True)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str) or not self.kind.strip():
+            raise ValueError("kind must be a non-empty string")
+        _non_negative_mb("vram_mb", self.vram_mb)
+        _non_negative_mb("model_mb", self.model_mb)
+
+
+LEASE_ERRORS: tuple[type[Exception], ...] = (GpuLeaseRefused, GpuLeaseTimeout, BrokerError)
+"""What a stage catches when a lease is not granted: a refusal, a timeout, or a broker it could not use."""
+
+
+def lease_failure(exc: Exception) -> str:
+    """The message a stage records for a lease that was not granted.
+
+    A :class:`GpuLeaseRefused` says the broker refused it, a :class:`GpuLeaseTimeout` says none arrived in time,
+    and anything else (including :class:`BrokerError`) says the broker could not be used.
+    """
+    if isinstance(exc, GpuLeaseRefused):
+        return f"the GPU broker refused the lease: {exc}"
+    if isinstance(exc, GpuLeaseTimeout):
+        return f"no GPU lease in time: {exc}"
+    return f"the GPU broker could not be used: {exc}"
+
+
 @contextlib.contextmanager
-def registered(coordinator: GpuCoordinator) -> Iterator[None]:
-    """Keep *coordinator*'s tenant registered with the GPU broker for the body (see ``BrokerCoordinator.registered``);
-    a no-op for the local coordinators. Wrap a service's lifetime in it so the broker knows the service from startup,
-    not from its first lease."""
+def registered(coordinator: GpuCoordinator | None) -> Iterator[None]:
+    """Keep *coordinator*'s tenant registered with the GPU broker for the body (see ``BrokerCoordinator.registered``).
+
+    A no-op when *coordinator* is ``None`` or has no ``registered`` (the local coordinators). Wrap a service's
+    lifetime in it so the broker knows the service from startup, not from its first lease.
+    :func:`coordinator_from_env` is how a service obtains *coordinator*.
+    """
+    if coordinator is None:
+        yield
+        return
     keep = getattr(coordinator, "registered", None)
     if keep is None:
         yield
@@ -672,8 +744,11 @@ def registered(coordinator: GpuCoordinator) -> Iterator[None]:
 
 
 @contextlib.asynccontextmanager
-async def aregistered(coordinator: GpuCoordinator) -> AsyncIterator[None]:
-    """:func:`registered` for an async lifespan."""
+async def aregistered(coordinator: GpuCoordinator | None) -> AsyncIterator[None]:
+    """:func:`registered` for an async lifespan. ``None`` yields and returns without registering."""
+    if coordinator is None:
+        yield
+        return
     keep = getattr(coordinator, "aregistered", None)
     if keep is None:
         yield
