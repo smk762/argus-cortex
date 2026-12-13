@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
 import pytest
 from starlette.applications import Starlette
@@ -79,15 +78,14 @@ def test_env_flag_unset_is_false(monkeypatch: pytest.MonkeyPatch) -> None:
     assert env_flag("ARGUS_TEST_FLAG") is False
 
 
-def test_env_flag_unrecognised_warns_and_is_off(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A typo (e.g. ``=enabled``) must resolve OFF *and* be visible in the logs,
-    so a mistyped protection flag doesn't silently leave the guard disabled."""
+def test_env_flag_unrecognised_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A typo (e.g. ``=enabled``) is a configuration error, not off.
+
+    Off would leave a protection flag disabled. Unset and a recognised falsy value stay off.
+    """
     monkeypatch.setenv("ARGUS_TEST_FLAG", "enabled")
-    with caplog.at_level(logging.WARNING, logger="argus_cortex.server"):
-        assert env_flag("ARGUS_TEST_FLAG") is False
-    assert any("unrecognised" in r.message for r in caplog.records)
+    with pytest.raises(ValueError, match="unrecognised"):
+        env_flag("ARGUS_TEST_FLAG")
 
 
 # ----- WriteGuard + constant_refuse (read-only mode) -----------------------
@@ -212,6 +210,24 @@ def test_cross_site_refuse_allows_same_host_by_address(host: str) -> None:
     """An IP literal or localhost Host cannot come from a rebound name, so it needs no allow-list."""
     client = TestClient(_app(cross_site_refuse([])), base_url=f"http://{host}")
     assert client.post("/", headers={"Origin": f"http://{host}"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["localhost:8000", "LOCALHOST:8000", "127.0.0.1:8080", "[::1]:8080", "localhost", "127.0.0.1"],
+)
+def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) -> None:
+    """``_rebind_proof`` must strip the port itself; a raw Host header often includes one."""
+    from argus_cortex.server import _rebind_proof
+
+    assert _rebind_proof(host) is True
+
+
+@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80"])
+def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
+    from argus_cortex.server import _rebind_proof
+
+    assert _rebind_proof(host) is False
 
 
 def test_cross_site_read_is_never_gated() -> None:

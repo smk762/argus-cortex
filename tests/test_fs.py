@@ -10,7 +10,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from argus_cortex.fs import PathRefused, _resolve, is_within, safe_basename, safe_join, safe_name
+from argus_cortex.fs import PathRefused, _resolve, is_safe_name, is_within, safe_basename, safe_join, safe_name
 
 
 @pytest.fixture
@@ -187,6 +187,88 @@ def test_custom_pattern_still_refuses_dot_names() -> None:
     for bad in (".", ".."):
         with pytest.raises(PathRefused):
             safe_name(bad, pattern=loose)
+
+
+@pytest.mark.parametrize("ok", ["a", "Az09", "A.z_0-9", "name.with_underscore-and-hyphen", "a" * 128])
+def test_is_safe_name_accepts(ok: str) -> None:
+    assert is_safe_name(ok) is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", ".", "..", ".hidden", "/", "\\", "abc\n", "a\x00", "b" * 129, None, 123],
+)
+def test_is_safe_name_refuses_without_raising(bad: object) -> None:
+    assert is_safe_name(bad) is False  # type: ignore[arg-type]
+
+
+def test_is_safe_name_custom_pattern_and_max_len() -> None:
+    import re
+
+    loose = re.compile(r"[.a-z]+")
+    assert loose.fullmatch(".") and loose.fullmatch("..")
+    assert is_safe_name("abc", pattern=loose) is True
+    assert is_safe_name("ab", max_len=2) is True
+    assert is_safe_name("abc", max_len=2) is False
+    for bad in (".", ".."):
+        assert is_safe_name(bad, pattern=loose) is False
+        assert is_safe_name(bad, pattern=loose, max_len=8) is False
+
+
+def _safe_name_accepts(value: object, **kwargs: object) -> bool:
+    try:
+        safe_name(value, **kwargs)  # type: ignore[arg-type]
+    except PathRefused:
+        return False
+    return True
+
+
+_IS_SAFE_NAME_CASES: tuple[object, ...] = (
+    "a",
+    "Az09",
+    "A.z_0-9",
+    "name.with_underscore-and-hyphen",
+    "a" * 128,
+    "",
+    ".",
+    "..",
+    ".hidden",
+    "/",
+    "\\",
+    "abc\n",
+    "a\x00",
+    "b" * 129,
+    None,
+    123,
+)
+
+
+@pytest.mark.parametrize("value", _IS_SAFE_NAME_CASES)
+def test_is_safe_name_matches_safe_name(value: object) -> None:
+    assert is_safe_name(value) is _safe_name_accepts(value)  # type: ignore[arg-type]
+
+
+def test_is_safe_name_custom_kwargs_match_safe_name() -> None:
+    import re
+
+    loose = re.compile(r"[.a-z]+")
+    cases: tuple[tuple[object, dict[str, object]], ...] = (
+        ("abc", {"pattern": loose}),
+        (".", {"pattern": loose}),
+        ("..", {"pattern": loose}),
+        ("ab", {"max_len": 2}),
+        ("abc", {"max_len": 2}),
+        ("a" * 128, {"max_len": 128}),
+        ("a" * 129, {"max_len": 128}),
+    )
+    for value, kwargs in cases:
+        assert is_safe_name(value, **kwargs) is _safe_name_accepts(value, **kwargs)  # type: ignore[arg-type]
+
+
+def test_is_safe_name_is_public() -> None:
+    import argus_cortex.fs as fs_mod
+
+    assert "is_safe_name" in fs_mod.__all__
 
 
 @given(st.text(max_size=60))

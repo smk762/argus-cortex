@@ -333,7 +333,8 @@ def suite_settings() -> Mapping[str, str]:
             _warn_once(path, f"not read: {exc}")
         except PermissionError:
             _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
-        except OSError as exc:
+        except Exception as exc:
+            # Never raises: a malformed or unexpected failure must not crash every settings caller.
             _warn_once(path, f"not read ({type(exc).__name__})")
         else:
             _warn_about_neighbours(path)

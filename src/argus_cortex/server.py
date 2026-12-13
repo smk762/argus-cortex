@@ -101,16 +101,16 @@ _log = logging.getLogger(__name__)
 def env_flag(name: str) -> bool:
     """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
 
-    A set-but-unrecognised value (a typo like ``ARGUS_PROOF_READ_ONLY=enabled``)
-    logs a warning and is treated as **off**, so a mistyped protection flag is
-    visible in the logs rather than silently leaving the guard disabled.
+    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
+    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
+    off would leave a protection flag disabled.
     """
     raw = settings.get(name, "").lower()
     if raw in TRUTHY:
         return True
-    if raw not in FALSY:
-        _log.warning("env flag %s set to an unrecognised value %r; treating as off", name, raw)
-    return False
+    if raw in FALSY:
+        return False
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
 
 
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a
@@ -172,13 +172,19 @@ def _rebind_proof(host: str) -> bool:
     """Whether a ``Host`` value cannot have come from a DNS-rebound name.
 
     A rebinding page is loaded from the attacker's own hostname, so its Host
-    header carries that name. An IP literal or ``localhost`` can only be sent by
-    a page loaded from that address, which a remote attacker does not control.
+    header carries that name. An IP literal or ``localhost`` (with or without a
+    port; IPv6 as ``[::1]:8080``) can only be sent by a page loaded from that
+    address, which a remote attacker does not control. The hostname is compared
+    case-insensitively after stripping the port.
     """
-    if host == "localhost":
+    # Prefer a port-stripped hostname; fall back to the stripped input so a bare
+    # IPv6 literal (``::1``, which urlsplit rejects without brackets) still works
+    # when a caller already stripped the port.
+    name = _host_name(host) or host.strip().lower()
+    if name == "localhost":
         return True
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(name)
     except ValueError:
         return False
     return True

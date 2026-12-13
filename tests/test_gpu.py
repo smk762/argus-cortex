@@ -50,27 +50,58 @@ def test_lock_file_is_group_shared_and_never_world_writable(tmp_path: Path) -> N
         assert path.stat().st_mode & 0o7777 == 0o660
 
 
-def test_the_lock_directory_is_root_argus_2770_made_by_tmpfiles() -> None:
-    """#294: the documented directory is outside /tmp, setgid, and shut to other users."""
+def test_the_lock_directory_is_root_argus_3770_made_by_tmpfiles() -> None:
+    """#294: the documented directory is outside /tmp, setgid+sticky, and shut to other users."""
     assert gpu.LOCK_DIR == "/run/argus-gpu" and not gpu.LOCK_DIR.startswith("/tmp")
-    assert gpu.LOCK_DIR_MODE == 0o2770
-    assert gpu.TMPFILES_LINE == "d /run/argus-gpu 2770 root argus -"
+    assert gpu.LOCK_DIR_MODE == 0o3770  # setgid + sticky: group inherits; others can't unlink a held lock
+    assert gpu.TMPFILES_LINE == "d /run/argus-gpu 3770 root argus -"
 
 
 def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
-    assert gpu.default_lock_path() == os.path.join(gpu.tempfile.gettempdir(), "argus-gpu.lock")
+    assert gpu.default_lock_path() == os.path.join(gpu.tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
+    runtime = tmp_path / "run"
+    runtime.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    assert gpu.default_lock_path() == str(runtime / "argus-gpu.lock")
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path))
     assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
 
 
-def test_a_lock_directory_every_user_can_write_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The old /tmp/argus-gpu (1777) still works, but says how to move."""
+def test_the_temp_fallback_lock_name_includes_the_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fixed name under a shared tempdir is a local DoS / symlink plant; uid scopes it."""
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    path = gpu.default_lock_path()
+    assert path.endswith(f"argus-gpu-{os.getuid()}.lock")
+    assert "argus-gpu.lock" not in os.path.basename(path)
+
+
+def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> None:
+    """The old /tmp/argus-gpu (1777) is refused: any local user could hold the lock forever."""
     shared = tmp_path / "open"
     shared.mkdir()
     shared.chmod(0o1777)
+    with (
+        pytest.raises(RuntimeError, match="writable by every local user"),
+        gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+
+
+def test_an_open_lock_directory_is_allowed_only_with_the_cutover_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ARGUS_GPU_ALLOW_OPEN_LOCK_DIR keeps the old path during cutover, with one warning."""
+    shared = tmp_path / "open"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    monkeypatch.setenv("ARGUS_GPU_ALLOW_OPEN_LOCK_DIR", "1")
     coordinator = gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None)
     with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
         for _ in range(2):
@@ -101,6 +132,24 @@ def test_lock_path_symlink_is_refused_and_its_target_left_alone(tmp_path: Path) 
     assert target.stat().st_mode & 0o777 == 0o600
 
 
+def test_lock_path_hard_link_is_refused_and_its_target_left_alone(tmp_path: Path) -> None:
+    """A hard link planted at the shared lock path must not let the lease chmod, overwrite or empty its target."""
+    target = tmp_path / "secret.cfg"
+    target.write_text("token")
+    target.chmod(0o600)
+    link = tmp_path / "gpu.lock"
+    os.link(target, link)
+    with (
+        pytest.raises(RuntimeError, match="hard links"),
+        gpu.LeaseCoordinator(lock_path=str(link), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+    assert target.read_text() == "token"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
 def test_lock_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
     fifo = tmp_path / "gpu.lock"
     os.mkfifo(fifo)
@@ -113,6 +162,41 @@ def test_lock_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None
     ):
         pass
     assert fifo.stat().st_mode & 0o777 == 0o600
+
+
+def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Path) -> None:
+    """A waiter that opened the old inode must not treat an orphaned flock as holding the path."""
+    import fcntl
+    import time
+
+    path = tmp_path / "gpu.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o660)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    old_ino = os.fstat(fd).st_ino
+    got: list[int] = []
+    err: list[BaseException] = []
+
+    def waiter() -> None:
+        try:
+            with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=2, poll_s=0.01, probe=lambda device: None).lease(
+                caller="waiter", min_vram_mb=0
+            ):
+                got.append(os.stat(path).st_ino)
+        except BaseException as exc:  # noqa: BLE001 — surface in the test thread
+            err.append(exc)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    time.sleep(0.05)
+    os.unlink(path)
+    path.touch()
+    new_ino = path.stat().st_ino
+    assert new_ino != old_ino
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    thread.join(timeout=3)
+    assert not thread.is_alive() and not err
+    assert got == [new_ino]
 
 
 def test_lease_released_when_the_body_raises(tmp_path: Path) -> None:
@@ -458,6 +542,33 @@ def test_a_timer_does_not_outlive_its_lease(tmp_path: Path, caplog: pytest.LogCa
             pass
         time.sleep(0.2)
     assert "past ARGUS_GPU_LEASE_MAX_HOLD_S" not in caplog.text
+
+
+async def test_in_own_thread_orphans_when_settle_is_dropped_after_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the loop closes after call_soon_threadsafe queues _settle, the callback is discarded — release the lease."""
+    import asyncio
+
+    orphaned: list[object] = []
+    loop = asyncio.get_running_loop()
+    dropped = {"closed": False}
+    real_closed = loop.is_closed
+
+    def queue_without_running(callback, *args):  # noqa: ANN001
+        dropped["closed"] = True
+        return None
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_without_running)
+    monkeypatch.setattr(loop, "is_closed", lambda: dropped["closed"] or real_closed())
+
+    fut = gpu._in_own_thread(lambda: "lease-handle", on_orphan=orphaned.append)
+    for _ in range(100):
+        if orphaned:
+            break
+        await asyncio.sleep(0.02)
+    assert orphaned == ["lease-handle"]
+    fut.cancel()
 
 
 async def test_the_async_lease_records_its_holder_and_reports_its_hold(tmp_path: Path) -> None:

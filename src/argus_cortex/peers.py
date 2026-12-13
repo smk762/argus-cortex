@@ -44,7 +44,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from argus_cortex import settings
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
@@ -240,10 +240,18 @@ def _settle(key: tuple[str, str], name: str, peer: Peer | None, why: str | None)
     return kept
 
 
+def _directory_peer_path(name: str) -> str:
+    """``/directory/<name>`` for a validated peer name; rejects path/query delimiters via the peer grammar."""
+    if not _PEER_NAME.fullmatch(name):
+        raise ValueError(f"not a peer name: {name!r} (lower-case letters, digits and single hyphens)")
+    return f"/directory/{quote(name, safe='')}"
+
+
 def _discover(name: str, transport: Any) -> Peer | None:
     where = _directory()
     if where is None:
         return None
+    path = _directory_peer_path(name)
     key = (where[0], name)
     cached, peer = _cached(key)
     if cached:
@@ -251,7 +259,7 @@ def _discover(name: str, transport: Any) -> Peer | None:
     try:
         httpx = _httpx()
         with httpx.Client(transport=transport, **_client_kwargs(where[1])) as client:
-            reply = client.get(f"{where[0]}/directory/{name}")
+            reply = client.get(f"{where[0]}{path}")
         peer, why = _from_reply(name, reply.status_code, reply.json)
     except ImportError:
         _say_once(("httpx", ""), "peer discovery is off: httpx is not installed (argus-cortex[remote])")
@@ -265,6 +273,7 @@ async def _adiscover(name: str, transport: Any) -> Peer | None:
     where = _directory()
     if where is None:
         return None
+    path = _directory_peer_path(name)
     key = (where[0], name)
     cached, peer = _cached(key)
     if cached:
@@ -272,7 +281,7 @@ async def _adiscover(name: str, transport: Any) -> Peer | None:
     try:
         httpx = _httpx()
         async with httpx.AsyncClient(transport=transport, **_client_kwargs(where[1])) as client:
-            reply = await client.get(f"{where[0]}/directory/{name}")
+            reply = await client.get(f"{where[0]}{path}")
         peer, why = _from_reply(name, reply.status_code, reply.json)
     except ImportError:
         _say_once(("httpx", ""), "peer discovery is off: httpx is not installed (argus-cortex[remote])")

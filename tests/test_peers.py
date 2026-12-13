@@ -192,6 +192,17 @@ def test_discovery_is_opt_in_and_asks_with_the_caller_token(broker: None) -> Non
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
 
 
+@pytest.mark.parametrize("bad", ["../leases/x", "x?foo", "x#y", "UPPER", "has_under", "a/b"])
+def test_discovery_rejects_a_name_that_could_change_the_directory_path(bad: str, broker: None) -> None:
+    """Path/query delimiters must not reach GET /directory/<name> as raw interpolation."""
+    from argus_cortex.peers import _discover
+
+    directory = Directory(entry())
+    with pytest.raises(ValueError, match="not a peer name"):
+        _discover(bad, directory.transport)
+    assert not directory.requests
+
+
 def test_a_variable_wins_over_the_directory_and_off_stops_before_it(broker: None, monkeypatch) -> None:
     directory = Directory(entry())
     monkeypatch.setenv("ARGUS_NUDENET_URL", "http://mine:8130")

@@ -70,17 +70,18 @@ def test_a_quoted_value_may_carry_a_trailing_comment_and_nothing_else() -> None:
 def test_a_mistyped_quote_reaches_the_caller_as_an_unrecognised_value_not_unset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # argus-forge turns read-only on for any value it does not recognise: an unclosed quote must not switch it off.
+    # A bad quote is the raw text, not unset. env_flag refuses that text instead of turning a guard off.
     path = tmp_path / "suite.env"
     path.write_text('MADE_UP_GUARD="true\nMADE_UP_PORT="80\n')
     path.chmod(0o600)
     monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
     with caplog.at_level("WARNING"):
         assert settings.get("MADE_UP_GUARD") == '"true'
-        assert env_flag("MADE_UP_GUARD") is False
+        with pytest.raises(ValueError, match="MADE_UP_GUARD"):
+            env_flag("MADE_UP_GUARD")
         assert settings.get_int("MADE_UP_PORT", 7) == 7
     assert "lines that are not NAME=value: 1, 2" in caplog.text
-    assert "MADE_UP_GUARD" in caplog.text and "MADE_UP_PORT" in caplog.text
+    assert "MADE_UP_PORT" in caplog.text
 
 
 def test_a_blank_value_with_a_comment_is_blank_not_the_comment() -> None:
@@ -207,6 +208,21 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
+def test_suite_settings_never_raises_on_an_unexpected_read_failure(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Docstring contract: a non-SettingsRefused failure from the reader yields empty settings, not a crash."""
+    suite.write_text("ARGUS_T_TOKEN=ok\n", encoding="utf-8")
+
+    def boom(_path: object) -> dict[str, str]:
+        raise ValueError("simulated parse blow-up")
+
+    monkeypatch.setattr(settings, "read_suite_file", boom)
+    with caplog.at_level(logging.WARNING):
+        assert settings.suite_settings() == {}
+    assert any("ValueError" in m for m in caplog.messages)
+
+
 def test_a_bad_line_is_reported_by_number_never_by_content(suite: Path, caplog: pytest.LogCaptureFixture) -> None:
     suite.write_text(f"GOOD=1\n{SECRET}\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
@@ -327,11 +343,35 @@ def test_only_cr_and_lf_end_a_line() -> None:
 
 
 @posix_only
+def test_as_checks_the_system_or_named_path_not_a_lone_host_user_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--as`` models a container: never use the host user's suite file just because candidates has one entry."""
+    from argus_cortex.settings import __main__ as settings_main
+
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    mine = tmp_path / "suite.env"
+    mine.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
+    mine.chmod(0o600)
+    system = tmp_path / "etc-argus" / "suite.env"  # does not exist: container path with no mount
+    # Trap: a single host-user candidate (the old branch used candidates[0] when len==1).
+    monkeypatch.setattr(settings_main, "suite_file_candidates", lambda: (mine,))
+    monkeypatch.setattr(settings_main, "SYSTEM_SUITE_FILE", str(system))
+    assert main(["--as", str(os.geteuid())]) == 0
+    out = capsys.readouterr().out
+    assert f"no {system}" in out
+    assert "would read" not in out
+
+
+@posix_only
 def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFixture[str]) -> None:
     suite.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
     assert main(["--container"]) == 0
     steps = capsys.readouterr().out
     assert f'- "{settings.SUITE_GID}"' in steps and "/etc/argus:/etc/argus:ro" in steps and "-m 640" in steps
+    # install must succeed before rm: a failed install must not delete the user's only copy
+    assert "&& rm " in steps
+    assert "m 640 " in steps and steps.index("m 640 ") < steps.index("&& rm ")
     assert main(["--as", str(os.geteuid())]) == 0
     assert "would read" in capsys.readouterr().out
     assert main(["--as", f"{os.geteuid() + 1}:{settings.SUITE_GID}"]) == 1

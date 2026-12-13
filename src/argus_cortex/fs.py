@@ -10,16 +10,33 @@ Design and the reasoning behind each choice: ``docs/paved-roads.md``. Stdlib onl
 What these helpers don't cover: the check-then-use race. A path is checked when it's resolved;
 a symlink swapped in afterwards by someone who can write under the root is not caught. Callers
 writing into a directory others can write to need ``O_NOFOLLOW`` / ``openat``.
+
+Two more helpers are about durability, not confinement. :func:`fsync_dir` best-effort fsyncs a
+directory. :func:`write_atomic` writes bytes or text to a temporary file in the same directory,
+fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous file or the new one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
+import stat
+import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-__all__ = ["SAFE_NAME", "PathRefused", "is_within", "safe_basename", "safe_join", "safe_name"]
+__all__ = [
+    "SAFE_NAME",
+    "PathRefused",
+    "fsync_dir",
+    "is_safe_name",
+    "is_within",
+    "safe_basename",
+    "safe_join",
+    "safe_name",
+    "write_atomic",
+]
 
 #: A single path segment: starts alphanumeric (so never ``.`` or ``..``), then letters, digits,
 #: ``.``, ``_`` or ``-``. Used with ``fullmatch``, so a trailing newline can't slip through.
@@ -136,6 +153,15 @@ def safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int 
     return value
 
 
+def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128) -> bool:
+    """Whether *value* is one safe path segment (see :func:`safe_name`). Never raises."""
+    try:
+        safe_name(value, pattern=pattern, max_len=max_len)
+    except PathRefused:
+        return False
+    return True
+
+
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:
     """The last component of a client-supplied filename, if it's safe to use as one segment.
 
@@ -154,3 +180,80 @@ def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename")
     if not _BASENAME.fullmatch(name):
         raise _refuse(label, "is not a safe filename")
     return name
+
+
+def fsync_dir(directory: Path | str) -> None:
+    """Make a rename in *directory* durable, when the platform can.
+
+    Opens *directory* read-only and fsyncs it. When the platform or the filesystem cannot open or
+    fsync a directory, this is a silent no-op: the rename has already happened, and raising would
+    not undo it.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def write_atomic(
+    path: Path | str,
+    data: bytes | str,
+    *,
+    encoding: str = "utf-8",
+    mode: int | None = None,
+    preserve_mode: bool = False,
+    dir_fsync: bool = True,
+) -> Path:
+    """Replace *path* with *data* so a crash never leaves a half-written file.
+
+    The bytes go to a temporary file in the same directory (created ``0o600``), are flushed and
+    fsynced, then moved into place with ``os.replace``. *path* keeps its previous bytes until that
+    replace. On any failure before the replace, the temporary file is removed and *path* is left
+    as it was.
+
+    When *mode* is given it is applied to the temporary file before the replace. Otherwise
+    ``preserve_mode=True`` copies the permission bits of an existing *path*. With neither, the
+    temporary file's ``0o600`` stands. ``dir_fsync`` (the default) then fsyncs the directory so the
+    rename itself is durable.
+
+    A ``str`` is encoded with *encoding*; ``bytes`` are written unchanged. Returns *path* as a
+    :class:`~pathlib.Path`.
+    """
+    if isinstance(data, str):
+        payload = data.encode(encoding)
+    elif isinstance(data, bytes):
+        payload = data
+    else:
+        raise TypeError("data must be bytes or str")
+    target = Path(path)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        try:
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise
+        with fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        elif preserve_mode and target.exists():
+            os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
+        os.replace(tmp, target)
+        if dir_fsync:
+            fsync_dir(target.parent)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return target

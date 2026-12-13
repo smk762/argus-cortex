@@ -167,6 +167,8 @@ def post_json(
     checking many images can record it against the one image. A header name or value with a line break is a caller
     error, raised as :class:`ModerationConfigError` before anything is sent, not a failed check.
     """
+    if "\r" in content_type or "\n" in content_type:
+        raise ModerationConfigError(f"a {service} Content-Type contains a line break")
     if any("\r" in text or "\n" in text for item in (headers or {}).items() for text in item):
         raise ModerationConfigError(f"a {service} request header name or value contains a line break")
     sent = {**(headers or {}), "Content-Type": content_type}

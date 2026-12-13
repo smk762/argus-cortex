@@ -91,6 +91,12 @@ def _library_modules() -> set[str]:
     return names
 
 
+def _entry_point_exists(name: str) -> bool:
+    """Whether ``name`` is a top-level module. import-linter rejects a missing forbidden module."""
+    stem = name.removeprefix("argus_cortex.")
+    return (SRC / f"{stem}.py").is_file() or (SRC / stem / "__init__.py").is_file()
+
+
 def test_import_contracts_list_every_library_module() -> None:
     """``.importlinter`` names the service ban, and ``entrypoints-on-top`` lists every library module.
 
@@ -110,10 +116,11 @@ def test_import_contracts_list_every_library_module() -> None:
     assert "argus_lens" in forbidden
 
     entry = parser["importlinter:contract:entrypoints-on-top"]
-    assert _contract_lines(entry["forbidden_modules"]) == {"argus_cortex.server"}
     # cli, server and __main__ are the entry points the contract allows. They are not in
-    # source_modules; every other top-level module is.
+    # source_modules; every other top-level module is. A name is forbidden only once its
+    # module exists, because import-linter errors on a forbidden module that is not there.
     entry_points = {"argus_cortex.cli", "argus_cortex.server", "argus_cortex.__main__"}
+    assert _contract_lines(entry["forbidden_modules"]) == {name for name in entry_points if _entry_point_exists(name)}
     assert _contract_lines(entry["source_modules"]) == _library_modules() - entry_points
 
 
@@ -162,3 +169,12 @@ def test_the_release_waits_for_its_own_wheel_by_its_literal_name() -> None:
     waits = [ln for ln in workflow.splitlines() if "pypi.org/simple/argus-cortex/" in ln]
     assert waits, "release.yml should wait for the wheel on the PyPI simple index"
     assert all('grep -qF "$wheel"' in ln for ln in waits), waits
+
+
+def test_agent_instruction_stubs_are_code_owned() -> None:
+    """AGENTS.md and the Cursor pack rule can redirect agents; CODEOWNERS must require owner review."""
+    root = Path(__file__).resolve().parents[1]
+    owners = (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    owned = {line.split()[0] for line in owners.splitlines() if line.strip() and not line.lstrip().startswith("#")}
+    assert "/AGENTS.md" in owned
+    assert "/.cursor/rules/agent-coding-packs.mdc" in owned

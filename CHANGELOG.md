@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-13
+
+**Upgrading, in short** (details under each entry below):
+
+- **GPU lock:** a world-writable lock directory (the old `/tmp/argus-gpu` at `1777`) is refused. Finish the move to
+  `/run/argus-gpu` (ADR-0014), or set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` while you do.
+- **Flags:** `server.env_flag` raises `ValueError` on a set but unrecognised value instead of reading it as off.
+- **Admin routes:** move hand-written admin checks to `auth.admin_bearer`, and rename `ARGUS_ADMIN_OPEN` to
+  `ARGUS_ADMIN_INSECURE` before 0.22.0.
+
+### Added
+
+- **`auth.admin_bearer(listen_host=...)`: admin routes with the suite's one dev opt-out** (ai-code-auditor#771).
+  `bearer`, closed while the token is unset, unless `ARGUS_ADMIN_INSECURE` is exactly `1`, the server listens on
+  loopback and `ARGUS_PUBLISHED_BIND` is set and loopback, all read per request. A set token always wins. The 503
+  says what is missing. It replaces the hand-written admin checks in agent-composer, argus-echo, argus-retina, voluptas,
+  argus-iris and argus-mask, and is at least as strict as each
+  of them (`tests/test_auth_admin_oracle.py`). `admin_insecure_refusal`, `ADMIN_INSECURE` and `PUBLISHED_BIND` are
+  public too. `bearer(open_when_unset=...)` is unchanged and stays public. Migration: `docs/paved-roads.md` section 3.
+- **File hashes: `sha256_file` and `sha256_cached`** (on `argus_cortex.hashing`, re-exported from `argus_cortex`), for
+  the copies in atlas, darkroom, proof, mask and survey. `sha256_file` streams a file in 1 MiB chunks and caches
+  nothing. `sha256_cached` memoizes for the process by resolved path and stat fingerprint (device, inode, size, mtime,
+  ctime), keeps at most `CACHE_MAX` (256) paths, least recently used first out, and never caches a file that changed
+  while it was read. `clear_cache()` empties it.
+- **Crash-safe writes: `fs.write_atomic` and `fs.fsync_dir`.** `write_atomic` writes to a temporary file in the same
+  directory, fsyncs it, `os.replace`s it into place and fsyncs the directory; on any failure the target keeps its old
+  bytes. The file mode is `mode=`, the existing file's with `preserve_mode=True`, otherwise `0o600`. `fsync_dir` is a
+  no-op where a directory can't be fsynced. `xmp` writes its sidecars through them, with the same modes as before.
+- **`fs.is_safe_name`**: whether a value passes `safe_name`, as a boolean that never raises.
+- **GPU lease helpers on `argus_cortex.gpu`**, for the copies in atlas, proof, darkroom, forge and mint: `Footprint`
+  (a work kind, optional target, `vram_mb`, `model_mb`, `preemptible`, validated on construction), `LEASE_ERRORS`
+  (refused, timed out, broker unusable) and `lease_failure(exc)`, the message to record for each. `BrokerError` is
+  re-exported from `gpu`; httpx stays behind `[remote]`.
+
+### Deprecated
+
+- **`ARGUS_ADMIN_OPEN`**, the opt-out's other name, is read by `admin_bearer` while `ARGUS_ADMIN_INSECURE` is unset,
+  with a warning logged once. Rename it; it is dropped in 0.22.0.
+
+### Changed
+
+- `SUITE.md`: argus-lens 0.19.0, row unchanged. The "Caption or keyword images" row names
+  `/immich/caption/stream` too: lens captions an Immich album or library, writes descriptions back, keeps one a
+  person wrote unless asked (`write_back_mode`), and reads Immich 3 albums. Its write routes take
+  `ARGUS_LENS_API_TOKEN` on every bind address, stricter than ADR-0012.
+- `server.env_flag` refuses a set-but-unrecognised value (`ARGUS_PROOF_READ_ONLY=enabled`) with `ValueError`.
+  It used to warn and return off, which left a protection flag disabled on a typo. Unset and `0`/`false`/`no`/`off`
+  are still off.
+- `SUITE.md`: a row for argus-squire, the suite's acting agent (scaffolded, no release yet), so its `suite` check
+  finds it. No port is assigned yet.
+- `SUITE.md`: argus-proof 0.9.0, row unchanged. Proof reads puppet's comparison through `pose_wire`, records
+  cortex's content rating per image, refuses cross-site browser writes (`cross_site_refuse`), and its `-score` image
+  scores identity on CUDA.
+- `SUITE.md`: argus-mint 0.4.0. A teaser can name a reviewed pose (argus-puppet keypoints), which darkroom paints the
+  figure in; mint sends lens, curator and forge their `ARGUS_<PEER>_API_TOKEN` through `peers.peer_auth_headers`.
+- `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
+  its `ARGUS_CURATOR_API_TOKEN` through `peers.peer_auth_headers`, and echo its own clone token on the clone routes.
+- Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject.
+- `SUITE.md` fits its 16,000-byte budget again (it was 16,062): "Local checkouts" drops a sentence that repeated the
+  `sibling-checkout-read` rule.
+- `SUITE.md` "Need it? Use it" names this release's helpers (`fs.write_atomic`, `fs.is_safe_name`, `sha256_file`,
+  `sha256_cached`, `gpu.Footprint`, `gpu.lease_failure`) and is pruned to 15,665 bytes: the echo, mask and
+  resident-model pairs are one row each, and detail a repo row or README already carries is gone.
+
+### Fixed
+
+- **A world-writable GPU lock directory is refused** (the old `/tmp/argus-gpu` at `1777`, or a world-writable temp
+  dir): any local user could create the lock first and hold it forever. Set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only
+  during cutover to `/run/argus-gpu`; that path still logs one warning per coordinator. ADR-0014 and `docs/gpu.md`
+  say so.
+
 ## [0.20.0] - 2026-12-09
 
 **Upgrading, in short** (details under each entry below):
@@ -14,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite file:** a root-owned file must be `root:argus` mode `640`; `0444`, or a root-owned file in another group, is
   no longer read. `/etc/argus` should hold only `suite.env` (a warning names anything else), and `suite.env` only what
   every argus container may read (ADR-0011, ADR-0013).
-- **GPU lock:** on each GPU host add `d /run/argus-gpu 2770 root argus -` to tmpfiles.d, then move every GPU service's
+- **GPU lock:** on each GPU host add `d /run/argus-gpu 3770 root argus -` to tmpfiles.d, then move every GPU service's
   lock mount from `/tmp/argus-gpu` to `/run/argus-gpu` at once (ADR-0014). `python -m argus_cortex.settings
   --container` prints the steps.
 - **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
@@ -33,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/etc/argus/suite.env`, naming every other entry in that directory (hidden and temporary files included) by name
   only; a directory it cannot list is skipped and the file is still read. `python -m argus_cortex.settings
   --container` states the rule, and the default report names other entries beside the system file as `--as` does.
-- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `2770`, and the lock file is `0660`** (#294,
+- **The host GPU lock moves to `/run/argus-gpu`, `root:argus` mode `3770`, and the lock file is `0660`** (#294,
   [ADR-0014](docs/adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md)). The lease opened it `0666`
   so any local user could hold the lock (a host-wide GPU stall) or replace it; it now makes it `0660` (narrowing a
   file an older cortex made `0666`) and relies on the setgid directory for group `argus`. `gpu.default_lock_path()`
@@ -42,7 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `TMPFILES_LINE`; `python -m argus_cortex.settings --container` prints the host steps. The symlink and
   regular-file guards are unchanged. [`docs/gpu.md`](docs/gpu.md) is new.
   **Upgrading:** on each GPU host, add the tmpfiles.d line and create the directory
-  (`echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
+  (`echo 'd /run/argus-gpu 3770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf`, then
   `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`); change each GPU service's compose mount to
   `${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu` (or set `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in its `.env`),
   all services together, since they must share one file; restart them; then remove `/tmp/argus-gpu` and any
@@ -100,7 +171,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused (an infinite threshold made every person close, so `adheres` held for any pose). `PoseSetComparison`'s
   `output_nn_distance` is null exactly when `close_eligible` is 0, and `reference_nn_distance` exactly when
   `baseline_close_share` is null. From `puppet_version` 1.2, an unusable `PoseSetStats` item must name its
-  `unusable_reason`. argus-puppet already produces payloads that pass; no field or schema changes.
+  `unusable_reason`. argus-puppet already produces payloads that pass. No field was added, removed or renamed.
+  The committed schema is stricter where the other `pose_wire` notes say so (a score bound of [0, 1], path
+  `pattern`s, `oneOf`). That is a reviewed exception to the schema-compat rule: those documents are ones the field
+  docs already called impossible, `puppet_version` stays 1.4, and no earlier cortex tag shipped this schema.
 - `net.plaintext_credential_host` takes `::ffff:127.0.0.1` (a local IPv4 client on a dual-stack listener) for
   loopback on Python 3.11 and 3.12 too.
 - A health check's `detail` drops the whole URL userinfo, up to the authority's last `@`, so a password holding an
@@ -140,7 +214,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changed it changed the settings for every other. Its docstring now says what the code always did: a refused
   suite file gives no settings, and a later candidate is not read in its place.
 - **`puppet-wire-schema.json` bounds a keypoint's score to [0, 1]**, as the models always have: a reader validating
-  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added".
+  with the schema alone accepted 1.5. Same `puppet_version` 1.4, for the reason given under "Added". The file was not
+  in any earlier cortex tag (`v0.20.0` is the first that ships it, already with this bound), so
+  `test_schema_compat` had no prior tagged copy to compare and correctly did not flag the tighten.
 - **A re-run of the release workflow reaches the GitHub Release and the stage dispatch**: both PyPI uploads skip
   files already there instead of failing, which had skipped every job gated on the upload.
 - **Tests.** `test_suite_map` finds a section by its whole heading (not a prefix), counts a `type X = ...` alias
@@ -371,17 +447,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.16.1] - 2026-11-23
 
-### Added
-- `ServiceHealth.capabilities` also accepts a map of every capability to whether it is on
-  (`{"identity_check": false}`), beside the list of names (`service_version` 1.1). A service whose clients already
-  read `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
+### Changed
+- **Breaking.** `service_version` moved from 1.0 to 1.1 in this patch release. That bump belongs in a minor or a
+  major: a reader pinned to 0.16.0 refuses a body on 1.1, so a service that moved to the map form looks off the
+  contract until the reader moves too. `ServiceHealth.capabilities` also accepts a map of every capability to
+  whether it is on (`{"identity_check": false}`), beside the list of names. A service whose clients already read
+  `capabilities` as such a map (argus-mint) can serve the contract on `/health` without renaming it.
   `install_health(capabilities=...)` takes a map, or a callable returning one. Values must be booleans.
-- `ServiceHealth.capability_names` and `service.capability_names()`: the names that are on, whichever form the body
-  used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a list
-  of the names that are on.
-
-A reader on cortex 0.16.0 refuses a body that uses the map, so it sees that service as off the contract until it
-moves to 0.16.1. Bodies that use the list are unchanged.
+  `ServiceHealth.capability_names` and `service.capability_names()` are the names that are on, whichever form the
+  body used. A reader uses these and never branches on the form. `EntryHealth.capabilities` (the directory) stays a
+  list of the names that are on. Bodies that use the list are unchanged. A wire `*_version` does not move in a
+  patch release again; `test_schema_compat` refuses a repeat.
 
 ## [0.16.0] - 2026-11-23
 
@@ -1000,7 +1076,8 @@ moves to 0.16.1. Bodies that use the list are unchanged.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
