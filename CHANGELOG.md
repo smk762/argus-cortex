@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-iris and argus-mask, and is at least as strict as each
   of them (`tests/test_auth_admin_oracle.py`). `admin_insecure_refusal`, `ADMIN_INSECURE` and `PUBLISHED_BIND` are
   public too. `bearer(open_when_unset=...)` is unchanged and stays public. Migration: `docs/paved-roads.md` section 3.
+- **File hashes: `sha256_file` and `sha256_cached`** (on `argus_cortex.hashing`, re-exported from `argus_cortex`), for
+  the copies in atlas, darkroom, proof, mask and survey. `sha256_file` streams a file in 1 MiB chunks and caches
+  nothing. `sha256_cached` memoizes for the process by resolved path and stat fingerprint (device, inode, size, mtime,
+  ctime), keeps at most `CACHE_MAX` (256) paths, least recently used first out, and never caches a file that changed
+  while it was read. `clear_cache()` empties it.
+- **Crash-safe writes: `fs.write_atomic` and `fs.fsync_dir`.** `write_atomic` writes to a temporary file in the same
+  directory, fsyncs it, `os.replace`s it into place and fsyncs the directory; on any failure the target keeps its old
+  bytes. The file mode is `mode=`, the existing file's with `preserve_mode=True`, otherwise `0o600`. `fsync_dir` is a
+  no-op where a directory can't be fsynced. `xmp` writes its sidecars through them, with the same modes as before.
+- **`fs.is_safe_name`**: whether a value passes `safe_name`, as a boolean that never raises.
+- **GPU lease helpers on `argus_cortex.gpu`**, for the copies in atlas, proof, darkroom, forge and mint: `Footprint`
+  (a work kind, optional target, `vram_mb`, `model_mb`, `preemptible`, validated on construction), `LEASE_ERRORS`
+  (refused, timed out, broker unusable) and `lease_failure(exc)`, the message to record for each. `BrokerError` is
+  re-exported from `gpu`; httpx stays behind `[remote]`.
 
 ### Deprecated
 
@@ -53,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject.
 - `SUITE.md` fits its 16,000-byte budget again (it was 16,062): "Local checkouts" drops a sentence that repeated the
   `sibling-checkout-read` rule.
+- `SUITE.md` "Need it? Use it" names this release's helpers (`fs.write_atomic`, `fs.is_safe_name`, `sha256_file`,
+  `sha256_cached`, `gpu.Footprint`, `gpu.lease_failure`) and is pruned to 15,665 bytes: the echo, mask and
+  resident-model pairs are one row each, and detail a repo row or README already carries is gone.
 
 ### Fixed
 
