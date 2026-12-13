@@ -52,17 +52,17 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 | Need | Use | Don't |
 |---|---|---|
-| Generate, rework or inpaint an image, optionally in a given body pose | **darkroom** `POST /generate/stream` (`pose`: a photo or puppet keypoints) | Call ComfyUI directly, or drive your own backend for new work (proof's grids and atlas's bakes predate darkroom). |
+| Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly, or drive your own backend for new work. |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | suite rule agpl-import; no own nudity or policy definitions. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | suite rule agpl-import |
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
-| Get a retina `/infer` read ahead of queued batch work | `X-Argus-Priority` (a class from `argus_cortex.gpu_wire.PRIORITY_CLASSES`; none is `interactive`) on **retina** `POST /infer`; `/health`'s `queued` counts the waiting calls | Run your own detector to skip the queue, or send `realtime` for bulk work. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, plus a committed `gpu-tenant.yaml`; a call to an Ollama iris serves leases `ollama:<model>` and goes to the grant's `base_url` (darkroom `expand`, lens `prose`/`refine`/`verify`) | Keep your own idle-unload or keep-alive policy, or call a GPU-backed Ollama unleased. |
-| Let the GPU broker unload and reload your model | The resident contract: `argus_cortex.admin_evict`, `/admin/unload`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
-| Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rule handrolled-health; suite rule service-peer-label |
+| Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Run your own detector, or send `realtime` for bulk work. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy or lease helpers, or call a GPU-backed Ollama unleased. |
+| Let iris unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
+| Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rules handrolled-health, service-peer-label |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
 | The URL of another service | `argus_cortex.peers.peer_url` | suite rule peer-url-fallback |
@@ -71,7 +71,8 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base` | Ship an unversioned contract. |
 | Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
-| Join a request path onto a directory, or name a file from an id or upload | `argus_cortex.fs` `safe_join`, `safe_name` | suite rule request-path-to-fs |
+| Join a request path onto a directory, or name a file from an id or upload | `argus_cortex.fs` `safe_join`, `safe_name` (`is_safe_name` to test) | suite rule request-path-to-fs |
+| Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
 | Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch` | suite rule request-url-outbound |
 | Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
 | Read a request body, upload, base64 or image from a client | `argus_cortex.limits` `read_body` | Read client bytes without a size cap. |
@@ -80,8 +81,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Write another helper, or a naive local time. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
-| Hash bytes to record or compare | `argus_cortex.sha256_hex` | Write another helper. |
-| Demote a resident model to CPU, or load it | `argus_cortex.admin_evict` / `admin_wake` | Copy those handlers. |
+| Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
 | Record where a face, voice or image came from | `argus_cortex.provenance` `Provenance` | Define your own provenance kinds. |
 | Check a real person's consent for their face or voice | `argus_cortex.consent` `consent_valid`; records written by **mask** | Put the subject's name, or its hash, in an export. |
@@ -95,11 +95,9 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
 | Point clouds, DTM/DSM, volumes, datum transformations | **survey** `POST /jobs/{id}/{step}` | Let PROJ pick a transformation. |
-| Speech from text, or a cloned voice | **echo** `POST /synthesise/stream`; clone on XTTS `/clone-voice` | Clone a real person's voice without consent. |
-| Text from speech | **echo** whisper `POST /transcribe` | Bundle an ASR model in your service. |
-| A face that speaks | **mask** `POST /speak` | Drive a face's animation yourself. |
-| A talking splat head from a portrait | **mask** guided builder `/guided.html` | Call LAM from another service. |
-| On-chain provenance, IPFS, game-asset cards, reviewed teasers (posed from a puppet pose) | **mint** `argus-mint serve` | Send free text to a model. |
+| Speech from text, a cloned voice, or text from speech | **echo** `POST /synthesise/stream`, XTTS `/clone-voice`, whisper `POST /transcribe` | Clone a voice without consent, or bundle an ASR model. |
+| A face that speaks, or a splat head from a portrait | **mask** `POST /speak`, guided builder `/guided.html` | Animate a face yourself, or call LAM from another service. |
+| On-chain provenance, IPFS, game-asset cards, reviewed teasers | **mint** `argus-mint serve` | Send free text to a model. |
 | Homelab briefings, spoken status updates, which services are down | **scout** (send it a status event) | Act on a recommendation without a person. |
 | Run the whole stack locally | **studio** `compose.yaml` | |
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
