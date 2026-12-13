@@ -138,8 +138,7 @@ The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, w
 Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
 
 These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
-dependency: no code, test, build or CI step reads another repo's checkout. Code reaches a sibling over HTTP, a
-versioned wire schema or a published library (suite rule `sibling-checkout-read`).
+dependency: no code, test, build or CI step reads another repo's checkout (suite rule `sibling-checkout-read`).
 
 ## The import block (every repo's CLAUDE.md)
 

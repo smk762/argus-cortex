@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-13
+
+**Upgrading, in short** (details under each entry below):
+
+- **GPU lock:** a world-writable lock directory (the old `/tmp/argus-gpu` at `1777`) is refused. Finish the move to
+  `/run/argus-gpu` (ADR-0014), or set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` while you do.
+- **Flags:** `server.env_flag` raises `ValueError` on a set but unrecognised value instead of reading it as off.
+- **Admin routes:** move hand-written admin checks to `auth.admin_bearer`, and rename `ARGUS_ADMIN_OPEN` to
+  `ARGUS_ADMIN_INSECURE` before 0.22.0.
+
 ### Added
 
 - **`auth.admin_bearer(listen_host=...)`: admin routes with the suite's one dev opt-out** (ai-code-auditor#771).
@@ -40,7 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   figure in; mint sends lens, curator and forge their `ARGUS_<PEER>_API_TOKEN` through `peers.peer_auth_headers`.
 - `SUITE.md`: argus-mask 0.5.0. Voices come from every configured echo engine (Grok included); mask sends curator
   its `ARGUS_CURATOR_API_TOKEN` through `peers.peer_auth_headers`, and echo its own clone token on the clone routes.
-- Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
+- Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject.
+- `SUITE.md` fits its 16,000-byte budget again (it was 16,062): "Local checkouts" drops a sentence that repeated the
+  `sibling-checkout-read` rule.
 
 ### Fixed
 
@@ -1047,7 +1059,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/smk762/argus-cortex/compare/v0.18.0...v0.18.1
