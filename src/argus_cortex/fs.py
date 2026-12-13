@@ -30,6 +30,7 @@ __all__ = [
     "SAFE_NAME",
     "PathRefused",
     "fsync_dir",
+    "is_safe_name",
     "is_within",
     "safe_basename",
     "safe_join",
@@ -150,6 +151,15 @@ def safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int 
     if value in {".", ".."} or not pattern.fullmatch(value):
         raise _refuse(label, "is not a safe name")
     return value
+
+
+def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128) -> bool:
+    """Whether *value* is one safe path segment (see :func:`safe_name`). Never raises."""
+    try:
+        safe_name(value, pattern=pattern, max_len=max_len)
+    except PathRefused:
+        return False
+    return True
 
 
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:

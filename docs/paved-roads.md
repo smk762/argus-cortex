@@ -25,6 +25,7 @@ Rules for all four:
 ```python
 safe_join(root, user_path, *, allow_root=False, allow_absolute=False) -> Path
 safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> str
+is_safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> bool
 safe_basename(filename) -> str
 is_within(root, path) -> bool
 PathRefused(ValueError)
