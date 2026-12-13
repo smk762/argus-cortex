@@ -55,7 +55,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, Va
 
 from argus_cortex.gpu_wire import RoutePath, Slug
 from argus_cortex.peer_names import PEER_NAME_PATTERN
-from argus_cortex.wire import make_versioned_base, render_schema
+from argus_cortex.wire import render_schema, version_check
 
 __all__ = [
     "BUILD_ENV",
@@ -141,9 +141,11 @@ class DependencyCheck(BaseModel):
         return value[:_DETAIL_MAX] or None
 
 
-ServiceVersioned = make_versioned_base(
-    "service_version", SERVICE_VERSION, SERVICE_MAJORS, label="service health", class_name="ServiceVersioned"
-)
+class ServiceVersioned(BaseModel):
+    """Stamps ``service_version`` and refuses a major this build does not read."""
+
+    service_version: str = SERVICE_VERSION
+    _check_wire_version = version_check("service_version", SERVICE_MAJORS, label="service health")
 
 
 class ServiceHealth(ServiceVersioned):
@@ -250,9 +252,11 @@ class DirectoryEntry(BaseModel):
     health: EntryHealth | None = None
 
 
-DirectoryVersioned = make_versioned_base(
-    "directory_version", DIRECTORY_VERSION, DIRECTORY_MAJORS, label="service directory", class_name="DirectoryVersioned"
-)
+class DirectoryVersioned(BaseModel):
+    """Stamps ``directory_version`` and refuses a major this build does not read."""
+
+    directory_version: str = DIRECTORY_VERSION
+    _check_wire_version = version_check("directory_version", DIRECTORY_MAJORS, label="service directory")
 
 
 class PeerLookup(DirectoryVersioned):

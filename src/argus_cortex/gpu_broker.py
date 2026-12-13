@@ -36,7 +36,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
@@ -96,6 +96,16 @@ _SHORT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
 class BrokerError(RuntimeError):
     """The broker answered, but with something this client cannot use (a 4xx, or a malformed payload)."""
+
+
+class _LeaseOptions(TypedDict):
+    """The lease arguments passed on unchanged to the request and to the fallback coordinator."""
+
+    priority: PriorityClass | None
+    target: str | None
+    kind: str | None
+    preemptible: bool | None
+    model_mb: int | None
 
 
 class _Unreachable(Exception):
@@ -644,7 +654,7 @@ class BrokerCoordinator:
         constraints: GpuConstraints | None = None,
         model_mb: int | None = None,
     ) -> Iterator[GpuLease]:
-        options = {
+        options: _LeaseOptions = {
             "priority": priority,
             "target": target,
             "kind": kind,
@@ -848,7 +858,7 @@ class BrokerCoordinator:
         constraints: GpuConstraints | None = None,
         model_mb: int | None = None,
     ) -> AsyncIterator[GpuLease]:
-        options = {
+        options: _LeaseOptions = {
             "priority": priority,
             "target": target,
             "kind": kind,

@@ -1,5 +1,0 @@
-# Files with a mypy error when argus-ci's type check was turned on (2026-12-13). Fix one, remove it: this list only shrinks.
-src/argus_cortex/gpu_broker.py
-src/argus_cortex/gpu_wire.py
-src/argus_cortex/pose_wire.py
-src/argus_cortex/service.py

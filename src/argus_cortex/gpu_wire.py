@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from argus_cortex.wire import make_versioned_base, render_schema
+from argus_cortex.wire import render_schema, version_check
 
 LEASE_VERSION = "1.1"
 LEASE_MAJORS = ("1",)
@@ -105,9 +105,12 @@ class GpuConstraints(BaseModel):
 
 # --- lease -------------------------------------------------------------------------------------------------------
 
-LeaseVersioned = make_versioned_base(
-    "lease_version", LEASE_VERSION, LEASE_MAJORS, label="GPU lease", class_name="LeaseVersioned"
-)
+
+class LeaseVersioned(BaseModel):
+    """Stamps ``lease_version`` and refuses a major this build does not read."""
+
+    lease_version: str = LEASE_VERSION
+    _check_wire_version = version_check("lease_version", LEASE_MAJORS, label="GPU lease")
 
 
 class LeaseRequest(LeaseVersioned):
@@ -216,9 +219,12 @@ def lease_schema() -> str:
 
 # --- tenant manifest ---------------------------------------------------------------------------------------------
 
-TenantVersioned = make_versioned_base(
-    "tenant_version", TENANT_VERSION, TENANT_MAJORS, label="GPU tenant manifest", class_name="TenantVersioned"
-)
+
+class TenantVersioned(BaseModel):
+    """Stamps ``tenant_version`` and refuses a major this build does not read."""
+
+    tenant_version: str = TENANT_VERSION
+    _check_wire_version = version_check("tenant_version", TENANT_MAJORS, label="GPU tenant manifest")
 
 
 class TenantKind(BaseModel):
@@ -341,7 +347,7 @@ class TenantManifest(TenantVersioned):
     @field_validator("kinds", "residents")
     @classmethod
     def _unique_names(cls, items: tuple[TenantKind, ...] | tuple[TenantResident, ...]) -> tuple:
-        names = [getattr(item, "kind", None) or getattr(item, "name", None) for item in items]
+        names = [item.kind if isinstance(item, TenantKind) else item.name for item in items]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
             raise ValueError(f"duplicate names: {', '.join(dupes)}")
@@ -390,9 +396,13 @@ def load_tenant_manifest(path: str | Path) -> TenantManifest:
 
 # --- resident replies --------------------------------------------------------------------------------------------
 
-ResidentVersioned = make_versioned_base(
-    "resident_version", RESIDENT_VERSION, RESIDENT_MAJORS, label="GPU resident reply", class_name="ResidentVersioned"
-)
+
+class ResidentVersioned(BaseModel):
+    """Stamps ``resident_version`` and refuses a major this build does not read."""
+
+    resident_version: str = RESIDENT_VERSION
+    _check_wire_version = version_check("resident_version", RESIDENT_MAJORS, label="GPU resident reply")
+
 
 MemoryMb = Annotated[float, Field(ge=0)]
 

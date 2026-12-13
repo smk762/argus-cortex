@@ -7,12 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`wire.version_check(field_name, supported_majors, label=, error=)`**: the validator `make_versioned_base` puts on
+  its base, for writing a versioned base as a class. A type checker can't read a class built at runtime, so mypy
+  rejects every subclass of a `make_versioned_base` base; a class with the field and `version_check` in its body
+  behaves the same and type-checks (example in its docstring). `make_versioned_base` is unchanged and now uses it.
+
 ### Changed
+
+- The versioned bases in `gpu_wire`, `pose_wire` and `service` are written as classes with `version_check`. Their
+  names, fields, validators and every committed schema are unchanged (iris's and puppet's contracts included).
 
 - `settings.get(name, default)` with a `str` default is typed as returning `str`, not `str | None`, so a caller
   that type-checks can drop its own `None` handling. Behaviour is unchanged. Eight files leave
   `.typecheck-baseline.txt` with typing-only fixes (both `codemods` files, `gpu`, `server`, `xmp`, `moderation.nudenet`,
-  `moderation.ocr`, `moderation.singguard`); four remain, all subclassing a `make_versioned_base` class.
+  `moderation.ocr`, `moderation.singguard`).
+- `.typecheck-baseline.txt` is gone: all of `src/` passes argus-ci's mypy check. Once the wire modules' bases were
+  classes mypy could read, it found typing gaps in their bodies, fixed without changing behaviour: a `TypedDict`
+  for `gpu_broker`'s lease options, `POSE_LAYOUT` is `Final` (typed as its `Layout` literal), and `gpu_wire`'s
+  duplicate-name check reads `kind` or `name` by type rather than `getattr`.
 
 ## [0.21.0] - 2026-12-13
 
