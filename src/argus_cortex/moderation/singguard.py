@@ -146,9 +146,10 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
         raise ModerationConfigError(_NEEDS_PILLOW) from exc
     try:
         with Image.open(io.BytesIO(data)) as im:
-            if getattr(im, "n_frames", 1) > 1:
+            frames = getattr(im, "n_frames", 1)
+            if frames > 1:
                 raise GuardCheckFailed(
-                    f"image has {im.n_frames} frames; SingGuard judges one, so check each frame separately"
+                    f"image has {frames} frames; SingGuard judges one, so check each frame separately"
                 )
             if max(im.size) <= max_edge and len(data) <= max_bytes:
                 return data

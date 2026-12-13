@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `settings.get(name, default)` with a `str` default is typed as returning `str`, not `str | None`, so a caller
+  that type-checks can drop its own `None` handling. Behaviour is unchanged. Eight files leave
+  `.typecheck-baseline.txt` with typing-only fixes (both `codemods` files, `gpu`, `server`, `xmp`, `moderation.nudenet`,
+  `moderation.ocr`, `moderation.singguard`); four remain, all subclassing a `make_versioned_base` class.
+
 ## [0.21.0] - 2026-12-13
 
 **Upgrading, in short** (details under each entry below):

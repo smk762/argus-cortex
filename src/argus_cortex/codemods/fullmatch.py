@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 import libcst as cst
+import libcst.metadata
 
 try:  # Python 3.11+
     import re._constants as _c
