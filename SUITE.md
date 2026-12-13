@@ -112,10 +112,11 @@ Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, p
 
 | Rule | Enforced by |
 |---|---|
-| Shared code lives in cortex: import it, don't copy it. | suite rule `cortex-copy`: no local `safe_join`, `safe_name`, `env_flag`, `WriteGuard` or `DEFAULT_EXPOSED_LABELS` |
+| Shared code lives in cortex: import it, don't copy it. | suite rule `cortex-copy`: no local `safe_join`, `safe_name`, `env_flag`, `WriteGuard` or `DEFAULT_EXPOSED_LABELS`; `cortex-fs-copy`: no hand-written containment helper |
 | Provenance first: what the suite serves or trains on carries source and licence; unlicensed input is refused. | Per repo (quarry, curator, mask); not a lint (argus-ci#19) |
 | Optional heavy dependencies are lazy imports behind extras. | Cortex only (`test_rules::test_top_level_import_loads_no_optional_extra`); **UNENFORCED** suite-wide; per-repo base-deps import test (argus-ci#19) |
 | A missing service config fails open to a no-op, never a crash. | Cortex only (the `open_*_store` tests); **UNENFORCED** suite-wide; per-repo tests (argus-ci#19) |
+| A path built from a request or from data joins its root through `argus_cortex.fs` (`safe_join`, `is_within`). | suite rules `request-path-to-fs`, `data-path-join` |
 | Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files. | suite rule `sibling-checkout-read` |
 | Never import NudeNet (AGPL-3.0); call a server over HTTP. | suite rule `agpl-import` (nudenet, ultralytics, `importlib` too); cortex also bans it with ruff `TID251` |
 
