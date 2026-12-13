@@ -28,8 +28,8 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -42,7 +42,7 @@ from pydantic import (
     model_validator,
 )
 
-from argus_cortex.wire import make_versioned_base, render_schema
+from argus_cortex.wire import render_schema, version_check
 
 if TYPE_CHECKING:
     import numpy as np
@@ -62,7 +62,7 @@ PUPPET_SCHEMA_TITLE = "argus-puppet wire contract"
 
 # ── the keypoint layout ──────────────────────────────────────────────────────────────────────────────────────────
 
-POSE_LAYOUT = "coco_wholebody_133"
+POSE_LAYOUT: Final = "coco_wholebody_133"
 NUM_KEYPOINTS = 133
 # Each part's keypoint indices as [start, stop); the names are PartScores' fields.
 POSE_PARTS: dict[str, tuple[int, int]] = {
@@ -99,9 +99,15 @@ UnusableReason = Literal[
 ]
 UNUSABLE_REASONS: tuple[UnusableReason, ...] = get_args(UnusableReason)
 
-_Versioned = make_versioned_base(
-    "puppet_version", PUPPET_VERSION, PUPPET_MAJORS, label="puppet_version", class_name="_PuppetVersioned"
-)
+
+class _PuppetVersioned(BaseModel):
+    """Stamps ``puppet_version`` and refuses a major this build does not read."""
+
+    puppet_version: str = PUPPET_VERSION
+    _check_wire_version = version_check("puppet_version", PUPPET_MAJORS, label="puppet_version")
+
+
+_Versioned = _PuppetVersioned
 
 
 def _array(points: Any) -> np.ndarray:
@@ -337,7 +343,7 @@ def _since(version: str, minor: tuple[int, int]) -> bool:
         return False
 
 
-def _check_reason_counts(reasons: dict[str, int], unusable: int, what: str) -> None:
+def _check_reason_counts(reasons: Mapping[Any, int], unusable: int, what: str) -> None:
     # Empty is what a pre-1.2 payload carries; otherwise the counts cover every unusable image exactly.
     if reasons and sum(reasons.values()) != unusable:
         raise ValueError(f"{what} sum to {sum(reasons.values())}, not the {unusable} unusable images")

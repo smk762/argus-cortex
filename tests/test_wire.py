@@ -10,6 +10,7 @@ from argus_cortex.wire import (
     render_schema,
     schema_major,
     sync_schema,
+    version_check,
     wire_schema,
 )
 
@@ -89,6 +90,43 @@ def test_versioned_base_supports_custom_field_name() -> None:
     Row.model_validate({"manifest_version": "1.3"})  # legacy major still supported
     with pytest.raises(VersionError):
         Row.model_validate({"manifest_version": "3.0"})
+
+
+class _ProofError(RuntimeError):
+    pass
+
+
+class _ClassBase(BaseModel):
+    proof_version: str = "1.0"
+    _check_wire_version = version_check("proof_version", ("1",), label="proof wire", error=_ProofError)
+
+
+class _ClassModel(_ClassBase):
+    x: int = 0
+
+
+def test_version_check_stamps_and_refuses_like_the_built_base() -> None:
+    assert _ClassModel().proof_version == "1.0"
+    assert _ClassModel.model_validate({"proof_version": "1.9", "x": 3}).x == 3
+    with pytest.raises(_ProofError, match="proof wire 2.0 is not supported"):
+        _ClassModel.model_validate({"proof_version": "2.0"})
+    with pytest.raises(_ProofError):
+        _ClassModel(proof_version="2.0")
+
+
+def test_a_class_base_has_the_built_base_schema() -> None:
+    """The class form is a drop-in for make_versioned_base: same fields, same JSON Schema, same validator name."""
+    Built = make_versioned_base("proof_version", "1.0", ("1",), error=_ProofError)
+
+    class BuiltModel(Built):  # type: ignore[misc, valid-type]
+        x: int = 0
+
+    for mode in ("validation", "serialization"):
+        built = BuiltModel.model_json_schema(mode=mode)
+        assert {**_ClassModel.model_json_schema(mode=mode), "title": built["title"]} == built
+    assert set(_ClassModel.__pydantic_decorators__.model_validators) == set(
+        BuiltModel.__pydantic_decorators__.model_validators
+    )
 
 
 class _A(BaseModel):

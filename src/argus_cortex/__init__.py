@@ -102,6 +102,7 @@ from argus_cortex.wire import (
     render_schema,
     schema_major,
     sync_schema,
+    version_check,
     wire_schema,
 )
 from argus_cortex.xmp import (
@@ -149,6 +150,7 @@ __all__ = [
     "schema_major",
     "sync_schema",
     "SchemaSync",
+    "version_check",
     "wire_schema",
     # xmp sidecars
     "XmpData",
