@@ -33,7 +33,7 @@ its admin routes usable on a developer's machine before anyone sets a token::
   publishes the port) is set and loopback. A container that listens on ``0.0.0.0`` is reachable from its network
   whatever it publishes, so in compose the token is always required.
 * The ``503`` says which of those is missing, so "neither token nor opt-out configured" is never a silent refusal.
-* ``ARGUS_ADMIN_OPEN``, the opt-out's old name, is still read until 0.22.0, with a warning logged once.
+* ``ARGUS_ADMIN_OPEN``, the opt-out's old name, is not read (dropped in 0.22.0): set it and the route stays closed.
 
 Design: ``docs/paved-roads.md``. Starlette is behind the ``[server]`` extra (FastAPI ships it).
 """
@@ -61,12 +61,8 @@ _log = logging.getLogger(__name__)
 #: The suite's one dev opt-out for admin routes (ai-code-auditor#771): ``1`` opens them while no token is set, on a
 #: loopback listen and publish bind only (:func:`admin_bearer`).
 ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"
-#: Its old name: read when ``ARGUS_ADMIN_INSECURE`` is unset, with a warning logged once. Removed in 0.22.0.
-_DEPRECATED_ADMIN_INSECURE = "ARGUS_ADMIN_OPEN"
 #: The host address compose publishes the service's port on (``${<SVC>_BIND:-127.0.0.1}``), as the service sees it.
 PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
-
-_warned_deprecated = False
 
 
 def check_bearer(header: str | None, token: str) -> bool:
@@ -117,19 +113,8 @@ def bearer(
 
 
 def _admin_insecure_value() -> str | None:
-    """``ARGUS_ADMIN_INSECURE``, else its deprecated name (warning once); ``None`` when neither is set."""
-    global _warned_deprecated
-    value = settings.get(ADMIN_INSECURE)
-    old = settings.get(_DEPRECATED_ADMIN_INSECURE)
-    if old is not None and not _warned_deprecated:
-        _warned_deprecated = True
-        _log.warning(
-            "%s is deprecated and %s: rename it %s. The old name is dropped in argus-cortex 0.22.0",
-            _DEPRECATED_ADMIN_INSECURE,
-            "ignored because the new name is set" if value is not None else "still read for now",
-            ADMIN_INSECURE,
-        )
-    return value if value is not None else old
+    """``ARGUS_ADMIN_INSECURE``; ``None`` when it is unset."""
+    return settings.get(ADMIN_INSECURE)
 
 
 def admin_insecure_refusal(listen_host: str | None) -> str | None:
