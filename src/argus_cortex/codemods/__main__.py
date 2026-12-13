@@ -7,6 +7,7 @@ import argparse
 import difflib
 import sys
 from pathlib import Path
+from types import ModuleType
 
 from argus_cortex.codemods import CODEMODS
 
@@ -31,10 +32,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="print the diff, change nothing, exit 1 if any")
     args = ap.parse_args(argv)
 
+    mod: ModuleType
     if args.codemod == "fullmatch":
-        from argus_cortex.codemods import fullmatch as mod
+        from argus_cortex.codemods import fullmatch
+
+        mod = fullmatch
     else:
-        from argus_cortex.codemods import read_upload as mod
+        from argus_cortex.codemods import read_upload
+
+        mod = read_upload
 
     changed = 0
     for path in _files(args.paths):

@@ -48,6 +48,7 @@ import threading
 import types
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
+from typing import overload
 
 __all__ = [
     "ENV_FILE_VAR",
@@ -344,6 +345,12 @@ def suite_settings() -> Mapping[str, str]:
     return _NO_SETTINGS
 
 
+@overload
+def get(name: str) -> str | None: ...
+@overload
+def get(name: str, default: str) -> str: ...
+@overload
+def get(name: str, default: str | None) -> str | None: ...
 def get(name: str, default: str | None = None) -> str | None:
     """The setting *name*, stripped: from the process environment, else the suite file, else *default*.
 
