@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SUITE.md`: argus-echo 0.4.0, row unchanged. Echo moves to cortex 0.21: its GPU engines gate `/admin/*` with
+  `auth.admin_bearer` and leave the plain-http broker rule to the broker client. On its Grok engine,
+  `POST /synthesise` and `/synthesise/stream` need a named consumer's `ECHO_CLONE_TOKENS` bearer, as the clone
+  routes do on every engine (xAI bills each utterance); a consumer that speaks through Grok sends its token.
+
 ## [0.22.0] - 2026-12-13
 
 **Upgrading, in short:** `ARGUS_ADMIN_OPEN` is no longer read. A dev setup that still sets it gets `503` on
