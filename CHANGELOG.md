@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /synthesise` and `/synthesise/stream` need a named consumer's `ECHO_CLONE_TOKENS` bearer, as the clone
   routes do on every engine (xAI bills each utterance); a consumer that speaks through Grok sends its token.
 
-## [0.22.0] - 2026-12-13
+## [0.22.0] - 2026-12-14
 
 **Upgrading, in short:** `ARGUS_ADMIN_OPEN` is no longer read. A dev setup that still sets it gets `503` on
 `admin_bearer` routes until it sets `ARGUS_ADMIN_INSECURE=1` instead (the 503 says so).
