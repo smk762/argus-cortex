@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
+**Upgrading, in short:** `ARGUS_ADMIN_OPEN` is no longer read. A dev setup that still sets it gets `503` on
+`admin_bearer` routes until it sets `ARGUS_ADMIN_INSECURE=1` instead (the 503 says so).
+
+### Removed
+
+- **`ARGUS_ADMIN_OPEN`**, the old name of `admin_bearer`'s dev opt-out, as 0.21.0 announced. Set on its own, it now
+  leaves the route closed, so a setup that missed the rename fails closed instead of open.
+
+### Added
+
+- **`wire.version_check(field_name, supported_majors, label=, error=)`**: the validator `make_versioned_base` puts on
+  its base, for writing a versioned base as a class. A type checker can't read a class built at runtime, so mypy
+  rejects every subclass of a `make_versioned_base` base; a class with the field and `version_check` in its body
+  behaves the same and type-checks (example in its docstring). `make_versioned_base` is unchanged and now uses it.
+
+### Changed
+
+- The versioned bases in `gpu_wire`, `pose_wire` and `service` are written as classes with `version_check`. Their
+  names, fields, validators and every committed schema are unchanged (iris's and puppet's contracts included).
+- `settings.get(name, default)` with a `str` default is typed as returning `str`, not `str | None`, so a caller
+  that type-checks can drop its own `None` handling. Behaviour is unchanged.
+- All of `src/` passes mypy, with typing-only fixes and no baseline left: a `TypedDict` for `gpu_broker`'s lease
+  options, `POSE_LAYOUT` is `Final` (typed as its `Layout` literal), `moderation._http.is_number` is a `TypeGuard`,
+  and `gpu_wire`'s duplicate-name check reads `kind` or `name` by type rather than `getattr`.
+- CI: argus-ci's workflows are pinned to v1.2.0 (from v1.0.0), so cortex runs the suite rules added since,
+  `admin-fail-open` among them. Its type check is on (mypy 2.4.1, `[tool.mypy]` in `pyproject.toml`), and its
+  coverage floor is 95% (95.6% today).
+
 ## [0.21.0] - 2026-12-13
 
 **Upgrading, in short** (details under each entry below):
@@ -1076,7 +1106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/smk762/argus-cortex/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/smk762/argus-cortex/compare/v0.18.1...v0.19.0

@@ -11,6 +11,7 @@ A package supplies its own version constant and field name (``proof_version``,
 
 * :func:`check_version` — the major-compatibility gate;
 * :func:`make_versioned_base` — a Pydantic base that stamps + checks the field;
+* :func:`version_check` — that base's validator, for a base written as a class so a type checker sees it;
 * :func:`render_schema` — the canonical committed-schema string, so the
   ``schema`` / ``schema --check`` CLI is identical everywhere;
 * :func:`sync_schema` — that CLI's body: write the schema, or check the committed one.
@@ -19,7 +20,7 @@ A package supplies its own version constant and field name (``proof_version``,
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import BaseModel, model_validator
 
@@ -56,6 +57,33 @@ def check_version(
         raise error(f"{label} {version} is not supported (this build understands {understood}) — upgrade or regenerate")
 
 
+def version_check(
+    field_name: str,
+    supported_majors: Sequence[str],
+    *,
+    label: str | None = None,
+    error: type[Exception] = VersionError,
+) -> Any:
+    """The ``after`` model validator that refuses a payload whose *field_name* major is not supported.
+
+    Bind it in a class body, beside the field, to write a versioned base as a class a type checker can read::
+
+        class LeaseVersioned(BaseModel):
+            lease_version: str = LEASE_VERSION
+            _check_wire_version = version_check("lease_version", LEASE_MAJORS, label="GPU lease")
+
+    That class behaves as :func:`make_versioned_base` would build it, which uses this validator too.
+    """
+    majors = tuple(supported_majors)
+    lbl = label or field_name
+
+    def _check_wire_version(self: BaseModel) -> BaseModel:
+        check_version(getattr(self, field_name), majors, label=lbl, error=error)
+        return self
+
+    return model_validator(mode="after")(_check_wire_version)
+
+
 def make_versioned_base(
     field_name: str,
     current: str,
@@ -72,18 +100,14 @@ def make_versioned_base(
     whose major is not in *supported_majors*. Keeping the field name a parameter
     lets each package keep its readable name (``proof_version``, …) while sharing
     the logic; ``error`` selects the exception type raised on a mismatch.
+
+    A type checker can't follow a class built at runtime, so a subclass of this base is invisible to it; write the
+    base as a class with :func:`version_check` instead where the package is type-checked.
     """
-    majors = tuple(supported_majors)
-    lbl = label or field_name
-
-    def _check_wire_version(self: BaseModel) -> BaseModel:
-        check_version(getattr(self, field_name), majors, label=lbl, error=error)
-        return self
-
     namespace = {
         "__annotations__": {field_name: str},
         field_name: current,
-        "_check_wire_version": model_validator(mode="after")(_check_wire_version),
+        "_check_wire_version": version_check(field_name, supported_majors, label=label, error=error),
     }
     return type(class_name, (BaseModel,), namespace)
 

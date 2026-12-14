@@ -11,6 +11,7 @@ import re
 import urllib.error
 import urllib.request
 import uuid
+from typing import TypeGuard
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
@@ -93,7 +94,7 @@ def sibling_url(url: str, path: str, sibling: str) -> str:
     return urlunsplit(parts._replace(path=parts.path.removesuffix(path) + sibling))
 
 
-def is_number(value: object) -> bool:
+def is_number(value: object) -> TypeGuard[int | float]:
     """A finite int or float, not a bool.
 
     json.loads accepts bare NaN/Infinity; a NaN score would compare False against every threshold.

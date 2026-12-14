@@ -24,7 +24,7 @@ import re
 import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Literal
+from typing import Literal, overload
 from xml.parsers import expat
 
 from pydantic import BaseModel, Field
@@ -342,6 +342,10 @@ def _prop_values(desc: ET.Element, qname: str) -> list[str] | None:
     return [prop.text or ""]
 
 
+@overload
+def _struct(el: ET.Element) -> ET.Element: ...
+@overload
+def _struct(el: ET.Element | None) -> ET.Element | None: ...
 def _struct(el: ET.Element | None) -> ET.Element | None:
     """A struct's field holder: its nested ``rdf:Description`` if it has one
     (the form many writers use), else the element itself (``parseType="Resource"``

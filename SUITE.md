@@ -69,7 +69,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Bind a service, or gate its write routes with a token | `argus_cortex.server` `DEFAULT_BIND`, `api_token`; callers send `argus_cortex.peers.peer_auth_headers` | Bind `0.0.0.0` by default, or hand-roll a token check. |
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
-| Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base` | Ship an unversioned contract. |
+| Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
 | Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
 | Join a request path onto a directory, or name a file from an id or upload | `argus_cortex.fs` `safe_join`, `safe_name` (`is_safe_name` to test) | suite rule request-path-to-fs |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |

@@ -34,7 +34,7 @@ the letterbox padding on non-square images (scores are unaffected). It has no
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, Field
 
@@ -69,7 +69,7 @@ NudeNetLabel = Literal[
     "FEMALE_BREAST_COVERED",
     "BUTTOCKS_COVERED",
 ]
-NUDENET_LABELS: tuple[NudeNetLabel, ...] = NudeNetLabel.__args__
+NUDENET_LABELS: tuple[NudeNetLabel, ...] = get_args(NudeNetLabel)
 # The classes an image's exposed score (its "total" NSFW score) is taken over.
 DEFAULT_EXPOSED_LABELS: tuple[NudeNetLabel, ...] = (
     "BUTTOCKS_EXPOSED",
@@ -85,7 +85,7 @@ MIN_REPORTED_SCORE = 0.2
 # five DEFAULT_EXPOSED_LABELS, from NudeNet's 0.2 floor). "suggestive": otherwise, a covered intimate class was
 # (lingerie, swimwear). "safe": neither. Ordered from least to most.
 ContentRating = Literal["safe", "suggestive", "explicit"]
-CONTENT_RATINGS: tuple[ContentRating, ...] = ContentRating.__args__
+CONTENT_RATINGS: tuple[ContentRating, ...] = get_args(ContentRating)
 # The covered classes that make an image suggestive. A covered belly, feet or armpits do not.
 SUGGESTIVE_LABELS: tuple[NudeNetLabel, ...] = (
     "FEMALE_BREAST_COVERED",
@@ -151,7 +151,7 @@ def rate_content(nsfw: NsfwResult | None) -> ContentRating | None:
     """
     if nsfw is None:
         return None
-    if exposed_score(nsfw.labels) >= MIN_REPORTED_SCORE:
+    if exposed_score(cast("dict[str, float]", nsfw.labels)) >= MIN_REPORTED_SCORE:
         return "explicit"
     if any(nsfw.labels.get(label, 0.0) >= MIN_REPORTED_SCORE for label in SUGGESTIVE_LABELS):
         return "suggestive"
