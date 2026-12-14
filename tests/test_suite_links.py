@@ -71,3 +71,15 @@ def test_a_demo_can_be_a_page_of_another_demos_site() -> None:
     assert PACKAGES["argus-retina"].demo == "https://retina.dragonhound.dev"
     assert PACKAGES["ai-code-auditor"].demo == "https://auditor.dragonhound.dev"
     assert PACKAGES["argus-forge"].best()[0] == "docs"
+
+
+def test_a_demo_path_cannot_change_the_host_or_stand_alone() -> None:
+    from argus_cortex.suite_links import _demo, _package
+
+    with pytest.raises(ValueError, match="must start with"):
+        _demo("studio", "forge/")
+    with pytest.raises(ValueError, match="without demo"):
+        _package("argus-x", demo_path="/x/")
+    for p in PACKAGES.values():
+        if p.demo:
+            assert p.demo.split("/")[2].endswith(".dragonhound.dev"), p.name

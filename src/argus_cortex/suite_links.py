@@ -32,6 +32,8 @@ def _pypi(name: str) -> str:
 
 
 def _demo(sub: str, path: str = "") -> str:
+    if path and not path.startswith("/"):
+        raise ValueError(f"demo path {path!r} must start with '/'")  # else it would run into the host name
     return f"https://{sub}.dragonhound.dev{path}"
 
 
@@ -65,6 +67,8 @@ def _package(
     name: str, *, docs: str | None = None, pypi: bool = True, demo: str | None = None, demo_path: str = ""
 ) -> PackageLinks:
     """``demo`` is the demo's subdomain; ``demo_path`` is for a demo that is one page of another demo's site."""
+    if demo_path and not demo:
+        raise ValueError(f"{name}: demo_path without demo")
     return PackageLinks(
         name=name,
         docs=_docs(docs) if docs else None,
