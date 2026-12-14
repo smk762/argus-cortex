@@ -318,11 +318,18 @@ def describe_holder(fd: int) -> str:
     if host:
         where.append(f"on {host}")
     text = (_clean(record.get("caller")) or "an unnamed caller") + (f" ({' '.join(where)})" if where else "")
-    if isinstance(started, (int, float)) and not isinstance(started, bool) and math.isfinite(started):
-        text += f" for {max(0.0, time.time() - started):.0f}s"
-        since = _clean(record.get("since"))
-        if since:
-            text += f" (since {since})"
+    if isinstance(started, (int, float)) and not isinstance(started, bool):
+        # A huge integer parses (JSON allows it) but will not convert to a
+        # duration. Skip the duration; this function never raises.
+        try:
+            elapsed = time.time() - float(started)
+        except (OverflowError, ValueError):
+            elapsed = None
+        if elapsed is not None and math.isfinite(elapsed):
+            text += f" for {max(0.0, elapsed):.0f}s"
+            since = _clean(record.get("since"))
+            if since:
+                text += f" (since {since})"
     return text
 
 

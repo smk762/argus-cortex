@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- SingGuard downscale treats a multi-picture JPEG (MPO, including an Ultra HDR gain map or an embedded
+  preview) as one picture: it judges the primary frame and re-encodes it. Animated GIF/WebP/APNG and
+  multi-page TIFF are still refused. A palette-and-alpha image (mode PA) is converted to RGBA before the
+  PNG encode, so a large one can be shrunk instead of being rejected.
+- `gpu.describe_holder` skips a timestamp it cannot turn into a duration. A huge integer in the lock-file
+  record no longer raises out of a timeout.
+- `PoseAdherence` refuses a verdict whose matches do not fit `output_people`: `matched` cannot exceed it,
+  and each matched output index is distinct and in range.
+- `tracing.setup` returns `False` and starts nothing when a real tracer provider is already set.
+
 ### Changed
 
 - `SUITE.md`: argus-echo 0.4.0, row unchanged. Echo moves to cortex 0.21: its GPU engines gate `/admin/*` with

@@ -267,6 +267,41 @@ def test_nothing_recording_sends_no_trace_header() -> None:
     assert "traceparent" not in seen[0].headers
 
 
+def test_setup_starts_nothing_when_a_provider_is_already_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second setup must not build a provider or a batch thread, and must not claim it did."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    existing = TracerProvider()
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: existing)
+    started: list[BatchSpanProcessor] = []
+    real_init = BatchSpanProcessor.__init__
+
+    def spy(self: BatchSpanProcessor, *args: object, **kwargs: object) -> None:
+        started.append(self)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(BatchSpanProcessor, "__init__", spy)
+    try:
+        assert tracing.setup("argus-test", exporter=InMemorySpanExporter()) is False
+        assert started == []
+    finally:
+        for processor in started:
+            processor.shutdown()
+        existing.shutdown()
+
+
+def test_setup_installs_a_provider_when_none_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    from opentelemetry import trace
+
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: trace.ProxyTracerProvider())
+    installed: list[TracerProvider] = []
+    monkeypatch.setattr(trace, "set_tracer_provider", installed.append)
+    assert tracing.setup("argus-test", exporter=InMemorySpanExporter()) is True
+    assert len(installed) == 1
+    installed[0].shutdown()
+
+
 def test_a_hosted_provider_gets_a_span_but_no_traceparent(spans: InMemorySpanExporter) -> None:
     from argus_cortex.backends import RemoteProvider
 

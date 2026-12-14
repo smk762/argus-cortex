@@ -425,6 +425,29 @@ def test_downscale_refuses_multi_frame_images(size: tuple[int, int]) -> None:
         singguard.downscale(buf.getvalue())
 
 
+def test_downscale_judges_an_mpo_by_its_primary_frame() -> None:
+    """An MPO's second frame is a gain map or preview, not a second picture."""
+    primary = Image.new("RGB", (2000, 1000), (0, 0, 255))
+    extra = Image.new("RGB", (2000, 1000), (255, 0, 0))
+    buf = io.BytesIO()
+    primary.save(buf, "MPO", save_all=True, append_images=[extra])
+    out = singguard.downscale(buf.getvalue())
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format == "JPEG" and getattr(im, "n_frames", 1) == 1
+        assert max(im.size) <= singguard.MAX_EDGE
+        pixel = im.convert("RGB").getpixel((im.size[0] // 2, im.size[1] // 2))
+        assert pixel[2] > pixel[0]
+
+
+def test_downscale_saves_a_palette_alpha_image_as_png() -> None:
+    """Mode PA is alpha, and PNG cannot encode it, so the shrink converts to RGBA first."""
+    buf = io.BytesIO()
+    Image.new("PA", (2000, 1000), (3, 255)).save(buf, "TIFF")
+    out = singguard.downscale(buf.getvalue())
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format == "PNG" and max(im.size) <= singguard.MAX_EDGE
+
+
 def test_singguard_without_pillow_fails_at_construction(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(singguard.importlib.util, "find_spec", lambda name: None)
     with pytest.raises(ModerationConfigError, match="images"):
