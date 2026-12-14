@@ -19,7 +19,6 @@ import asyncio
 import hmac
 import ipaddress
 import itertools
-import logging
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -49,7 +48,7 @@ LOOP, LAN, ANY = "127.0.0.1", "192.168.1.20", "0.0.0.0"  # noqa: S104 - a test v
 class Case:
     token: str | None  # ARGUS_ADMIN_TOKEN (None: unset)
     flag: str | None  # the opt-out's value (None: unset)
-    old_name: bool  # set under the deprecated name instead of ARGUS_ADMIN_INSECURE
+    old_name: bool  # set under the old name (ARGUS_ADMIN_OPEN, not read since 0.22.0) instead of ARGUS_ADMIN_INSECURE
     header: str | None
     listen: str | None  # the address the server listens on (None: not known)
     published: str | None  # ARGUS_PUBLISHED_BIND (None: unset)
@@ -88,7 +87,6 @@ def _env(case: Case, flag_name: str) -> None:
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for var in VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(auth, "_warned_deprecated", False)
     yield
     for var in VARS:  # the cases write os.environ directly; monkeypatch then restores what the shell had
         os.environ.pop(var, None)
@@ -248,7 +246,7 @@ ORACLE = [
     # the opt-out: exactly 1, loopback listen and loopback publish
     ("opt-out, loopback", Case(None, "1", False, None, **OPEN_BIND), 200),
     ("opt-out padded, loopback", Case(None, " 1 ", False, None, **OPEN_BIND), 200),
-    ("opt-out under the old name, loopback", Case(None, "1", True, None, **OPEN_BIND), 200),
+    ("opt-out under the old name, loopback", Case(None, "1", True, None, **OPEN_BIND), 503),
     ("opt-out, token whitespace, loopback", Case("   ", "1", False, None, **OPEN_BIND), 200),
     ("opt-out 0", Case(None, "0", False, None, **OPEN_BIND), 503),
     ("opt-out false", Case(None, "false", False, None, **OPEN_BIND), 503),
@@ -314,14 +312,17 @@ def test_the_refusal_says_what_is_missing_and_never_a_value() -> None:
     assert "exactly 1" in e.value.detail and "enabled-typo" not in e.value.detail
 
 
-def test_the_old_name_warns_once_and_the_new_name_wins(caplog: pytest.LogCaptureFixture) -> None:
-    dep = admin_bearer(listen_host=LOOP)
-    with caplog.at_level(logging.WARNING, logger="argus_cortex.auth"):
-        assert reference(Case(None, "1", True, None, **OPEN_BIND)) == 200
-        assert _status(dep, None) == 200
-    assert sum(OLD_FLAG in m and "deprecated" in m for m in caplog.messages) == 1
-    os.environ[ADMIN_INSECURE] = "0"  # the new name, set, wins over the old one
-    assert _status(dep, None) == 503
+def test_the_old_name_opens_nothing() -> None:
+    """``ARGUS_ADMIN_OPEN`` was dropped in 0.22.0: set on its own it leaves the route closed, and the 503 names the
+    variable that does open it."""
+    _env(Case(None, "1", True, None, **OPEN_BIND), OLD_FLAG)
+    request = Request({"type": "http", "method": "POST", "headers": [], "path": "/"})
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(admin_bearer(listen_host=LOOP)(request))
+    assert e.value.status_code == 503
+    assert f"{ADMIN_INSECURE}=1" in e.value.detail
+    os.environ[ADMIN_INSECURE] = "1"
+    assert _status(admin_bearer(listen_host=LOOP), None) == 200
 
 
 def test_the_listen_host_may_be_read_per_request() -> None:
