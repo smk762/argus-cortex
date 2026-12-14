@@ -62,7 +62,9 @@ holds the flock, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
 exists, else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists, else
 ``<tempdir>/argus-gpu-<uid>.lock`` (uid in the name so another user cannot pre-create
-the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides that choice. A lock
+the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides that choice. A
+default outside :data:`LOCK_DIR` is logged once, with its path: a lease only excludes
+processes that lock the same file. A lock
 directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
 or a world-writable temp dir) is refused: any local user could hold the lock forever.
 Set :data:`ALLOW_OPEN_LOCK_DIR_VAR` to keep that path during cutover (one warning per
@@ -280,6 +282,25 @@ def default_lock_path() -> str:
     return os.path.join(tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
 
 
+_warned_fallback: set[str] = set()
+
+
+def _warn_off_lock_dir(path: str) -> None:
+    """Say once per path when the default lock is not in :data:`LOCK_DIR`: a lease only excludes processes that
+    lock the same file, so a service here and one using ``/run/argus-gpu`` could both hold "the" GPU (ADR-0014)."""
+    if os.path.dirname(path) == LOCK_DIR or path in _warned_fallback:
+        return
+    _warned_fallback.add(path)
+    _log.warning(
+        "GPU lock %s is not in %s (absent here): this lease excludes only processes locking the same file; "
+        "create %s (tmpfiles.d: %s; ADR-0014) or set ARGUS_GPU_LEASE_PATH on every GPU service",
+        path,
+        LOCK_DIR,
+        LOCK_DIR,
+        TMPFILES_LINE,
+    )
+
+
 def _clean(value: object) -> str | None:
     """A holder-record string fit for a log line: printable and short (anyone in the group can write the file)."""
     if not isinstance(value, str):
@@ -352,6 +373,8 @@ class LeaseCoordinator:
         if not math.isfinite(poll_s):
             raise ValueError("poll_s must be a finite number")
         self.lock_path = lock_path or default_lock_path()
+        if not lock_path:
+            _warn_off_lock_dir(self.lock_path)
         self.timeout_s = max(0.0, timeout_s)
         self.poll_s = max(_MIN_POLL_S, poll_s)  # 0 would busy-spin flock and the VRAM probe; < 0 makes sleep() raise
         self.device = device

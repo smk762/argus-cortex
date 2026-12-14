@@ -71,6 +71,28 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
     assert gpu.default_lock_path() == str(tmp_path / "argus-gpu.lock")
 
 
+def test_a_default_lock_outside_the_lock_directory_is_named_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fallback lock excludes only processes on the same file: say so, once, so a split lock domain is visible."""
+    runtime = tmp_path / "run"
+    runtime.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
+        for _ in range(2):
+            gpu.LeaseCoordinator(probe=lambda device: None)
+    warnings = [r.getMessage() for r in caplog.records if "is not in" in r.getMessage()]
+    assert len(warnings) == 1
+    assert str(runtime / "argus-gpu.lock") in warnings[0] and gpu.TMPFILES_LINE in warnings[0]
+    caplog.clear()
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path))  # the lock directory exists: nothing to say
+    with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
+        gpu.LeaseCoordinator(probe=lambda device: None)
+        gpu.LeaseCoordinator(lock_path=str(runtime / "explicit.lock"), probe=lambda device: None)
+    assert "is not in" not in caplog.text
+
+
 def test_the_temp_fallback_lock_name_includes_the_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fixed name under a shared tempdir is a local DoS / symlink plant; uid scopes it."""
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
