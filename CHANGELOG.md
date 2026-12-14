@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `suite_links`: argus-retina and ai-code-auditor name their live demos (retina.dragonhound.dev,
+  auditor.dragonhound.dev), and argus-forge names Studio's Forge page (studio.dragonhound.dev/forge/) as its demo.
+  No `best` link changes: each of the three still resolves to its docs page.
+
 - `SUITE.md`: argus-echo 0.4.0, row unchanged. Echo moves to cortex 0.21: its GPU engines gate `/admin/*` with
   `auth.admin_bearer` and leave the plain-http broker rule to the broker client. On its Grok engine,
   `POST /synthesise` and `/synthesise/stream` need a named consumer's `ECHO_CLONE_TOKENS` bearer, as the clone

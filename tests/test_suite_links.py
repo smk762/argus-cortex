@@ -63,3 +63,11 @@ def test_the_uis_and_static_sites_link_to_their_demo() -> None:
     assert link_for("argus-handbook") == "https://docs.dragonhound.dev"
     for name in ("argus-safelight", "argus-cull", "argus-lightbox", "argus-assay", "argus-realms"):
         assert PACKAGES[name].best()[0] == "demo" and PACKAGES[name].pypi is None
+
+
+def test_a_demo_can_be_a_page_of_another_demos_site() -> None:
+    # argus-forge has no site of its own: Studio's Forge page is its demo.
+    assert PACKAGES["argus-forge"].demo == "https://studio.dragonhound.dev/forge/"
+    assert PACKAGES["argus-retina"].demo == "https://retina.dragonhound.dev"
+    assert PACKAGES["ai-code-auditor"].demo == "https://auditor.dragonhound.dev"
+    assert PACKAGES["argus-forge"].best()[0] == "docs"
