@@ -40,7 +40,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as git-bolt-signed, SHA-pinnable `v1.x.y` tags. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
 **How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
@@ -103,11 +103,12 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
 | Host a demo or static site | **argus-ci** `actions/pages-deploy@v1` | Deploy production from every `dev` commit. |
+| Verify a pinned CI action | **argus-ci** git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
 ## Shared rules
 
-Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, pinned by SHA). A rule that can't be a lint says which tests hold it
+Suite-level checks are argus-ci's `suite-rules.yml` rules. A rule that can't be a lint says which tests hold it
 (argus-ci#19).
 
 | Rule | Enforced by |
@@ -124,7 +125,7 @@ Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, p
 
 Decisions are MADR files in the repo's `docs/adr/` (suite-wide ones in cortex's `docs/adr/`, format ADR-0001). **Check
 `docs/adr/` before changing something that looks deliberate.** argus-ci's suite-check (`adr/decisions.py`) fails a PR
-that needs an ADR, a citation or a `no-adr:` reason; its docstring lists the triggers and its error names those hit. Agents may draft ADRs; they
+that needs an ADR, a citation or a `no-adr:` reason, naming the triggers hit. Agents may draft ADRs; they
 stay `proposed` until a person accepts. An accepted ADR is never edited: supersede it with a new one.
 
 ## Local checkouts
@@ -137,7 +138,7 @@ The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, w
 Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
 
 These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
-dependency: no code, test, build or CI step reads another repo's checkout (suite rule `sibling-checkout-read`).
+dependency: no code, test, build or CI step reads another repo's checkout.
 
 ## The import block (every repo's CLAUDE.md)
 
