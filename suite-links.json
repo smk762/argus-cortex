@@ -50,7 +50,7 @@
     "argus-forge": {
       "docs": "https://docs.dragonhound.dev/packages/forge/",
       "pypi": "https://pypi.org/project/argus-forge/",
-      "demo": null,
+      "demo": "https://studio.dragonhound.dev/forge/",
       "github": "https://github.com/smk762/argus-forge",
       "best": {
         "kind": "docs",
@@ -170,7 +170,7 @@
     "argus-retina": {
       "docs": "https://docs.dragonhound.dev/packages/retina/",
       "pypi": null,
-      "demo": null,
+      "demo": "https://retina.dragonhound.dev",
       "github": "https://github.com/smk762/argus-retina",
       "best": {
         "kind": "docs",
@@ -260,7 +260,7 @@
     "ai-code-auditor": {
       "docs": "https://docs.dragonhound.dev/packages/auditor/",
       "pypi": null,
-      "demo": null,
+      "demo": "https://auditor.dragonhound.dev",
       "github": "https://github.com/smk762/ai-code-auditor",
       "best": {
         "kind": "docs",
