@@ -326,15 +326,21 @@ def test_concurrent_replaces_leave_one_complete_payload(tmp_path: Path) -> None:
     right = b"B" * 200_000
     barrier = threading.Barrier(2)
 
+    errors: list[BaseException] = []
+
     def write(payload: bytes) -> None:
-        barrier.wait()
-        write_atomic(target, payload)
+        try:
+            barrier.wait()
+            write_atomic(target, payload)
+        except BaseException as exc:  # re-raised below; a thread exception would not fail the test on its own
+            errors.append(exc)
 
     threads = [threading.Thread(target=write, args=(left,)), threading.Thread(target=write, args=(right,))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    assert not errors
     assert target.read_bytes() in {left, right}
     assert [p.name for p in tmp_path.iterdir()] == ["f"]
 

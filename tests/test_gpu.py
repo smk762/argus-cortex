@@ -489,6 +489,18 @@ def test_a_record_that_cannot_be_read_is_an_unknown_holder_never_a_crash(tmp_pat
         os.close(fd)
 
 
+def test_a_huge_holder_timestamp_is_omitted_rather_than_raising(tmp_path: Path) -> None:
+    """JSON will parse a hundreds-of-digits integer. Turning it into a duration must not escape describe_holder."""
+    lock = tmp_path / "gpu.lock"
+    lock.write_text('{"caller": "batch", "t": ' + "9" * 400 + "}")
+    fd = os.open(lock, os.O_RDONLY)
+    try:
+        text = gpu.describe_holder(fd)
+    finally:
+        os.close(fd)
+    assert text == "batch"
+
+
 def test_a_holder_record_cannot_inject_lines_into_the_log(tmp_path: Path) -> None:
     lock = tmp_path / "gpu.lock"
     lock.write_text('{"caller": "x\\nFAKE ENTRY\\u001b[31m", "host": "h\\r", "pid": true, "t": 0}')

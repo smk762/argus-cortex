@@ -999,6 +999,13 @@ class PoseAdherence(_Versioned):
         found = [m for m in self.matches if m.output is not None]
         if len(found) != self.matched or sum(m.close for m in self.matches) != self.close:
             raise ValueError("matched and close disagree with the matches")
+        if self.matched > self.output_people:
+            raise ValueError("matched cannot exceed output_people")
+        outputs = [m.output for m in found]
+        if any(output is None or output >= self.output_people for output in outputs):
+            raise ValueError("a matched output index is outside output_people")
+        if len(set(outputs)) != len(outputs):
+            raise ValueError("two target people match the same output person")
         if sum(m.unusable_reason is None for m in self.matches) != self.comparable:
             raise ValueError("comparable disagrees with the matches that have no unusable_reason")
         if self.adheres != (self.comparable > 0 and self.close == self.comparable):
