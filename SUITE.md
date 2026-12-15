@@ -40,7 +40,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags, signed with git-bolt from `v1.3.0` so a consumer can verify its pin. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
 **How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
@@ -103,6 +103,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
 | Host a demo or static site | **argus-ci** `actions/pages-deploy@v1` | Deploy production from every `dev` commit. |
+| Check that pinned actions (argus-ci, third-party) are what was pinned | **argus-ci** README "Versioning": git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone, or read the signing key from the commit being checked. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
 ## Shared rules
