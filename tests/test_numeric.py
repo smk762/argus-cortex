@@ -33,3 +33,15 @@ def test_always_in_range(x: float) -> None:
 
 def test_exported_at_the_top_level() -> None:
     assert "clamp01" in argus_cortex.__all__
+
+
+@pytest.mark.parametrize("x", [math.nan, math.inf, -math.inf])
+def test_pass_non_finite_returns_it_unchanged(x: float) -> None:
+    """For a caller whose own [0, 1] check should refuse an unmeasured score, not rank it."""
+    got = clamp01(x, pass_non_finite=True)
+    assert got is x or (math.isnan(got) and math.isnan(x))
+
+
+@given(st.floats(allow_nan=False, allow_infinity=False))
+def test_pass_non_finite_clamps_a_finite_value_the_same(x: float) -> None:
+    assert clamp01(x, pass_non_finite=True) == clamp01(x)

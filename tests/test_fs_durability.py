@@ -354,3 +354,28 @@ def test_a_write_leaves_exactly_the_payload_and_no_temp(tmp_path: Path, payload:
     write_atomic(target, text)
     assert target.read_bytes() == text.encode()
     assert [p.name for p in tmp_path.iterdir()] == ["f"]
+
+
+def test_tmp_prefix_names_the_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that sweeps what a crash left by its own pattern (``<id>.*.tmp``) can name the temp file to match."""
+    seen: list[str] = []
+    real_replace = os.replace
+
+    def spy(src: str | Path, dst: str | Path) -> None:
+        seen.append(Path(src).name)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    write_atomic(tmp_path / "abc.json", b"x", tmp_prefix="abc.")
+    assert len(seen) == 1 and seen[0].startswith("abc.") and seen[0].endswith(".tmp")
+    assert Path(seen[0]).match("abc.*.tmp")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["abc.json"]
+
+
+@pytest.mark.parametrize("prefix", ["../x.", "sub/x.", "a\\b.", "a\0b."])
+def test_a_tmp_prefix_that_is_not_one_name_is_refused(tmp_path: Path, prefix: str) -> None:
+    (tmp_path / "sub").mkdir()
+    with pytest.raises(ValueError, match="tmp_prefix"):
+        write_atomic(tmp_path / "f", b"x", tmp_prefix=prefix)
+    assert sorted(p.name for p in tmp_path.rglob("*")) == ["sub"]
+    assert not any(tmp_path.parent.glob("x.*.tmp"))

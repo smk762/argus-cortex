@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`clamp01(x, pass_non_finite=True)`** returns NaN and `±inf` unchanged, for a caller whose own `[0, 1]` check
+  should refuse a score that could not be measured rather than rank it (argus-proof's scorers). The default is as
+  before: NaN gives `0.0`.
+- **`fs.write_atomic(..., tmp_prefix=)`** names the temporary file `<tmp_prefix><random>.tmp` in place of
+  `.<name>.<random>.tmp`, for a caller that sweeps what a crash left by its own pattern (argus-darkroom's
+  `<id>.*.tmp`). A prefix with a path separator or NUL raises `ValueError`.
+
 ### Fixed
 
 - SingGuard downscale treats a multi-picture JPEG (MPO, including an Ultra HDR gain map or an embedded
