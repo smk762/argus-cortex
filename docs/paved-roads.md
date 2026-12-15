@@ -89,7 +89,7 @@ ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 |---|---|---|
 | Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
 | Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
-| A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is a loopback-only read-only exemption, as `open_without_token` is. A service that can be reached off the box never runs an admin route unauthenticated |
+| A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is meant only for a loopback-bound read-only route, as `open_without_token` is. **The helper can't check that**: `bearer` takes no listen host, so a `True` opens the route wherever the service listens. The caller computes it from its bind (`is_loopback_host`), argus-ci's `admin-fail-open` rule flags a literal `True`, and a dev opt-out goes through `admin_bearer`, which does check the bind per request |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
 | Header format | `Authorization: Bearer <token>`, scheme case-insensitive, surrounding whitespace ignored | RFC 6750; comparing the whole header string rejects valid clients |
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
@@ -138,7 +138,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Which requests need the token | Everything but `GET`, `HEAD`, `OPTIONS`, an unlisted method and a WebSocket included | Fail closed: a method nobody thought of is not a read |
 | Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
 | Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
-| Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes | A network-reachable service never runs open; a local `serve` needs no setup |
+| Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes, as `is_loopback_host(bind)` | `api_token` takes no bind address, so it trusts the flag: pass a computed value, never a literal `True` (argus-ci `admin-fail-open` flags one). A local `serve` needs no setup |
 | Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
 | The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
 | Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |
