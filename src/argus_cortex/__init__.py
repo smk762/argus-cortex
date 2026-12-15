@@ -231,3 +231,5 @@ __all__ = [
     "utc_now",
     "utc_now_iso",
 ]
+
+_SEEDED: int = "not an int"  # seeded type error: CI must fail
