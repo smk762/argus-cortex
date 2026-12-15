@@ -210,6 +210,7 @@ def write_atomic(
     mode: int | None = None,
     preserve_mode: bool = False,
     dir_fsync: bool = True,
+    tmp_prefix: str | None = None,
 ) -> Path:
     """Replace *path* with *data* so a crash never leaves a half-written file.
 
@@ -223,6 +224,10 @@ def write_atomic(
     temporary file's ``0o600`` stands. ``dir_fsync`` (the default) then fsyncs the directory so the
     rename itself is durable.
 
+    The temporary file is named ``.<name>.<random>.tmp``. *tmp_prefix* replaces ``.<name>.``, for a caller that finds
+    what a crash left by its own pattern (``f"{record_id}."`` gives ``<record_id>.<random>.tmp``). It is one name, so
+    a path separator or NUL in it raises :class:`ValueError` before anything is created.
+
     A ``str`` is encoded with *encoding*; ``bytes`` are written unchanged. Returns *path* as a
     :class:`~pathlib.Path`.
     """
@@ -233,7 +238,11 @@ def write_atomic(
     else:
         raise TypeError("data must be bytes or str")
     target = Path(path)
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    if tmp_prefix is None:
+        tmp_prefix = f".{target.name}."
+    elif any(sep and sep in tmp_prefix for sep in ("/", "\\", os.altsep, "\0")):
+        raise ValueError("tmp_prefix must be part of one file name")
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=tmp_prefix, suffix=".tmp")
     tmp = Path(tmp_name)
     try:
         try:
