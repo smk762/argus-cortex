@@ -73,13 +73,13 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
 | Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | suite rule request-path-to-fs |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
-| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch` | suite rule request-url-outbound |
+| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | suite rule request-url-outbound |
 | Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
-| Read a request body, upload, base64, image or `urllib` answer | `argus_cortex.limits` `read_body`, `read_response` | Read client bytes without a size cap. |
-| Read an audio clip from a client or a folder | `argus_cortex.limits.open_audio` | Trust a header's length. |
-| Link a package (a post, a card, a README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
+| Read a request body, upload, base64, image or `urllib` answer | `argus_cortex.limits` `read_body`, `read_response` | Read client bytes uncapped. |
+| Read a client's or a folder's audio clip | `argus_cortex.limits.open_audio` | Trust a header's length. |
+| Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
-| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Write another helper, or a naive local time. |
+| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |

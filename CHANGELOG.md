@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`fs.extract_tar(tar, dest, drop_escaping_links=False)`** unpacks an archive with nothing landing outside `dest`
   (ai-code-auditor#771, ported from ai-code-auditor). It checks links again after tarfile's `data` filter, which let
   some through on CPython 3.13.5, raises only `tarfile.TarError` for a refused archive, and leaves `dest` as it was.
+- **`net.open_peer(request, timeout=, follow=())`** is `urlopen` for a URL the operator configured
+  (ai-code-auditor#771): http(s) only, no environment proxy, every redirect refused unless `follow` names its target
+  (`net.SAME_ORIGIN` or an `allow_hosts` entry). For the hand-written openers and redirect handlers across the suite.
 - **`limits.read_response(resp, max_bytes, deadline=None)`** reads a `urllib` answer under a size cap and, if given, a
   total deadline (ai-code-auditor#771, from argus-darkroom's `read_capped`). Over the cap is `TooLarge`.
 - **`clamp01(x, pass_non_finite=True)`** returns NaN and `±inf` unchanged, for a caller whose own `[0, 1]` check
