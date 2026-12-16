@@ -14,6 +14,7 @@ from argus_cortex.server import (
     FALSY,
     TRUTHY,
     UNSAFE_METHODS,
+    BodyCap,
     WriteGuard,
     constant_refuse,
     cross_site_refuse,
@@ -233,3 +234,145 @@ def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
 def test_cross_site_read_is_never_gated() -> None:
     client = TestClient(_app(cross_site_refuse([])))
     assert client.get("/", headers={"Origin": "https://evil.example"}).status_code == 200
+
+
+# ── BodyCap ──────────────────────────────────────────────────────────────────
+
+
+def _body_cap_app(**kwargs) -> Starlette:
+    async def body_len(request):  # noqa: ANN001,ANN202
+        return PlainTextResponse(str(len(await request.body())))
+
+    app = Starlette(
+        routes=[
+            Route("/upload", body_len, methods=["POST"]),
+            Route("/upload", _echo, methods=["GET"]),
+            Route("/other", body_len, methods=["POST"]),
+        ]
+    )
+    app.add_middleware(BodyCap, **kwargs)
+    return app
+
+
+def test_body_cap_enforces_default_and_path_caps_and_skips_reads() -> None:
+    client = TestClient(_body_cap_app(max_bytes=10, path_caps={"/upload": lambda: 5}, error_key="error"))
+    assert client.get("/upload").status_code == 200
+    assert client.post("/upload", content=b"12345").text == "5"
+    over = client.post("/upload", content=b"123456")
+    assert over.status_code == 413 and over.headers.get("connection") == "close"
+    assert "larger than 5 bytes" in over.json()["error"]
+    assert client.post("/other", content=b"0123456789").text == "10"
+    assert client.post("/other", content=b"0123456789!").status_code == 413
+
+
+def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> None:
+    import json
+
+    from argus_cortex.limits import TooLarge
+
+    async def run() -> None:
+        calls = 0
+
+        async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+            nonlocal calls
+            calls += 1
+            while True:
+                msg = await receive()
+                if not msg.get("more_body", False):
+                    break
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        mw = BodyCap(inner, path_caps={"/u": 5})
+
+        async def call(headers, chunks):  # noqa: ANN001,ANN202
+            sent = []
+            it = iter(chunks)
+
+            async def recv():  # noqa: ANN202
+                return next(it, {"type": "http.request", "body": b"", "more_body": False})
+
+            async def snd(m):  # noqa: ANN001,ANN202
+                sent.append(m)
+
+            scope = {"type": "http", "method": "POST", "path": "/u", "headers": headers}
+            await mw(scope, recv, snd)
+            return sent
+
+        res = await call([(b"content-length", b"3"), (b"content-length", b"4")], [])
+        assert res[0]["status"] == 400 and calls == 0
+        res = await call([(b"content-length", "²".encode())], [])
+        assert res[0]["status"] == 400 and calls == 0
+        res = await call([(b"content-length", b"99")], [])
+        assert res[0]["status"] == 413 and calls == 0
+        assert "larger than 5 bytes" in json.loads(res[1]["body"])["detail"]
+        res = await call(
+            [],
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ],
+        )
+        assert res[0]["status"] == 413 and calls == 1
+
+        async def early_start(scope, receive, send):  # noqa: ANN001,ANN202
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await receive()
+            await receive()
+
+        mw2 = BodyCap(early_start, max_bytes=5)
+        it = iter(
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ]
+        )
+        with pytest.raises(TooLarge, match="response already started"):
+            await mw2(
+                {"type": "http", "method": "POST", "path": "/x", "headers": []},
+                lambda: asyncio.sleep(0, result=next(it)),
+                lambda m: asyncio.sleep(0),
+            )
+
+        # Once over cap, a second receive() from an app that caught ValueError does not pull more bytes
+        # and any subsequent exception before response start still turns into 413.
+        recv_calls = 0
+
+        async def swallow_and_re_read(scope, receive, send):  # noqa: ANN001,ANN202
+            try:
+                await receive()
+                await receive()
+            except ValueError:
+                await receive()  # must raise TooLarge without calling underlying recv again
+
+        mw3 = BodyCap(swallow_and_re_read, max_bytes=5)
+        chunks = iter(
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": True},
+                {"type": "http.request", "body": b"extra", "more_body": False},
+            ]
+        )
+
+        async def counting_recv():  # noqa: ANN202
+            nonlocal recv_calls
+            recv_calls += 1
+            return next(chunks)
+
+        sent3 = []
+        await mw3(
+            {"type": "http", "method": "POST", "path": "/x", "headers": []},
+            counting_recv,
+            lambda m: asyncio.sleep(0, result=sent3.append(m)),
+        )
+        assert sent3[0]["status"] == 413 and recv_calls == 2
+
+        # Non-OWS whitespace in Content-Length is rejected with 400 + Connection: close
+        res = await call([(b"content-length", b"3\x0b")], [])
+        assert res[0]["status"] == 400 and (b"connection", b"close") in res[0]["headers"]
+
+    asyncio.run(run())
+    with pytest.raises(ValueError, match="max_bytes or path_caps"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0))
+    with pytest.raises(ValueError, match="non-negative"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0), max_bytes=-1)
