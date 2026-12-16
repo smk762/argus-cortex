@@ -27,6 +27,10 @@ When a URL comes from outside (a request, a manifest, a third-party catalogue), 
   strictly: an unknown scheme, a path (even ``/``), userinfo or a bad port makes it match nothing,
   as a malformed plain entry already does.
 
+A URL the *operator* configured (a peer service, a broker, a model server) may well be private, so the address rule
+above doesn't fit it. :func:`open_peer` is ``urllib``'s ``urlopen`` for those: http(s) only, no environment proxy, and
+**every redirect refused** unless the caller names where one may lead. Standard library only.
+
 Credentials over plain ``http://`` are a separate rule, shared by every cortex client that holds a token
 (:mod:`~argus_cortex.backends`, :mod:`~argus_cortex.gpu_broker`, :mod:`~argus_cortex.peers`):
 :func:`plaintext_credential_host` says when a URL is plain http to a host that is neither loopback nor listed in
@@ -42,9 +46,12 @@ import asyncio
 import ipaddress
 import socket
 import time
+import urllib.error
+import urllib.request
 import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from http.client import HTTPResponse
 from urllib.parse import urljoin, urlsplit
 
 from argus_cortex import settings
@@ -52,6 +59,7 @@ from argus_cortex import settings
 __all__ = [
     "MAX_BYTES",
     "PLAIN_HTTP_KEY_HOSTS_VAR",
+    "SAME_ORIGIN",
     "CheckedUrl",
     "FetchFailed",
     "Reply",
@@ -61,6 +69,7 @@ __all__ = [
     "fetch",
     "is_loopback_host",
     "is_public_ip",
+    "open_peer",
     "plaintext_credential_host",
 ]
 
@@ -333,6 +342,82 @@ async def _acheck_url(url: str, allow_hosts: Iterable[str], resolve: Resolver | 
     except (OSError, UnicodeError) as exc:
         raise UrlRefused(f"cannot resolve {host}") from exc
     return _judge(url, scheme, host, port, addresses, allow_hosts)
+
+
+#: The *follow* entry for a redirect that stays on the request's own scheme, host and port.
+SAME_ORIGIN = "same-origin"
+_KEPT_OFF_ORIGIN = {"Accept", "User-agent"}  # as urllib capitalises header names
+
+
+class _PeerRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses a redirect unless *follow* names its target. A refusal is the 3xx itself, as an ``HTTPError``: what a
+    caller of ``urlopen`` already handles."""
+
+    def __init__(self, follow: Iterable[str]) -> None:
+        entries = [follow] if isinstance(follow, str) else list(follow)
+        self._same_origin = SAME_ORIGIN in entries
+        self._hosts = [e for e in entries if e != SAME_ORIGIN]
+
+    def _refusal(self, method: str, sent: tuple[str, str, int], newurl: str) -> str | None:
+        if method not in _FOLLOW:
+            return f"a {method} is never redirected"
+        try:
+            target = _parse(newurl)
+        except ValueError:  # UrlRefused, or a host urlsplit can't read
+            return "its target is not a plain http(s) URL"
+        if sent[0] == "https" and target[0] != "https":
+            return "it leads from https to http"
+        if (self._same_origin and target == sent) or _allowed(*target, self._hosts):
+            return None
+        return "its target is not one the caller allows"
+
+    def http_error_302(self, req, fp, code, msg, headers):  # noqa: ANN001, ANN201 - urllib's signature
+        try:
+            return super().http_error_302(req, fp, code, msg, headers)
+        except ValueError as exc:  # urllib can't parse the target, so redirect_request never sees it
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect refused: its target is not a plain http(s) URL", headers, fp
+            ) from exc
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201 - urllib's signature
+        sent = _parse(req.full_url)
+        why = self._refusal(req.get_method(), sent, newurl)
+        if why is not None:
+            raise urllib.error.HTTPError(req.full_url, code, f"redirect refused: {why}", headers, fp)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.method = req.get_method()  # urllib turns a HEAD into a GET
+            if _parse(newurl) != sent:  # any header may be a credential (X-API-Key), so only harmless ones go on
+                new.headers = {k: v for k, v in new.headers.items() if k in _KEPT_OFF_ORIGIN}
+        return new
+
+
+def open_peer(request: str | urllib.request.Request, *, timeout: float, follow: Iterable[str] = ()) -> HTTPResponse:
+    """``urllib.request.urlopen`` for a URL the operator configured. Use it as ``urlopen``, errors included; read the
+    body with :func:`argus_cortex.limits.read_response`.
+
+    Opens http(s) only and ignores environment proxies. The address may be private, so a URL that came from outside
+    goes through :func:`fetch` instead. A URL with another scheme, no host or ``user:password@`` is
+    :class:`UrlRefused` before anything is sent.
+
+    A redirect is an ``HTTPError`` with its 3xx code unless *follow* admits the target: :data:`SAME_ORIGIN`, or an entry
+    written as in *allow_hosts* (``https://host`` admits that origin only). Even then only a GET or HEAD is followed,
+    never from https to http, and a hop to another origin keeps no request header but ``Accept`` and ``User-Agent``."""
+    _parse(request.full_url if isinstance(request, urllib.request.Request) else request)
+    opener = urllib.request.OpenerDirector()
+    # build_opener's handlers, less file:, ftp:, data: and the environment's proxies
+    for handler in (
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        _PeerRedirects(follow),
+    ):
+        opener.add_handler(handler)
+    return opener.open(request, timeout=timeout)
 
 
 def _too_big(resp, max_bytes: int) -> bool:

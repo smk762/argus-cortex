@@ -57,6 +57,7 @@ fetch(url, *, method="GET", content=None, headers=None, allow_hosts=(), timeout=
       max_bytes=50 MiB, max_redirects=5, deadline=120) -> Reply   # .status .headers .body .raise_for_status()
 afetch(...)  # the same, async
 is_public_ip(ip) -> bool
+open_peer(request, *, timeout, follow=()) -> HTTPResponse   # urlopen for an operator-configured URL; stdlib only
 UrlRefused(ValueError), FetchFailed(RuntimeError)
 ```
 
@@ -75,8 +76,19 @@ UrlRefused(ValueError), FetchFailed(RuntimeError)
 | Proxies | Ignored (`trust_env=False`) | An environment proxy would reach the inside on our behalf |
 | Errors | `UrlRefused` with a generic message (the reason without the resolved address) | The message reaches clients; it shouldn't map the internal network |
 
-Not covered: protocols other than http(s), and calls to operator-configured services (those
-need timeouts, not an SSRF policy; `timeout=` is required by the `missing-timeout` rule).
+Not covered: protocols other than http(s).
+
+**A URL the operator configured** (a peer, a broker, a model server) is usually private, so the address rule doesn't
+fit. `open_peer` stands in for `urlopen` and for the suite's hand-written openers and redirect handlers
+(ai-code-auditor#771):
+
+| Question | Decision | Why |
+|---|---|---|
+| Redirects | **Refused** unless `follow=` names the target: `SAME_ORIGIN`, or an `allow_hosts` entry | Owner decision. The operator vetted one address, and a redirect lets the peer pick another. The exception is written where the call is |
+| What a refusal looks like | `HTTPError` with the 3xx code, not naming the target | `urlopen` callers already handle it; the target is the peer's text |
+| A redirect that is followed | GET and HEAD only, never https to http; to another origin, only `Accept` and `User-Agent` go along | `urllib` turns a POST into a GET and copies every header, and an API key can sit in any of them |
+| Schemes and proxies | http(s) only; environment proxies ignored | `urlopen` also opens `file:`, `ftp:` and `data:`; a peer call shouldn't leave through a proxy |
+| Body | The caller's, through `limits.read_response` | One cap and one deadline for every `urllib` answer |
 
 ## 3. `argus_cortex.auth`: one token check that fails closed
 
