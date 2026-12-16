@@ -11,6 +11,9 @@ What these helpers don't cover: the check-then-use race. A path is checked when 
 a symlink swapped in afterwards by someone who can write under the root is not caught. Callers
 writing into a directory others can write to need ``O_NOFOLLOW`` / ``openat``.
 
+An archive is unpacked through :func:`extract_tar`, which lets nothing it writes land outside the
+destination and leaves the destination as it was when the archive is refused.
+
 Two more helpers are about durability, not confinement. :func:`fsync_dir` best-effort fsyncs a
 directory. :func:`write_atomic` writes bytes or text to a temporary file in the same directory,
 fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous file or the new one.
@@ -22,13 +25,16 @@ import contextlib
 import errno
 import os
 import re
+import shutil
 import stat
+import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
     "SAFE_NAME",
     "PathRefused",
+    "extract_tar",
     "fsync_dir",
     "is_safe_name",
     "is_within",
@@ -180,6 +186,104 @@ def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename")
     if not _BASENAME.fullmatch(name):
         raise _refuse(label, "is not a safe filename")
     return name
+
+
+def _member_filter(drop_escaping_links: bool):
+    def keep(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        if (member.issym() or member.islnk()) and member.name.endswith("/"):
+            # A link named "a/" is created at "a", but some CPython releases (3.13.5, Debian trixie's) judge its
+            # target from inside "a/": "a/" -> ".." passed the data filter and linked out of dest.
+            member = member.replace(name=member.name.rstrip("/"), deep=False)
+        try:
+            return tarfile.data_filter(member, path)
+        except tarfile.FilterError:
+            if drop_escaping_links and (member.issym() or member.islnk()):
+                return None
+            raise
+
+    return keep
+
+
+def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_escaping_links: bool = False) -> list[str]:
+    """Unpack every member of *tar* under *dest*: no ``..`` out of it, no link that leads out of it, no device
+    file; an absolute member name is kept under *dest*. Returns the links that were left out.
+
+    A refused archive raises ``tarfile.TarError`` and leaves *dest* as it was: members are unpacked into a
+    temporary directory beside *dest* and moved in only after every check passes. With ``drop_escaping_links`` a
+    link that leads out is left out instead of refusing the archive; every other refusal still raises.
+
+    tarfile's ``data`` filter does most of this, but is only as good as the interpreter's: CPython 3.13.5 let a
+    hard link to an escaping symlink through as a copy of that symlink, and a malformed link raises ``KeyError``
+    or ``RecursionError``. So every link is checked again after unpacking, and those two become ``ExtractError``.
+
+    Not covered: the unpacked size. Cap it from the members' declared sizes first when the archive is a client's.
+    """
+    dest = Path(dest)
+    parent = dest.parent  # the same filesystem as dest, so moving the checked tree in is a rename
+    parent.mkdir(parents=True, exist_ok=True)
+    dropped: list[str] = []
+    member_filter = _member_filter(drop_escaping_links)
+
+    def keep(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        kept = member_filter(member, path)
+        if kept is None:
+            dropped.append(member.name)
+        return kept
+
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        stage = Path(tmp) / "stage"
+        try:
+            tar.extractall(stage, filter=keep)
+        except KeyError as exc:
+            raise tarfile.ExtractError(f"a link to a member the archive doesn't hold: {exc}") from exc
+        except RecursionError as exc:
+            raise tarfile.ExtractError("a link that leads back to itself") from exc
+        escaped = _remove_escaping_links(stage)
+        if escaped and not drop_escaping_links:
+            raise tarfile.ExtractError(f"links that lead out of the tree: {', '.join(escaped[:5])}")
+        _commit_extracted(stage, dest)
+    return [*dropped, *escaped]
+
+
+def _commit_extracted(stage: Path, dest: Path) -> None:
+    """Move a checked tree into *dest*. A missing *dest* is that tree renamed; an existing one keeps its inode."""
+    if not stage.is_dir():  # an archive with no members
+        dest.mkdir(parents=True, exist_ok=True)
+    elif not dest.exists():
+        _move(stage, dest)
+    else:
+        for child in list(stage.iterdir()):
+            _move(child, dest / child.name)
+
+
+def _move(src: Path, dst: Path) -> None:
+    """Rename *src* to *dst*; across filesystems (*dest* is a mount point) copy it, links kept as links."""
+    try:
+        src.rename(dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.move(str(src), str(dst))
+
+
+def _remove_escaping_links(tree: Path) -> list[str]:
+    """Remove every symlink under *tree* that resolves outside it; their paths, relative to *tree*. A directory
+    that can't be listed raises ``ExtractError`` rather than being passed over."""
+    root = Path(os.path.realpath(tree))
+    out: list[str] = []
+
+    def unreadable(exc: OSError) -> None:
+        if tree.is_dir():  # no members, no tree: nothing to check
+            raise tarfile.ExtractError(f"can't check {exc.filename} for links out of the tree") from exc
+
+    for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
+        for name in dirnames + filenames:
+            p = Path(dirpath) / name
+            # realpath, not resolve(): before 3.13 resolve() raises on a looping link
+            if p.is_symlink() and not Path(os.path.realpath(p)).is_relative_to(root):
+                p.unlink()
+                out.append(str(p.relative_to(tree)))
+    return out
 
 
 def fsync_dir(directory: Path | str) -> None:

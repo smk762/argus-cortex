@@ -28,6 +28,7 @@ safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> str
 is_safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> bool
 safe_basename(filename) -> str
 is_within(root, path) -> bool
+extract_tar(tar, dest, *, drop_escaping_links=False) -> list[str]   # the links left out
 PathRefused(ValueError)
 ```
 
@@ -42,8 +43,10 @@ PathRefused(ValueError)
 | Errors from `resolve()` | `OSError`, `RuntimeError` (symlink loop), `ValueError` become `PathRefused` | One error type, never a 500 |
 | Single segments (ids, slugs) | `safe_name` uses `fullmatch` with an allow-list pattern that must start alphanumeric, so `.` and `..` can't match | `.match` with `$` lets a trailing newline through, which several id checks do today |
 | Upload filenames | `safe_basename` keeps the last component across both `/` and `\`, then applies the `safe_name` rules but allows spaces | `Path(x).name` returns `..` for `..` and keeps control characters |
+| Archives | `extract_tar` unpacks beside `dest`, checks every link again, then moves the tree in | The `data` filter alone let escaping links through on CPython 3.13.5, and `extractall` leaves what it wrote before refusing |
+| Archive errors | Every refusal is a `tarfile.TarError`, and `dest` is left as it was | tarfile raises `KeyError` and `RecursionError` for malformed links |
 
-Not covered: the check-then-use race (a symlink swapped in after the check). Callers that write
+Not covered: the size an archive unpacks to, and the check-then-use race (a symlink swapped in after the check). Callers that write
 into a directory other users can write to need `O_NOFOLLOW`/`openat`, not this helper.
 
 ## 2. `argus_cortex.net`: outbound fetches can't be steered at the inside
@@ -148,6 +151,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 ```python
 await read_body(request, max_bytes) -> bytes
 await read_upload(upload, max_bytes) -> bytes
+read_response(resp, max_bytes, *, deadline=None) -> bytes   # urlopen's answer; not async
 decode_base64(data, max_bytes) -> bytes
 open_image(data, *, max_pixels=40_000_000, max_bytes=None, formats=None) -> PIL.Image.Image
 TooLarge(ValueError), BadInput(ValueError)
@@ -158,6 +162,7 @@ TooLarge(ValueError), BadInput(ValueError)
 | `Content-Length` | Over the cap: refused before reading. Absent (chunked): allowed, but counted while streaming | Rejecting chunked uploads breaks real clients; counting is the real guard |
 | Malformed `Content-Length` | Refused | It means a broken or hostile client |
 | Multipart uploads | `read_upload` reads in chunks and stops at the cap | `UploadFile.read()` reads everything; no server caps it today |
+| Another service's answer | `read_response` counts it as it arrives and, with `deadline=`, bounds the whole read | `resp.read()` trusts the peer for the size, and a socket timeout bounds one read, not the exchange |
 | Base64 | The encoded length is checked **before** decoding | Decoding first allocates the whole thing |
 | Images | The pixel count is checked from the header before `load()`. Only JPEG, PNG and WEBP are tried unless the caller passes `formats=`; EPS never | Pillow's global default is a warning threshold, not a limit; every other plugin is parser attack surface, and EPS runs Ghostscript |
 | Status | `TooLarge` → 413, `BadInput` (bad length, invalid base64, not an image) → 400 at the edge | 413 is the standard code, and clients can tell it from a validation error |
