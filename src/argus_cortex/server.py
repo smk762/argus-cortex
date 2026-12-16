@@ -218,7 +218,9 @@ class BodyCap:
                 raise
         if over:
             if started:
-                _log.warning("request body over cap after response started: path=%s cap_bytes=%d", scope.get("path"), cap)
+                _log.warning(
+                    "request body over cap after response started: path=%s cap_bytes=%d", scope.get("path"), cap
+                )
                 raise TooLarge(f"{self._what} (response already started)", cap)
             await self._refuse(scope, receive, send, cap)
 

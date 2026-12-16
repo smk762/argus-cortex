@@ -308,8 +308,10 @@ def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> No
         assert "larger than 5 bytes" in json.loads(res[1]["body"])["detail"]
         res = await call(
             [],
-            [{"type": "http.request", "body": b"abc", "more_body": True},
-             {"type": "http.request", "body": b"def", "more_body": False}],
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ],
         )
         assert res[0]["status"] == 413 and calls == 1
 
@@ -320,8 +322,10 @@ def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> No
 
         mw2 = BodyCap(early_start, max_bytes=5)
         it = iter(
-            [{"type": "http.request", "body": b"abc", "more_body": True},
-             {"type": "http.request", "body": b"def", "more_body": False}]
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ]
         )
         with pytest.raises(TooLarge, match="response already started"):
             await mw2(
