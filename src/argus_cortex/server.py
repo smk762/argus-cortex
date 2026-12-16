@@ -47,11 +47,12 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
 from argus_cortex import settings
 from argus_cortex.auth import _token, bearer
+from argus_cortex.limits import TooLarge
 from argus_cortex.net import is_loopback_host
 from argus_cortex.settings import Setting
 
@@ -59,7 +60,7 @@ try:
     from starlette.datastructures import Headers
     from starlette.requests import HTTPConnection
     from starlette.responses import JSONResponse
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 except ImportError as exc:  # pragma: no cover
     raise ImportError("argus_cortex.server requires Starlette: pip install argus-cortex[server]") from exc
 
@@ -69,6 +70,7 @@ __all__ = [
     "READ_METHODS",
     "TRUTHY",
     "UNSAFE_METHODS",
+    "BodyCap",
     "Refuse",
     "WriteGuard",
     "api_token",
@@ -116,6 +118,109 @@ def env_flag(name: str) -> bool:
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a
 # ``403`` detail message to refuse it, or ``None`` to let it through.
 Refuse = Callable[[Scope, Headers], "str | None"]
+
+
+class BodyCap:
+    """Pure-ASGI request body size cap (streaming-safe, never buffers responses).
+
+    Checks every ``Content-Length`` header before reading (conflicting or non-numeric values return ``400``,
+    over-cap returns ``413`` with ``Connection: close`` so multipart parsers never spool). Chunked bodies are
+    counted as chunks arrive through ``receive``; once past the cap the app's read raises :class:`TooLarge`, its
+    unsent response is replaced by ``413``, and if ``http.response.start`` was already sent the error is re-raised
+    so the ASGI server drops the connection instead of sending a second status line.
+
+    Pass a default *max_bytes* (int or 0-arg callable), *path_caps* (exact path -> int or callable), or both.
+    Paths matching neither pass through untouched. *methods* defaults to :data:`UNSAFE_METHODS`. *error_key* sets
+    the JSON error field (``"detail"`` by default; pass ``"error"`` for services whose clients read ``{"error": ...}``)."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int | Callable[[], int] | None = None,
+        *,
+        path_caps: Mapping[str, int | Callable[[], int]] | None = None,
+        methods: Iterable[str] = UNSAFE_METHODS,
+        error_key: str = "detail",
+        what: str = "request body",
+    ) -> None:
+        self.app = app
+        self._default_cap = max_bytes
+        self._path_caps = dict(path_caps or {})
+        self._methods = frozenset(m.upper() for m in methods)
+        self._error_key = error_key
+        self._what = what
+
+    def _cap_for(self, scope: Scope) -> int | None:
+        spec = self._path_caps.get(scope.get("path", ""), self._default_cap)
+        if spec is None:
+            return None
+        cap = spec() if callable(spec) else spec
+        if cap < 0:
+            raise ValueError("BodyCap limit must be non-negative")
+        return cap
+
+    async def _refuse(self, scope: Scope, receive: Receive, send: Send, cap: int) -> None:
+        _log.warning("request body over cap: path=%s cap_bytes=%d", scope.get("path"), cap)
+        body = {self._error_key: f"{self._what} is larger than {cap} bytes"}
+        await JSONResponse(body, status_code=413, headers={"Connection": "close"})(scope, receive, send)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] not in self._methods:
+            await self.app(scope, receive, send)
+            return
+        cap = self._cap_for(scope)
+        if cap is None:
+            await self.app(scope, receive, send)
+            return
+        # Inspect every Content-Length header, not dict()'s last one: conflicting values are malformed.
+        lengths = {v.strip() for k, v in scope.get("headers", ()) if k.lower() == b"content-length"}
+        if len(lengths) > 1:
+            await JSONResponse({self._error_key: "conflicting Content-Length headers"}, status_code=400)(
+                scope, receive, send
+            )
+            return
+        raw = next(iter(lengths), None)
+        if raw is not None:
+            if not (raw.isascii() and raw.isdigit()) or len(raw) > 19:
+                await JSONResponse({self._error_key: "Content-Length is not a number"}, status_code=400)(
+                    scope, receive, send
+                )
+                return
+            if int(raw) > cap:
+                await self._refuse(scope, receive, send, cap)
+                return
+
+        seen = 0
+        over = False
+        started = False
+
+        async def counted() -> Message:
+            nonlocal seen, over
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > cap:
+                    over = True
+                    raise TooLarge(self._what, cap)
+            return message
+
+        async def guarded(message: Message) -> None:
+            nonlocal started
+            if not over:
+                if message["type"] == "http.response.start":
+                    started = True
+                await send(message)
+
+        try:
+            await self.app(scope, counted, guarded)
+        except TooLarge:
+            if not over:
+                raise
+        if over:
+            if started:
+                _log.warning("request body over cap after response started: path=%s cap_bytes=%d", scope.get("path"), cap)
+                raise TooLarge(f"{self._what} (response already started)", cap)
+            await self._refuse(scope, receive, send, cap)
 
 
 class WriteGuard:

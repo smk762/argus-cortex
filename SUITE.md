@@ -70,13 +70,12 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
-| Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
+| Guard FastAPI writes/body size, or read-only | `argus_cortex.server` `WriteGuard`, `BodyCap` | `BaseHTTPMiddleware` (buffers streams). |
 | Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | suite rule request-path-to-fs |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
 | Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | suite rule request-url-outbound |
 | Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
-| Read a request body, upload, base64, image or `urllib` answer | `argus_cortex.limits` `read_body`, `read_response` | Read client bytes uncapped. |
-| Read a client's or a folder's audio clip | `argus_cortex.limits.open_audio` | Trust a header's length. |
+| Read body, upload, archive, file, base64, image, audio or `urllib` | `argus_cortex.limits` `read_body`, `read_member`, `read_file_capped`, `read_response`, `open_audio` | Uncapped read or trust header length. |
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
