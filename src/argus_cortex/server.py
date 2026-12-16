@@ -131,7 +131,10 @@ class BodyCap:
 
     Pass a default *max_bytes* (int or 0-arg callable), *path_caps* (exact path -> int or callable), or both.
     Paths matching neither pass through untouched. *methods* defaults to :data:`UNSAFE_METHODS`. *error_key* sets
-    the JSON error field (``"detail"`` by default; pass ``"error"`` for services whose clients read ``{"error": ...}``)."""
+    the JSON error field (``"detail"`` by default; pass ``"error"`` for services whose clients read ``{"error": ...}``).
+
+    Note: :class:`TooLarge` subclasses ``ValueError``; handlers catching ``ValueError`` around body reads should
+    re-raise ``TooLarge`` so an oversized chunked request aborts before running handler side effects."""
 
     def __init__(
         self,
@@ -143,9 +146,17 @@ class BodyCap:
         error_key: str = "detail",
         what: str = "request body",
     ) -> None:
+        caps = dict(path_caps or {})
+        if max_bytes is None and not caps:
+            raise ValueError("BodyCap requires max_bytes or path_caps")
+        if isinstance(max_bytes, int) and max_bytes < 0:
+            raise ValueError("BodyCap limit must be non-negative")
+        for p, spec in caps.items():
+            if isinstance(spec, int) and spec < 0:
+                raise ValueError(f"BodyCap limit for {p!r} must be non-negative")
         self.app = app
         self._default_cap = max_bytes
-        self._path_caps = dict(path_caps or {})
+        self._path_caps = caps
         self._methods = frozenset(m.upper() for m in methods)
         self._error_key = error_key
         self._what = what
@@ -160,12 +171,12 @@ class BodyCap:
         return cap
 
     async def _refuse(self, scope: Scope, receive: Receive, send: Send, cap: int) -> None:
-        _log.warning("request body over cap: path=%s cap_bytes=%d", scope.get("path"), cap)
+        _log.warning("request body over cap: path=%r cap_bytes=%d", scope.get("path"), cap)
         body = {self._error_key: f"{self._what} is larger than {cap} bytes"}
         await JSONResponse(body, status_code=413, headers={"Connection": "close"})(scope, receive, send)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] not in self._methods:
+        if scope["type"] != "http" or scope["method"].upper() not in self._methods:
             await self.app(scope, receive, send)
             return
         cap = self._cap_for(scope)
@@ -173,18 +184,22 @@ class BodyCap:
             await self.app(scope, receive, send)
             return
         # Inspect every Content-Length header, not dict()'s last one: conflicting values are malformed.
-        lengths = {v.strip() for k, v in scope.get("headers", ()) if k.lower() == b"content-length"}
+        lengths = {v.strip(b" \t") for k, v in scope.get("headers", ()) if k.lower() == b"content-length"}
         if len(lengths) > 1:
-            await JSONResponse({self._error_key: "conflicting Content-Length headers"}, status_code=400)(
-                scope, receive, send
-            )
+            await JSONResponse(
+                {self._error_key: "conflicting Content-Length headers"},
+                status_code=400,
+                headers={"Connection": "close"},
+            )(scope, receive, send)
             return
         raw = next(iter(lengths), None)
         if raw is not None:
             if not (raw.isascii() and raw.isdigit()) or len(raw) > 19:
-                await JSONResponse({self._error_key: "Content-Length is not a number"}, status_code=400)(
-                    scope, receive, send
-                )
+                await JSONResponse(
+                    {self._error_key: "Content-Length is not a number"},
+                    status_code=400,
+                    headers={"Connection": "close"},
+                )(scope, receive, send)
                 return
             if int(raw) > cap:
                 await self._refuse(scope, receive, send, cap)
@@ -196,6 +211,8 @@ class BodyCap:
 
         async def counted() -> Message:
             nonlocal seen, over
+            if over:
+                raise TooLarge(self._what, cap)
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
@@ -216,10 +233,13 @@ class BodyCap:
         except TooLarge:
             if not over:
                 raise
+        except Exception:
+            if not (over and not started):
+                raise
         if over:
             if started:
                 _log.warning(
-                    "request body over cap after response started: path=%s cap_bytes=%d", scope.get("path"), cap
+                    "request body over cap after response started: path=%r cap_bytes=%d", scope.get("path"), cap
                 )
                 raise TooLarge(f"{self._what} (response already started)", cap)
             await self._refuse(scope, receive, send, cap)

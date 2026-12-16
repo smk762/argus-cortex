@@ -37,6 +37,7 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import lzma
 import os
 import stat
 import tarfile
@@ -157,6 +158,8 @@ _ZIP_BOUNDED_METHODS: tuple[int, ...] = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATE
 
 
 def _read_stream_capped(stream: Any, max_bytes: int, *, what: str, chunk: int) -> bytes:
+    if chunk < 1:
+        raise ValueError("chunk must be positive")
     body = bytearray()
     while True:
         part = stream.read(min(chunk, max_bytes + 1 - len(body)))
@@ -210,6 +213,8 @@ def read_member(
     :class:`TooLarge` over the cap; :class:`BadInput` for a missing, non-regular, unsupported or corrupt member."""
     if max_bytes < 0:
         raise ValueError("max_bytes must be non-negative")
+    if chunk < 1:
+        raise ValueError("chunk must be positive")
     if isinstance(archive, zipfile.ZipFile):
         if isinstance(member, zipfile.ZipInfo):
             info = member
@@ -221,6 +226,10 @@ def read_member(
         else:
             raise TypeError("ZipFile member must be a str or ZipInfo")
         label = what or info.filename
+        if info.is_dir():
+            raise BadInput(f"{label} is not a regular file in the archive")
+        if info.file_size < 0:
+            raise BadInput(f"{label} declares a negative size ({info.file_size})")
         if info.file_size > max_bytes:
             raise TooLarge(label, max_bytes)
         if info.compress_type not in allowed_compress:
@@ -240,33 +249,35 @@ def read_member(
                         raise BadInput(f"{label} unpacks to more than its declared size ({info.file_size} bytes)")
         except (TooLarge, BadInput):
             raise
-        except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError, ValueError) as exc:
+        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, OSError, EOFError, RuntimeError, ValueError) as exc:
             raise BadInput(f"cannot read {label} from archive: {exc}") from exc
     if isinstance(archive, tarfile.TarFile):
-        if isinstance(member, tarfile.TarInfo):
-            tinfo = member
-        elif isinstance(member, str):
-            try:
-                tinfo = archive.getmember(member)
-            except KeyError as exc:
-                raise BadInput(f"{what or member} is not in the archive") from exc
-        else:
-            raise TypeError("TarFile member must be a str or TarInfo")
-        label = what or tinfo.name
-        if not tinfo.isfile():
-            raise BadInput(f"{label} is not a regular file in the archive")
-        if tinfo.size > max_bytes:
-            raise TooLarge(label, max_bytes)
         try:
+            if isinstance(member, tarfile.TarInfo):
+                tinfo = member
+            elif isinstance(member, str):
+                try:
+                    tinfo = archive.getmember(member)
+                except KeyError as exc:
+                    raise BadInput(f"{what or member} is not in the archive") from exc
+            else:
+                raise TypeError("TarFile member must be a str or TarInfo")
+            label = what or tinfo.name
+            if not tinfo.isfile():
+                raise BadInput(f"{label} is not a regular file in the archive")
+            if tinfo.size < 0:
+                raise BadInput(f"{label} declares a negative size ({tinfo.size})")
+            if tinfo.size > max_bytes:
+                raise TooLarge(label, max_bytes)
             extracted = archive.extractfile(tinfo)
             if extracted is None:
                 raise BadInput(f"{label} cannot be extracted as a file")
             with extracted as fh:
                 return _read_stream_capped(fh, max_bytes, what=label, chunk=chunk)
-        except (TooLarge, BadInput):
+        except (TooLarge, BadInput, TypeError):
             raise
-        except (tarfile.TarError, OSError, EOFError, ValueError) as exc:
-            raise BadInput(f"cannot read {label} from archive: {exc}") from exc
+        except (tarfile.TarError, zlib.error, lzma.LZMAError, OSError, EOFError, ValueError) as exc:
+            raise BadInput(f"cannot read {what or member!s} from archive: {exc}") from exc
     raise TypeError("archive must be a ZipFile or TarFile")
 
 

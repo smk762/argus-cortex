@@ -334,4 +334,45 @@ def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> No
                 lambda m: asyncio.sleep(0),
             )
 
+        # Once over cap, a second receive() from an app that caught ValueError does not pull more bytes
+        # and any subsequent exception before response start still turns into 413.
+        recv_calls = 0
+
+        async def swallow_and_re_read(scope, receive, send):  # noqa: ANN001,ANN202
+            try:
+                await receive()
+                await receive()
+            except ValueError:
+                await receive()  # must raise TooLarge without calling underlying recv again
+
+        mw3 = BodyCap(swallow_and_re_read, max_bytes=5)
+        chunks = iter(
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": True},
+                {"type": "http.request", "body": b"extra", "more_body": False},
+            ]
+        )
+
+        async def counting_recv():  # noqa: ANN202
+            nonlocal recv_calls
+            recv_calls += 1
+            return next(chunks)
+
+        sent3 = []
+        await mw3(
+            {"type": "http", "method": "POST", "path": "/x", "headers": []},
+            counting_recv,
+            lambda m: asyncio.sleep(0, result=sent3.append(m)),
+        )
+        assert sent3[0]["status"] == 413 and recv_calls == 2
+
+        # Non-OWS whitespace in Content-Length is rejected with 400 + Connection: close
+        res = await call([(b"content-length", b"3\x0b")], [])
+        assert res[0]["status"] == 400 and (b"connection", b"close") in res[0]["headers"]
+
     asyncio.run(run())
+    with pytest.raises(ValueError, match="max_bytes or path_caps"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0))
+    with pytest.raises(ValueError, match="non-negative"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0), max_bytes=-1)

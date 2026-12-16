@@ -578,3 +578,42 @@ def test_read_member_tar_enforces_size_and_rejects_non_regular_files() -> None:
             read_member(tf, "link.txt", 1000)
         with pytest.raises(BadInput, match="not in the archive"):
             read_member(tf, "nope.txt", 1000)
+
+
+def test_read_member_rejects_bad_chunk_negative_size_dirs_and_corrupt_streams() -> None:
+    import tarfile
+    import zipfile
+
+    with pytest.raises(ValueError, match="chunk"):
+        read_file_capped(io.BytesIO(b"abc"), 10, chunk=0)
+    with pytest.raises(ValueError, match="chunk"):
+        read_file_capped(io.BytesIO(b"abc"), 10, chunk=-1)
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("dir/", b"")
+        z.writestr("ok.txt", b"hello")
+    zbuf.seek(0)
+    with zipfile.ZipFile(zbuf, "r") as z:
+        with pytest.raises(ValueError, match="chunk"):
+            read_member(z, "ok.txt", 10, chunk=0)
+        with pytest.raises(BadInput, match="not a regular file"):
+            read_member(z, "dir/", 10)
+        neg = z.getinfo("ok.txt")
+        neg.file_size = -1
+        with pytest.raises(BadInput, match="negative size"):
+            read_member(z, neg, 10, strict_size=True)
+
+    # Corrupt .tar.xz stream (beyond open()'s initial buffer) raises BadInput, never raw LZMAError
+    import hashlib
+
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w:xz") as tf:
+        payload = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(6000))
+        ti = tarfile.TarInfo("data.bin")
+        ti.size = len(payload)
+        tf.addfile(ti, io.BytesIO(payload))
+    raw = bytearray(tbuf.getvalue())
+    raw[-40] ^= 0xFF
+    with tarfile.open(fileobj=io.BytesIO(bytes(raw)), mode="r:xz") as tf, pytest.raises(BadInput, match="cannot read"):
+        read_member(tf, "data.bin", len(payload) + 1024)
