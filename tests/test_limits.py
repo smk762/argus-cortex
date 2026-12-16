@@ -23,6 +23,7 @@ from argus_cortex.limits import (
     open_audio,
     open_image,
     read_body,
+    read_response,
     read_upload,
 )
 
@@ -408,3 +409,79 @@ def test_a_real_header_over_hostile_samples_is_refused_or_within_the_caps(tail: 
     except (BadInput, TooLarge):
         return
     assert len(clip.samples) <= 8000
+
+
+# ── read_response ────────────────────────────────────────────────────────────
+
+
+class Answer:
+    """A ``urlopen`` answer that hands over *step* bytes per read and counts what was taken from it."""
+
+    def __init__(self, body: bytes, headers: dict[str, str] | None = None, step: int = 1 << 20) -> None:
+        self.body, self.headers, self.step, self.taken = body, headers or {}, step, 0
+
+    def read1(self, n: int = -1) -> bytes:
+        assert n > 0, "an unbounded read"
+        part = self.body[self.taken : self.taken + min(n, self.step)]
+        self.taken += len(part)
+        return part
+
+
+def test_a_response_is_read_to_the_cap_and_no_further() -> None:
+    assert read_response(Answer(b"x" * 10), 10) == b"x" * 10
+    assert read_response(Answer(b""), 0) == b""
+    big = Answer(b"x" * 10_000, step=7)
+    with pytest.raises(TooLarge, match="peer answer"):
+        read_response(big, 10, what="peer answer")
+    assert big.taken == 11
+
+
+def test_a_declared_length_is_judged_before_reading() -> None:
+    over = Answer(b"x" * 50, {"content-length": "50"})
+    with pytest.raises(TooLarge):
+        read_response(over, 10)
+    assert over.taken == 0
+    with pytest.raises(BadInput):
+        read_response(Answer(b"x", {"content-length": "-1"}), 10)
+    with pytest.raises(TooLarge):  # a length that lies low doesn't lift the cap
+        read_response(Answer(b"x" * 50, {"content-length": "5"}), 10)
+
+
+def test_a_dripping_response_hits_the_deadline(monkeypatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("argus_cortex.limits.time.monotonic", lambda: now[0])
+    drip = Answer(b"x" * 1000, step=1)
+    read1 = drip.read1
+
+    def slow(n: int = -1) -> bytes:
+        now[0] += 1.0
+        return read1(n)
+
+    drip.read1 = slow  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError, match="5s"):
+        read_response(drip, 1000, deadline=5)
+    assert drip.taken == 5
+
+
+def test_a_real_urlopen_answer_is_read() -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from urllib.request import urlopen
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()  # no Content-Length: the body ends with the connection
+            self.wfile.write(b"y" * 5000)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        with urlopen(url, timeout=5) as resp:
+            assert read_response(resp, 5000, deadline=5) == b"y" * 5000
+        with urlopen(url, timeout=5) as resp, pytest.raises(TooLarge):
+            read_response(resp, 4999)
+        server.shutdown()

@@ -8,6 +8,9 @@ Read request bodies, uploads, base64 payloads and images through these instead o
   malformed one is refused, and a chunked body (no length) is counted as it streams.
 * :func:`read_upload`: reads an ``UploadFile`` in chunks and stops at the cap (``upload.read()``
   reads everything).
+* :func:`read_response`: the same cap for an answer from another service opened with ``urllib`` (or any
+  object with ``read1``), plus a total deadline: ``urlopen``'s timeout bounds each read, so a server sending a byte
+  at a time never hits it. For a URL that isn't the operator's, use ``net.fetch``, which caps the body itself.
 * :func:`decode_base64`: checks the *encoded* length before decoding, then the decoded size.
   A ``data:...;base64,`` prefix is accepted.
 * :func:`open_image`: checks the pixel count from the header before anything is decoded, and only
@@ -29,6 +32,7 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -47,6 +51,7 @@ __all__ = [
     "open_audio",
     "open_image",
     "read_body",
+    "read_response",
     "read_upload",
 ]
 
@@ -103,6 +108,32 @@ async def read_upload(upload: Any, max_bytes: int, *, what: str = "upload", chun
     body = bytearray()
     while True:
         part = await upload.read(min(chunk, max_bytes + 1 - len(body)))
+        if not part:
+            return bytes(body)
+        body += part
+        if len(body) > max_bytes:
+            raise TooLarge(what, max_bytes)
+
+
+def read_response(
+    resp: Any, max_bytes: int, *, deadline: float | None = None, what: str = "response body", chunk: int = 64 * 1024
+) -> bytes:
+    """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
+    :class:`TooLarge`. With *deadline*, ``TimeoutError`` once that many seconds pass with the body unfinished; a
+    read already waiting can still take up to the socket's own timeout.
+
+    A declared ``Content-Length`` over the cap is refused before reading; a malformed one is :class:`BadInput`."""
+    headers = getattr(resp, "headers", None)
+    declared = _declared(headers) if headers is not None else None
+    if declared is not None and declared > max_bytes:
+        raise TooLarge(what, max_bytes)
+    ends = None if deadline is None else time.monotonic() + deadline
+    body = bytearray()
+    while True:
+        if ends is not None and time.monotonic() >= ends:
+            raise TimeoutError(f"{what} took longer than {deadline:g}s to arrive")
+        # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
+        part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
         if not part:
             return bytes(body)
         body += part

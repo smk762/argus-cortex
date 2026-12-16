@@ -1,0 +1,133 @@
+"""argus_cortex.fs.extract_tar: nothing an archive holds lands outside its destination."""
+
+from __future__ import annotations
+
+import errno
+import io
+import os
+import tarfile
+import tempfile
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from argus_cortex.fs import extract_tar
+
+KINDS = {"dir": tarfile.DIRTYPE, "symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE}
+
+
+def archive(*members: tuple[str, str, str]) -> tarfile.TarFile:
+    """A tar of ``(kind, name, link target)`` members; a ``file`` holds ``x``."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for kind, name, target in members:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+                continue
+            info.type, info.linkname, info.mode = KINDS[kind], target, 0o755
+            tar.addfile(info)
+    buf.seek(0)
+    return tarfile.open(fileobj=buf)
+
+
+@pytest.fixture
+def dest(tmp_path: Path) -> Path:
+    d = tmp_path / "out"
+    d.mkdir()
+    (d / "kept.txt").write_text("prior")
+    return d
+
+
+def test_a_plain_tree_is_unpacked_into_a_new_or_an_existing_destination(tmp_path: Path, dest: Path) -> None:
+    for target in (tmp_path / "new" / "deep", dest):
+        with archive(("file", "a/b.txt", ""), ("symlink", "a/c", "b.txt"), ("file", "/srv/abs.txt", "")) as tar:
+            assert extract_tar(tar, target) == []
+        assert (target / "a" / "c").is_symlink() and (target / "a" / "c").read_bytes() == b"x"
+        assert (target / "srv" / "abs.txt").is_file()  # an absolute name stays under the destination
+    assert (dest / "kept.txt").read_text() == "prior"
+    with archive() as tar:  # no members
+        extract_tar(tar, tmp_path / "empty")
+    assert list((tmp_path / "empty").iterdir()) == []
+
+
+REFUSED = [
+    ("file", "../evil", ""),
+    ("file", "a/../../evil", ""),
+    ("symlink", "up", "../../etc/passwd"),
+    ("symlink", "abs", "/etc/passwd"),
+    ("symlink", "a/", ".."),
+    ("hardlink", "gone", "no-such-member"),
+    ("hardlink", ".", "."),
+    ("fifo", "pipe", ""),
+]
+
+
+@pytest.mark.parametrize("bad", REFUSED)
+def test_what_leaves_the_root_is_refused_and_dest_is_unchanged(tmp_path: Path, dest: Path, bad) -> None:
+    for target in (dest, tmp_path / "missing"):
+        with archive(("file", "planted.txt", ""), bad) as tar, pytest.raises(tarfile.TarError):
+            extract_tar(tar, target)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"] and not (tmp_path / "missing").exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["out"]  # no evil file, and no temporary tree left behind
+
+
+def test_escaping_links_can_be_left_out_but_escaping_files_never(dest: Path) -> None:
+    with archive(("file", "ok.txt", ""), ("symlink", "up", "../../etc/passwd")) as tar:
+        assert extract_tar(tar, dest, drop_escaping_links=True) == ["up"]
+    assert (dest / "ok.txt").is_file() and not os.path.lexists(dest / "up")
+    with archive(("file", "../evil", "")) as tar, pytest.raises(tarfile.TarError):
+        extract_tar(tar, dest, drop_escaping_links=True)
+
+
+def test_a_link_the_data_filter_lets_through_is_still_refused(dest: Path, monkeypatch) -> None:
+    """CPython 3.13.5's filter passed a hard link to an escaping symlink: the links are checked again."""
+    monkeypatch.setattr(tarfile, "data_filter", lambda member, path: member)
+    members = [("file", "planted.txt", ""), ("symlink", "up", "../../etc/passwd")]
+    with archive(*members) as tar, pytest.raises(tarfile.ExtractError, match="up"):
+        extract_tar(tar, dest)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"]
+    with archive(*members) as tar:
+        assert extract_tar(tar, dest, drop_escaping_links=True) == ["up"]
+    assert not os.path.lexists(dest / "up")
+
+
+def test_a_destination_on_another_filesystem_is_copied_into(dest: Path, monkeypatch) -> None:
+    real = Path.rename
+
+    def cross_device(self: Path, target):
+        if self.parent.name == "stage":
+            raise OSError(errno.EXDEV, "cross-device")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", cross_device)
+    with archive(("file", "sub/a.txt", ""), ("symlink", "sub/l", "a.txt")) as tar:
+        extract_tar(tar, dest)
+    assert (dest / "sub" / "a.txt").read_bytes() == b"x" and (dest / "sub" / "l").is_symlink()
+
+
+NAMES = st.lists(st.sampled_from(["a", "b", ".", "..", "", "c.txt"]), min_size=1, max_size=4).map("/".join)
+MEMBERS = st.lists(
+    st.tuples(st.sampled_from(["file", "dir", "symlink", "hardlink"]), NAMES.filter(bool), NAMES.filter(bool)),
+    max_size=6,
+)
+
+
+@settings(deadline=None)
+@given(MEMBERS, st.booleans())
+def test_hostile_archives_write_nothing_outside(members, drop: bool) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "dest"
+        with archive(*members) as tar:
+            try:
+                extract_tar(tar, dest, drop_escaping_links=drop)
+            except (tarfile.TarError, OSError):
+                assert not dest.exists()  # refused: nothing of it is left
+        assert [p.name for p in Path(tmp).iterdir()] in ([], ["dest"])
+        for dirpath, dirnames, filenames in os.walk(dest):
+            for name in dirnames + filenames:
+                real = Path(os.path.realpath(Path(dirpath) / name))
+                assert real.is_relative_to(dest.resolve()), f"{name} leads out of the tree"
