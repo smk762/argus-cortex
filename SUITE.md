@@ -99,6 +99,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | On-chain provenance, IPFS, game-asset cards, reviewed teasers | **mint** `argus-mint serve` | Send free text to a model. |
 | Homelab briefings, spoken status updates, which services are down | **scout** (send it a status event) | Act on a recommendation without a person. |
 | Run the whole stack locally | **studio** `compose.yaml` | |
+| A browser UI that writes to a token-guarded service | **studio** `app/api/svc` route + `lib/serviceProxy.ts` (its ADR 0016): the UI's own server adds the token | Put a service token in browser code or a `NEXT_PUBLIC_*` variable. |
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
 | Host a demo or static site | **argus-ci** `actions/pages-deploy@v1` | Deploy production from every `dev` commit. |
