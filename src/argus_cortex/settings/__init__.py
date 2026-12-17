@@ -322,7 +322,8 @@ def suite_settings() -> Mapping[str, str]:
         except OSError as exc:
             _warn_once(path, f"not read ({type(exc).__name__})")
             continue
-        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_uid)
+        # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
+        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
         with _lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
