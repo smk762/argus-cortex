@@ -14,9 +14,10 @@ writing into a directory others can write to need ``O_NOFOLLOW`` / ``openat``.
 An archive is unpacked through :func:`extract_tar`, which lets nothing it writes land outside the
 destination and leaves the destination as it was when the archive is refused.
 
-Two more helpers are about durability, not confinement. :func:`fsync_dir` best-effort fsyncs a
-directory. :func:`write_atomic` writes bytes or text to a temporary file in the same directory,
-fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous file or the new one.
+Two more helpers are about durability, not confinement. :func:`fsync_dir` fsyncs a directory, and is a
+no-op only where the platform cannot fsync one. :func:`write_atomic` writes bytes or text to a temporary
+file in the same directory, fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous
+file or the new one.
 """
 
 from __future__ import annotations
@@ -286,22 +287,40 @@ def _remove_escaping_links(tree: Path) -> list[str]:
     return out
 
 
+# A directory fsync the platform or filesystem does not support. Anything else (EIO, EACCES, ENOENT) is a real
+# failure: the rename may not be durable, and swallowing it would report success.
+_DIR_FSYNC_UNSUPPORTED = frozenset(
+    err
+    for err in (
+        errno.EINVAL,
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOSYS", None),
+    )
+    if err is not None
+)
+
+
 def fsync_dir(directory: Path | str) -> None:
     """Make a rename in *directory* durable, when the platform can.
 
-    Opens *directory* read-only and fsyncs it. When the platform or the filesystem cannot open or
-    fsync a directory, this is a silent no-op: the rename has already happened, and raising would
-    not undo it.
+    Opens *directory* read-only and fsyncs it. When the platform or the filesystem cannot fsync a
+    directory (``EINVAL``, ``ENOTSUP``, ``EOPNOTSUPP``, ``ENOSYS``), this is a silent no-op: the
+    rename has already happened, and raising would not undo it. Any other ``OSError`` (``EIO``,
+    ``EACCES``, a missing directory) is raised, so a durability failure is not reported as success.
     """
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(directory, flags)
-    except OSError:
-        return
+    except OSError as exc:
+        if exc.errno in _DIR_FSYNC_UNSUPPORTED:
+            return
+        raise
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in _DIR_FSYNC_UNSUPPORTED:
+            raise
     finally:
         os.close(fd)
 

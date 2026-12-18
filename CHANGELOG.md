@@ -17,9 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`net.SAME_ORIGIN` or an `allow_hosts` entry). For the hand-written openers and redirect handlers across the suite.
 - **`limits.read_response(resp, max_bytes, deadline=None)`** reads a `urllib` answer under a size cap and, if given, a
   total deadline (ai-code-auditor#771, from argus-darkroom's `read_capped`). Over the cap is `TooLarge`.
-- **`clamp01(x, pass_non_finite=True)`** returns NaN and `±inf` unchanged, for a caller whose own `[0, 1]` check
-  should refuse a score that could not be measured rather than rank it (argus-proof's scorers). The default is as
-  before: NaN gives `0.0`.
+- **`clamp01(x, *, pass_non_finite=False)`** still maps NaN and `±inf` to `0.0` (the 0.19.0 default). Pass
+  `pass_non_finite=True` to return them unchanged, for a caller whose own `[0, 1]` check should refuse a score
+  that could not be measured rather than rank it (argus-proof's scorers).
 - **`fs.write_atomic(..., tmp_prefix=)`** names the temporary file `<tmp_prefix><random>.tmp` in place of
   `.<name>.<random>.tmp`, for a caller that sweeps what a crash left by its own pattern (argus-darkroom's
   `<id>.*.tmp`). A prefix with a path separator or NUL raises `ValueError`.
@@ -580,6 +580,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolve to itself is now refused ("could not be resolved"). Paths without a loop are unaffected.
 
 ## [0.15.0] - 2026-11-23
+
+**Upgrading:** a service that set `ARGUS_GPU_BROKER_URL` and left `ARGUS_GPU_COORDINATOR` unset changed coordinator
+in this minor, from `none` to the broker. Set `ARGUS_GPU_COORDINATOR=none` before upgrading to keep the old
+behaviour. An explicit `ARGUS_GPU_COORDINATOR` is unchanged.
 
 ### Added
 - **GPU broker: zero-config clients.** With `ARGUS_GPU_COORDINATOR` unset, `ARGUS_GPU_BROKER_URL` alone selects the

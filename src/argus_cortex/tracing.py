@@ -321,9 +321,11 @@ class TracedCoordinator:
                     raise
                 finally:
                     wait.end()
-                _granted(span, handle, time.monotonic() - started)
+                # Register the exit before anything else can raise (a bad base_url in _granted). Otherwise the
+                # lease is entered and never released.
                 with contextlib.ExitStack() as stack:
                     stack.push(cm)
+                    _granted(span, handle, time.monotonic() - started)
                     yield handle
             except BaseException as exc:
                 _fail(span, exc)
@@ -354,9 +356,9 @@ class TracedCoordinator:
                     raise
                 finally:
                     wait.end()
-                _granted(span, handle, time.monotonic() - started)
                 async with contextlib.AsyncExitStack() as stack:
                     stack.push_async_exit(cm)
+                    _granted(span, handle, time.monotonic() - started)
                     yield handle
             except BaseException as exc:
                 _fail(span, exc)

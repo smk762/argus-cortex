@@ -425,6 +425,29 @@ def test_downscale_refuses_multi_frame_images(size: tuple[int, int]) -> None:
         singguard.downscale(buf.getvalue())
 
 
+def test_downscale_refuses_a_multi_frame_image_that_is_not_an_mpo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Animated AVIF is not in the old GIF/PNG/WEBP/TIFF list, and must not be judged on frame 0."""
+
+    class _Avif:
+        format = "AVIF"
+        n_frames = 2
+        size = (8, 8)
+        mode = "RGB"
+
+        def seek(self, _index: int) -> None:
+            return None
+
+        def __enter__(self) -> _Avif:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(Image, "open", lambda *_args, **_kwargs: _Avif())
+    with pytest.raises(GuardCheckFailed, match="2 frames"):
+        singguard.downscale(b"\x00avif")
+
+
 def test_downscale_judges_an_mpo_by_its_primary_frame() -> None:
     """An MPO's second frame is a gain map or preview, not a second picture."""
     primary = Image.new("RGB", (2000, 1000), (0, 0, 255))

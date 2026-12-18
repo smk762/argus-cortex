@@ -6,7 +6,9 @@ remember it. :func:`sha256_cached` does, for the life of the process, so a multi
 The cache key is the resolved path plus the stat fingerprint ``(st_dev, st_ino, st_size, st_mtime_ns,
 st_ctime_ns)``. A write, a replaced inode, or ``os.utime`` (which moves ctime, and user space cannot set ctime
 back) all miss. The digest is stored only when that fingerprint is unchanged after the read, so a file modified
-while it was read is never cached. At most :data:`CACHE_MAX` paths are kept; a hit is promoted and the least
+while it was read is never cached. If the file is gone or unreadable by the time that second stat runs, the
+digest of the bytes just read is returned and not cached. The cache is a process memo, not a substitute for
+hashing again when a caller needs a digest of bytes it has not just read. At most :data:`CACHE_MAX` paths are kept; a hit is promoted and the least
 recently used path leaves first. The lock is not held while the file is read.
 """
 
@@ -68,7 +70,12 @@ def sha256_cached(path: Path | str) -> str:
             return entry[1]
     digest = sha256_file(resolved)
     # Unchanged while it was read: bytes from a file that moved underneath us are not cached.
-    if _fingerprint(resolved.stat()) == fingerprint:
+    # A file removed or unreadable after a successful read still has a digest; it is just not cached.
+    try:
+        unchanged = _fingerprint(resolved.stat()) == fingerprint
+    except OSError:
+        return digest
+    if unchanged:
         with _lock:
             _cache.pop(key, None)
             _cache[key] = (fingerprint, digest)
