@@ -494,6 +494,13 @@ class PoseSetStats(_Versioned):
                 raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
         if self.comparable_pairs > self.usable * (self.usable - 1) // 2:
             raise ValueError(f"comparable_pairs {self.comparable_pairs} exceeds the {self.usable} usable poses' pairs")
+        # The field text says both are 0 in this case. A nonzero diversity would pass a gate that reads it directly.
+        if (self.usable < 2 or self.comparable_pairs == 0) and (
+            self.diversity != 0 or self.mean_pairwise_distance != 0
+        ):
+            raise ValueError(
+                "diversity and mean_pairwise_distance are 0 under 2 usable poses or with no comparable pair"
+            )
         if self.cluster_count != len(self.clusters):
             raise ValueError(f"cluster_count {self.cluster_count} != {len(self.clusters)} clusters")
         return self

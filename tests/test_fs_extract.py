@@ -119,14 +119,24 @@ MEMBERS = st.lists(
 @settings(deadline=None)
 @given(MEMBERS, st.booleans())
 def test_hostile_archives_write_nothing_outside(members, drop: bool) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / "dest"
+    with tempfile.TemporaryDirectory() as outer:
+        root = Path(outer)
+        sentinel = root / "sentinel"
+        sentinel.mkdir()
+        (sentinel / "keep").write_text("stay", encoding="utf-8")
+        sandbox = root / "sandbox"
+        sandbox.mkdir()
+        dest = sandbox / "dest"
         with archive(*members) as tar:
             try:
                 extract_tar(tar, dest, drop_escaping_links=drop)
             except (tarfile.TarError, OSError):
                 assert not dest.exists()  # refused: nothing of it is left
-        assert [p.name for p in Path(tmp).iterdir()] in ([], ["dest"])
+        # The sandbox's parent, and a sentinel beside it, catch a write that never entered dest.
+        assert {p.name for p in root.iterdir()} == {"sentinel", "sandbox"}
+        assert [p.name for p in sandbox.iterdir()] in ([], ["dest"])
+        assert (sentinel / "keep").read_text(encoding="utf-8") == "stay"
+        assert [p.name for p in sentinel.iterdir()] == ["keep"]
         for dirpath, dirnames, filenames in os.walk(dest):
             for name in dirnames + filenames:
                 real = Path(os.path.realpath(Path(dirpath) / name))
