@@ -605,7 +605,8 @@ def test_a_hidden_temporary_or_backup_entry_counts_too(mounted: Path, caplog: py
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         settings.suite_settings()
     [warning] = _neighbour_warnings(caplog)
-    assert ".suite.env.tmp1a2b" in warning and "old" in warning and "bad\\nname" in warning
+    named = warning.split("also holds ", 1)[1].split(":", 1)[0]
+    assert ".suite.env.tmp1a2b" in named.split(", ") and "old" in named.split(", ") and "bad\\nname" in warning
     assert "\n" not in warning and SECRET not in caplog.text
 
 
@@ -615,7 +616,7 @@ def test_only_the_suite_file_in_the_mounted_directory_is_silent(
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MOUNTED") == SECRET
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == "argus_cortex.settings"]
 
 
 @posix_only
@@ -630,7 +631,7 @@ def test_a_directory_that_cannot_be_listed_still_gives_the_settings_and_no_warni
     monkeypatch.setattr(settings.os, "scandir", denied)
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MOUNTED") == SECRET
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == "argus_cortex.settings"]
 
 
 @posix_only
@@ -639,9 +640,10 @@ def test_a_suite_file_outside_the_mounted_directory_is_not_scanned(
 ) -> None:
     """A host user's own directory is mounted into no container, so what else it holds is not the loader's business."""
     suite.write_text("ARGUS_T_MINE=1\n", encoding="utf-8")
-    (suite.parent / "notes.txt").write_text("", encoding="utf-8")
+    (suite.parent / "notes.txt").write_text("ARGUS_T_NEIGHBOUR=2\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MINE") == "1"
+        assert settings.get("ARGUS_T_NEIGHBOUR") is None
     assert not _neighbour_warnings(caplog)
 
 

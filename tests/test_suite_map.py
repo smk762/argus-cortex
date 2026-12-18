@@ -39,6 +39,14 @@ def test_the_suite_import_is_an_agent_context_read() -> None:
     """The @ import reads a sibling checkout. That is agent context, not a code, test, build or CI dependency."""
     local = "\n".join(_section("Local checkouts"))
     assert "sibling-checkout-read" in local and "exempt" in local
+    
+    
+def test_the_lora_pipeline_ends_at_proof_not_atlas() -> None:
+    """Atlas bakes map overlays; it is not a LoRA stage. The pairs line still names atlas."""
+    fit = "\n".join(_section("Repos"))
+    pipeline = next(ln for ln in fit.splitlines() if ln.startswith("**How they fit.**"))
+    assert "`quarry → curator → lens → forge → (trainer) → proof`" in pipeline
+    assert "proof → atlas" not in pipeline
 
 
 def test_the_map_fits_its_budget() -> None:

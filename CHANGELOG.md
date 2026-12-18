@@ -17,9 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`net.SAME_ORIGIN` or an `allow_hosts` entry). For the hand-written openers and redirect handlers across the suite.
 - **`limits.read_response(resp, max_bytes, deadline=None)`** reads a `urllib` answer under a size cap and, if given, a
   total deadline (ai-code-auditor#771, from argus-darkroom's `read_capped`). Over the cap is `TooLarge`.
-- **`clamp01(x, *, pass_non_finite=False)`** still maps NaN and `±inf` to `0.0` (the 0.19.0 default). Pass
-  `pass_non_finite=True` to return them unchanged, for a caller whose own `[0, 1]` check should refuse a score
-  that could not be measured rather than rank it (argus-proof's scorers).
+- **`clamp01(x, *, pass_non_finite=False)`** maps NaN to `0.0` and clamps `±inf` to the nearer end of `[0, 1]`
+  (`+inf` is `1.0`, `-inf` is `0.0`). Pass `pass_non_finite=True` to return NaN and `±inf` unchanged, for a
+  caller whose own `[0, 1]` check should refuse a score that could not be measured rather than rank it
+  (argus-proof's scorers).
 - **`fs.write_atomic(..., tmp_prefix=)`** names the temporary file `<tmp_prefix><random>.tmp` in place of
   `.<name>.<random>.tmp`, for a caller that sweeps what a crash left by its own pattern (argus-darkroom's
   `<id>.*.tmp`). A prefix with a path separator or NUL raises `ValueError`.
@@ -39,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PoseAdherence` refuses a verdict whose matches do not fit `output_people`: `matched` cannot exceed it,
   and each matched output index is distinct and in range.
 - `tracing.setup` returns `False` and starts nothing when a real tracer provider is already set.
+- `net.plaintext_credential_host` and URL checks keep an explicit port `0` instead of treating it as the
+  scheme default. `CheckedUrl.pinned` percent-encodes an IPv6 zone id (`%` becomes `%25`).
+- A GPU holder record stays within the bytes a waiter reads after JSON escaping, including a non-ASCII
+  caller. The lock page says a crash can leave that record stale.
+- Peer and suite-file "say once" warnings take the module lock, so two threads do not both log the same
+  first warning.
 
 ### Changed
 

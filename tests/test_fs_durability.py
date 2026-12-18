@@ -21,6 +21,8 @@ def test_durability_helpers_are_public() -> None:
     import argus_cortex.fs as fs_mod
 
     assert {"fsync_dir", "write_atomic"} <= set(fs_mod.__all__)
+    for name in ("fsync_dir", "write_atomic"):
+        assert callable(getattr(fs_mod, name))
 
 
 def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

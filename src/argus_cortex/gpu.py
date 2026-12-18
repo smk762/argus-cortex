@@ -328,14 +328,21 @@ def _clean(value: object) -> str | None:
 
 def _holder_record(caller: str) -> bytes:
     """What the holder writes into the lock file: who, and since when. Never a secret."""
+    caller_text = caller[:_HOLDER_FIELD_MAX]  # short, so the record always fits what a waiter reads
     record = {
-        "caller": caller[:_HOLDER_FIELD_MAX],  # short, so the record always fits what a waiter reads
+        "caller": caller_text,
         "pid": os.getpid(),
-        "host": socket.gethostname(),
+        "host": socket.gethostname()[:_HOLDER_FIELD_MAX],
         "since": utc_now_iso(),
         "t": time.time(),
     }
-    return json.dumps(record, separators=(",", ":")).encode()
+    encoded = json.dumps(record, separators=(",", ":")).encode()
+    # json.dumps escapes non-ASCII, so a capped caller can still exceed the bytes a waiter reads.
+    while len(encoded) > _HOLDER_MAX_BYTES and caller_text:
+        caller_text = caller_text[:-1]
+        record["caller"] = caller_text
+        encoded = json.dumps(record, separators=(",", ":")).encode()
+    return encoded
 
 
 def describe_holder(fd: int) -> str:

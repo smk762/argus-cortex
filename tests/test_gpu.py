@@ -263,7 +263,6 @@ def test_replaced_lock_past_the_deadline_is_a_timeout_not_a_second_close(
 def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Path) -> None:
     """A waiter that opened the old inode must not treat an orphaned flock as holding the path."""
     import fcntl
-    import time
 
     path = tmp_path / "gpu.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o660)
@@ -281,18 +280,33 @@ def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Pa
         except BaseException as exc:  # noqa: BLE001 — surface in the test thread
             err.append(exc)
 
+    opened = threading.Event()
+    real_open = os.open
+
+    def tracking_open(name: object, flags: int, *args: object, **kwargs: object) -> int:
+        fd_opened = real_open(name, flags, *args, **kwargs)
+        if os.fspath(name) == str(path) and threading.current_thread() is not threading.main_thread():
+            opened.set()
+        return fd_opened
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(gpu.os, "open", tracking_open)
     thread = threading.Thread(target=waiter)
     thread.start()
-    time.sleep(0.05)
-    os.unlink(path)
-    path.touch()
-    new_ino = path.stat().st_ino
-    assert new_ino != old_ino
-    fcntl.flock(fd, fcntl.LOCK_UN)
-    os.close(fd)
-    thread.join(timeout=3)
-    assert not thread.is_alive() and not err
-    assert got == [new_ino]
+    try:
+        assert opened.wait(2), "the waiter never opened the lock file"
+        assert not got  # still blocked on the inode this test holds
+        os.unlink(path)
+        path.touch()
+        new_ino = path.stat().st_ino
+        assert new_ino != old_ino
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+        thread.join(timeout=3)
+        assert not thread.is_alive() and not err
+        assert got == [new_ino]
+    finally:
+        monkeypatch.undo()
 
 
 def test_lease_released_when_the_body_raises(tmp_path: Path) -> None:
@@ -595,6 +609,31 @@ def test_a_huge_holder_timestamp_is_omitted_rather_than_raising(tmp_path: Path) 
     finally:
         os.close(fd)
     assert text == "batch"
+
+
+def test_a_holder_record_fits_the_waiter_read_after_json_escaping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-ASCII in the caller is escaped by json.dumps, so the written record must still fit the waiter read."""
+    import json
+
+    monkeypatch.setattr(gpu.socket, "gethostname", lambda: "h" * 253)
+    lock = tmp_path / "locks" / "gpu.lock"
+    with _lease(tmp_path).lease(caller="\U0001f600" * 80, min_vram_mb=0):
+        raw = lock.read_bytes()
+        fd = os.open(lock, os.O_RDONLY)
+        try:
+            text = gpu.describe_holder(fd)
+        finally:
+            os.close(fd)
+    assert len(raw) <= gpu._HOLDER_MAX_BYTES
+    json.loads(raw)
+    assert text != gpu._UNKNOWN_HOLDER
+
+
+def test_gpu_docs_say_a_crash_can_leave_the_holder_record_stale() -> None:
+    text = (Path(__file__).resolve().parents[1] / "docs" / "gpu.md").read_text(encoding="utf-8")
+    assert "stale" in text and "crashes or is killed" in text
 
 
 def test_a_holder_record_cannot_inject_lines_into_the_log(tmp_path: Path) -> None:
