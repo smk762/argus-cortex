@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import os
+import stat
 import threading
 from pathlib import Path
 
@@ -62,7 +63,9 @@ def test_the_default_lock_is_in_the_lock_directory_when_it_exists(
 ) -> None:
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
-    assert gpu.default_lock_path() == os.path.join(gpu.tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
+    assert gpu.default_lock_path() == os.path.join(
+        gpu.tempfile.gettempdir(), f"argus-gpu-{os.getuid()}", "argus-gpu.lock"
+    )
     runtime = tmp_path / "run"
     runtime.mkdir()
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
@@ -93,13 +96,32 @@ def test_a_default_lock_outside_the_lock_directory_is_named_once(
     assert "is not in" not in caplog.text
 
 
-def test_the_temp_fallback_lock_name_includes_the_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A fixed name under a shared tempdir is a local DoS / symlink plant; uid scopes it."""
+def test_the_temp_fallback_lock_is_in_a_private_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another uid can pre-create a file at a predictable path in a shared tempdir and block the lease.
+
+    The fallback lock therefore sits in a per-uid directory this uid created with mode 0700.
+    """
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    monkeypatch.setattr(gpu.tempfile, "tempdir", str(tmp_path))
     path = gpu.default_lock_path()
-    assert path.endswith(f"argus-gpu-{os.getuid()}.lock")
-    assert "argus-gpu.lock" not in os.path.basename(path)
+    directory = os.path.dirname(path)
+    assert os.path.dirname(directory) == str(tmp_path)
+    assert os.path.basename(directory) == f"argus-gpu-{os.getuid()}"
+    st = os.stat(directory, follow_symlinks=False)
+    assert stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
+
+
+def test_a_fallback_lock_directory_others_can_write_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pre-existing fallback directory that is not private to this uid could hold or replace the lock: refuse it."""
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    monkeypatch.setattr(gpu.tempfile, "tempdir", str(tmp_path))
+    planted = tmp_path / f"argus-gpu-{os.getuid()}"
+    planted.mkdir()
+    os.chmod(planted, 0o777)
+    with pytest.raises(RuntimeError, match="private"):
+        gpu.default_lock_path()
 
 
 def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> None:
