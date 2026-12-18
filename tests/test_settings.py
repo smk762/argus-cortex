@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -252,6 +253,16 @@ def test_a_bad_line_is_reported_by_number_never_by_content(suite: Path, caplog: 
     assert (
         any(re.search(r"lines that are not NAME=value: 2$", m) for m in caplog.messages) and SECRET not in caplog.text
     )
+
+
+def test_a_same_size_in_place_rewrite_with_its_old_mtime_is_re_read(suite: Path) -> None:
+    suite.write_text("ARGUS_T_KEY=one\n", encoding="utf-8")
+    before = os.stat(suite)
+    assert settings.get("ARGUS_T_KEY") == "one"
+    time.sleep(0.02)  # a coarse clock still moves ctime on the rewrite below
+    suite.write_text("ARGUS_T_KEY=two\n", encoding="utf-8")  # same size, same inode: an editor writing in place
+    os.utime(suite, ns=(before.st_atime_ns, before.st_mtime_ns))  # the mtime is put back, so only ctime can show it
+    assert settings.get("ARGUS_T_KEY") == "two"
 
 
 def test_a_changed_file_is_re_read(suite: Path) -> None:
