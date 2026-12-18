@@ -178,7 +178,7 @@ def _gpu_lock_steps() -> str:
 
 def _container() -> int:
     candidates = [c for c in suite_file_candidates() if str(c) != SYSTEM_SUITE_FILE]
-    mine = candidates[0] if candidates else Path("~/.config/argus/suite.env")
+    mine = candidates[0] if candidates else Path("~/.config/argus/suite.env").expanduser()
     print(
         CONTAINER_STEPS.format(
             system=SYSTEM_SUITE_FILE,

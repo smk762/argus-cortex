@@ -403,6 +403,21 @@ def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFix
 
 
 @posix_only
+def test_container_steps_print_an_expanded_home_path_when_no_candidate_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no suite file of the user's, the copy-paste steps must name a real path, not a literal ``~``."""
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")  # no candidates: the fallback path is printed
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    mine = tmp_path / ".config" / settings.SUITE_DIR / settings.SUITE_FILE
+    assert f"install -o root -g {settings.SUITE_GROUP} -m 640 {mine} " in steps
+    assert "~" not in steps
+
+
+@posix_only
 def test_the_container_steps_and_the_as_check_warn_about_other_files_in_the_mounted_directory(
     suite: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
