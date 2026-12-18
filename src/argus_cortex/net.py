@@ -114,7 +114,9 @@ class CheckedUrl:
 
     def pinned(self, ip: str) -> str:
         parts = urlsplit(self.url)
-        literal = f"[{ip}]" if ":" in ip else ip
+        # A zone id from getaddrinfo (`fe80::1%eth0`) is not a URL character: `%` must be `%25`.
+        pinned_ip = ip.replace("%", "%25") if "%" in ip else ip
+        literal = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         return f"{self.scheme}://{literal}:{self.port}{path}"
 
@@ -275,7 +277,7 @@ def plaintext_credential_host(url: str) -> str | None:
         return None
     host = (parts.hostname or "").lower().rstrip(".")
     try:
-        port = parts.port or 80
+        port = 80 if parts.port is None else parts.port
     except ValueError:
         return host or "?"
     if _is_loopback(host) or _allowed("http", host, port, (settings.get(PLAIN_HTTP_KEY_HOSTS_VAR) or "").split(",")):
@@ -301,7 +303,7 @@ def _parse(url: str) -> tuple[str, str, int]:
         except UnicodeError as exc:
             raise UrlRefused("the URL has an invalid host") from exc
     try:
-        port = parts.port or _PORTS[scheme]
+        port = _PORTS[scheme] if parts.port is None else parts.port
     except ValueError as exc:
         raise UrlRefused("the URL has an invalid port") from exc
     return scheme, host, port

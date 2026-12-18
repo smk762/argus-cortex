@@ -43,7 +43,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as git-bolt-signed, SHA-pinnable `v1.x.y` tags. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
-**How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
+**How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof`, sharing cortex's
 `TargetProfile`. Darkroom is how the suite generates images. Retina serves the detectors other stages call. UIs are thin
 clients: the service decides. Pairs: darkroom ↔ safelight · curator ↔ cull · lens ↔ lightbox · survey ↔ sightline ·
 mint ↔ assay · atlas ↔ realms; studio has pages for most services.

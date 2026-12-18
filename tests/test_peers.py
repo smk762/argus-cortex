@@ -355,3 +355,40 @@ def test_a_redirect_is_not_followed_so_the_token_reaches_only_the_directory(brok
     assert resolve_peer("nudenet", discover=True, transport=httpx.MockTransport(redirecting)) is None
     assert [request.url.host for request in seen] == ["iris.test"]
     assert TOKEN in seen[0].headers["authorization"]
+
+
+def test_say_once_checks_and_records_under_the_lock() -> None:
+    """Two threads must not both decide a warning is new: the check and the add share the module lock."""
+    import threading
+    import time
+
+    class Probe(set):
+        def __init__(self) -> None:
+            super().__init__()
+            self.inside = 0
+            self.max_inside = 0
+            self.guard = threading.Lock()
+
+        def __contains__(self, item: object) -> bool:
+            with self.guard:
+                self.inside += 1
+                self.max_inside = max(self.max_inside, self.inside)
+            time.sleep(0.05)
+            try:
+                return super().__contains__(item)
+            finally:
+                with self.guard:
+                    self.inside -= 1
+
+    probe = Probe()
+    peers._said = probe
+    threads = [threading.Thread(target=peers._say_once, args=(("race", "1"), "once")) for _ in range(2)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(2)
+            assert not thread.is_alive()
+        assert probe.max_inside == 1
+    finally:
+        peers._said = set()

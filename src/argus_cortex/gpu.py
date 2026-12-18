@@ -331,11 +331,16 @@ def _holder_record(caller: str) -> bytes:
     record = {
         "caller": caller[:_HOLDER_FIELD_MAX],  # short, so the record always fits what a waiter reads
         "pid": os.getpid(),
-        "host": socket.gethostname(),
+        "host": socket.gethostname()[:_HOLDER_FIELD_MAX],
         "since": utc_now_iso(),
         "t": time.time(),
     }
-    return json.dumps(record, separators=(",", ":")).encode()
+    encoded = json.dumps(record, separators=(",", ":")).encode()
+    # json.dumps escapes non-ASCII, so a capped caller can still exceed the bytes a waiter reads.
+    while len(encoded) > _HOLDER_MAX_BYTES and record["caller"]:
+        record["caller"] = record["caller"][:-1]
+        encoded = json.dumps(record, separators=(",", ":")).encode()
+    return encoded
 
 
 def describe_holder(fd: int) -> str:
