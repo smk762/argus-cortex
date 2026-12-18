@@ -435,6 +435,14 @@ class LeaseCoordinator:
                 if st.st_uid == os.geteuid():
                     with contextlib.suppress(OSError):
                         os.fchmod(fd, LOCK_FILE_MODE)
+                    st = os.fstat(fd)
+                # 0660 after a successful chmod has no other-access bits. A file this process does not own, or an
+                # fchmod that did not stick, can stay 0666: any local user can then open it and hold the flock.
+                if stat.S_IMODE(st.st_mode) & 0o007:
+                    raise RuntimeError(
+                        f"GPU lock path {self.lock_path} is open to other users "
+                        f"(mode {stat.S_IMODE(st.st_mode):04o}); refusing to take a lease anyone else can hold"
+                    )
                 while True:
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -462,6 +470,7 @@ class LeaseCoordinator:
                     with contextlib.suppress(OSError):
                         fcntl.flock(fd, fcntl.LOCK_UN)
                     os.close(fd)
+                    fd = -1  # the handler below also closes; a second close can hit another thread's new fd
                     if time.monotonic() >= deadline:
                         raise GpuLeaseTimeout(
                             f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}): "
@@ -471,7 +480,8 @@ class LeaseCoordinator:
                     continue
                 break
             except BaseException:
-                os.close(fd)
+                if fd >= 0:
+                    os.close(fd)
                 raise
         try:
             locked_at = time.monotonic()
@@ -735,6 +745,8 @@ class Footprint:
             raise ValueError("kind must be a non-empty string")
         _non_negative_mb("vram_mb", self.vram_mb)
         _non_negative_mb("model_mb", self.model_mb)
+        if self.model_mb > self.vram_mb:
+            raise ValueError("model_mb cannot exceed vram_mb")
 
 
 LEASE_ERRORS: tuple[type[Exception], ...] = (GpuLeaseRefused, GpuLeaseTimeout, BrokerError)

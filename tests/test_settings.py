@@ -208,6 +208,28 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
+def test_a_stat_error_does_not_read_a_later_suite_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EACCES on the first candidate is not 'missing': the system file must not silently replace it."""
+    blocked = tmp_path / "user.env"
+    blocked.write_text("ARGUS_FROM_USER=1\n", encoding="utf-8")
+    later = tmp_path / "system.env"
+    later.write_text("ARGUS_FROM_SYSTEM=1\n", encoding="utf-8")
+    later.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    monkeypatch.setattr(settings, "suite_file_candidates", lambda: (blocked, later))
+    real_stat = os.stat
+
+    def stat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        if Path(str(path)) == blocked:
+            raise PermissionError(13, "denied", str(path))
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(settings.os, "stat", stat)
+    monkeypatch.setattr(settings, "_cache", None)
+    assert settings.suite_settings() == {}
+    assert settings.read_suite_file(later) == {"ARGUS_FROM_SYSTEM": "1"}
+
+
 def test_suite_settings_never_raises_on_an_unexpected_read_failure(
     suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

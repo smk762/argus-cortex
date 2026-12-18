@@ -186,6 +186,58 @@ def test_lock_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None
     assert fifo.stat().st_mode & 0o777 == 0o600
 
 
+def test_a_world_open_lock_file_this_process_does_not_own_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-existing 0666 owned by someone else cannot be fchmod'd, so it must not be flocked."""
+    path = tmp_path / "gpu.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+    os.close(fd)
+    real_fstat = os.fstat
+
+    def foreign(fd: int) -> os.stat_result:
+        st = real_fstat(fd)
+        seq = list(st)
+        seq[4] = st.st_uid + 1  # uid: not ours, so the lease must not chmod it
+        return os.stat_result(seq)
+
+    monkeypatch.setattr(gpu.os, "fstat", foreign)
+    with (
+        pytest.raises(RuntimeError, match="open to other users"),
+        gpu.LeaseCoordinator(lock_path=str(path), timeout_s=1, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+    assert path.stat().st_mode & 0o007  # left as the other owner made it
+
+
+def test_replaced_lock_past_the_deadline_is_a_timeout_not_a_second_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing the fd and then raising must not close it again: the second close masks the timeout with EBADF."""
+    path = tmp_path / "gpu.lock"
+    path.write_bytes(b"")
+    real_stat = os.stat
+
+    def mismatch(p: object, *args: object, **kwargs: object) -> os.stat_result:
+        st = real_stat(p, *args, **kwargs)  # type: ignore[arg-type]
+        if kwargs.get("follow_symlinks") is False:
+            seq = list(st)
+            seq[1] = st.st_ino + 1
+            return os.stat_result(seq)
+        return st
+
+    monkeypatch.setattr(gpu.os, "stat", mismatch)
+    with (
+        pytest.raises(gpu.GpuLeaseTimeout, match="replaced"),
+        gpu.LeaseCoordinator(lock_path=str(path), timeout_s=0, poll_s=0.01, probe=lambda device: None).lease(
+            caller="a", min_vram_mb=0
+        ),
+    ):
+        pass
+
+
 def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Path) -> None:
     """A waiter that opened the old inode must not treat an orphaned flock as holding the path."""
     import fcntl
