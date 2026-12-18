@@ -49,22 +49,44 @@ def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, mon
     assert closed  # the descriptor is fsynced and then closed
 
 
-def test_fsync_dir_is_a_no_op_when_the_directory_cannot_be_opened(
+def test_fsync_dir_is_a_no_op_when_directory_fsync_is_unsupported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import argus_cortex.fs as fs_mod
-
-    file_path = tmp_path / "not-a-directory"
-    file_path.write_bytes(b"x")
-    fsync_dir(tmp_path / "missing")
-    fsync_dir(file_path)
-    fsync_dir("")
 
     def refuse(*_args: object, **_kwargs: object) -> int:
         raise OSError(errno.EOPNOTSUPP, "directories cannot be opened")
 
     monkeypatch.setattr(fs_mod.os, "open", refuse)
     fsync_dir(tmp_path)  # a platform that cannot open a directory does not raise
+
+
+def test_fsync_dir_raises_when_the_path_is_not_a_directory(tmp_path: Path) -> None:
+    file_path = tmp_path / "not-a-directory"
+    file_path.write_bytes(b"x")
+    with pytest.raises(OSError):
+        fsync_dir(tmp_path / "missing")
+    with pytest.raises(OSError):
+        fsync_dir(file_path)
+
+
+def test_fsync_dir_raises_a_real_io_error_and_closes_the_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argus_cortex.fs as fs_mod
+
+    closed: list[int] = []
+    real_close = os.close
+
+    def refuse(_fd: int) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(fs_mod.os, "fsync", refuse)
+    monkeypatch.setattr(fs_mod.os, "close", lambda fd: closed.append(fd) or real_close(fd))
+    with pytest.raises(OSError, match="input/output") as raised:
+        fsync_dir(tmp_path)
+    assert raised.value.errno == errno.EIO
+    assert len(closed) == 1
 
 
 def test_fsync_dir_closes_the_descriptor_when_fsync_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

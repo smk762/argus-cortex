@@ -181,6 +181,40 @@ def test_an_error_in_the_body_releases_the_lease_and_marks_the_span(spans: InMem
     assert hold.attributes["error.type"] == "ValueError"
 
 
+def test_a_malformed_lease_url_still_releases_the_lease(spans: InMemorySpanExporter) -> None:
+    """_granted reads base_url after the lease is entered. A ValueError there must still exit the lease."""
+
+    class BadUrl(_Granting):
+        @contextlib.contextmanager
+        def lease(self, *, caller: str, min_vram_mb: int, **_: object) -> Iterator[GpuLease]:
+            try:
+                yield GpuLease(via="broker", lease_id="L1", base_url="http://[x")
+            finally:
+                self.exited.append(caller)
+
+    inner = BadUrl()
+    with pytest.raises(ValueError), tracing.TracedCoordinator(inner).lease(caller="c", min_vram_mb=1):
+        pass
+    assert inner.exited == ["c"]
+    assert spans.get_finished_spans()[-1].status.status_code == StatusCode.ERROR
+
+
+async def test_async_malformed_lease_url_still_releases_the_lease() -> None:
+    class BadUrl(_Granting):
+        @contextlib.asynccontextmanager
+        async def alease(self, *, caller: str, min_vram_mb: int, **_: object):  # noqa: ANN202
+            try:
+                yield GpuLease(via="broker", lease_id="L1", base_url="http://[x")
+            finally:
+                self.exited.append(caller)
+
+    inner = BadUrl()
+    with pytest.raises(ValueError):
+        async with tracing.TracedCoordinator(inner).alease(caller="c", min_vram_mb=1):
+            pass
+    assert inner.exited == ["c"]
+
+
 def test_a_lease_that_is_never_granted_marks_the_wait(spans: InMemorySpanExporter) -> None:
     class Refusing(_Granting):
         @contextlib.contextmanager

@@ -320,8 +320,9 @@ def suite_settings() -> Mapping[str, str]:
                 _warn_once(path, f"named by {ENV_FILE_VAR} but does not exist")
             continue
         except OSError as exc:
+            # Not "absent": a later candidate must not stand in for a file that exists but cannot be stat'ed.
             _warn_once(path, f"not read ({type(exc).__name__})")
-            continue
+            return _NO_SETTINGS
         # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
         key = (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
         with _lock:

@@ -209,6 +209,28 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
+def test_a_stat_error_does_not_read_a_later_suite_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EACCES on the first candidate is not 'missing': the system file must not silently replace it."""
+    blocked = tmp_path / "user.env"
+    blocked.write_text("ARGUS_FROM_USER=1\n", encoding="utf-8")
+    later = tmp_path / "system.env"
+    later.write_text("ARGUS_FROM_SYSTEM=1\n", encoding="utf-8")
+    later.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    monkeypatch.setattr(settings, "suite_file_candidates", lambda: (blocked, later))
+    real_stat = os.stat
+
+    def stat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        if Path(str(path)) == blocked:
+            raise PermissionError(13, "denied", str(path))
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(settings.os, "stat", stat)
+    monkeypatch.setattr(settings, "_cache", None)
+    assert settings.suite_settings() == {}
+    assert settings.read_suite_file(later) == {"ARGUS_FROM_SYSTEM": "1"}
+
+
 def test_suite_settings_never_raises_on_an_unexpected_read_failure(
     suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -389,6 +411,21 @@ def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFix
     err = capsys.readouterr().err
     assert "would NOT read" in err and "--container" in err and SECRET not in err
     assert main(["--as", "appuser"]) == 2
+
+
+@posix_only
+def test_container_steps_print_an_expanded_home_path_when_no_candidate_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no suite file of the user's, the copy-paste steps must name a real path, not a literal ``~``."""
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")  # no candidates: the fallback path is printed
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    mine = tmp_path / ".config" / settings.SUITE_DIR / settings.SUITE_FILE
+    assert f"install -o root -g {settings.SUITE_GROUP} -m 640 {mine} " in steps
+    assert "~" not in steps
 
 
 @posix_only

@@ -61,8 +61,8 @@ the lock file group ``argus``, sticky stops another UID from unlinking it while 
 holds the flock, and the lease makes it :data:`LOCK_FILE_MODE` (``0660``), never
 world-writable. :func:`default_lock_path` is in :data:`LOCK_DIR` when that directory
 exists, else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists, else
-``<tempdir>/argus-gpu-<uid>.lock`` (uid in the name so another user cannot pre-create
-the same path in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides that choice. A
+``<tempdir>/argus-gpu-<uid>/argus-gpu.lock`` (a directory only this uid may own, mode 0700,
+so another user cannot pre-create the lock file in a shared tempdir); ``ARGUS_GPU_LEASE_PATH`` overrides that choice. A
 default outside :data:`LOCK_DIR` is logged once, with its path: a lease only excludes
 processes that lock the same file. A lock
 directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
@@ -271,15 +271,33 @@ def default_lock_path() -> str:
     """``/run/argus-gpu/argus-gpu.lock`` when :data:`LOCK_DIR` exists.
 
     Else ``$XDG_RUNTIME_DIR/argus-gpu.lock`` when that directory exists (per-user runtime).
-    Else ``<tempdir>/argus-gpu-<uid>.lock``: a fixed name in a world-writable tempdir would
-    let another uid pre-create or symlink the path; the opener also uses ``O_NOFOLLOW``.
+    Else ``<tempdir>/argus-gpu-<uid>/argus-gpu.lock``: a file at a fixed name in a world-writable
+    tempdir would let another uid pre-create it and make this uid's open fail with EACCES, so the
+    lock sits in a directory this uid creates with mode 0700 and must own (not a symlink). A
+    pre-existing directory of that name that another uid could write is refused; the opener
+    also uses ``O_NOFOLLOW``.
     """
     if os.path.isdir(LOCK_DIR):
         return os.path.join(LOCK_DIR, LOCK_NAME)
     runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if runtime and os.path.isdir(runtime):
         return os.path.join(runtime, LOCK_NAME)
-    return os.path.join(tempfile.gettempdir(), f"argus-gpu-{os.getuid()}.lock")
+    return os.path.join(_private_tempdir(), LOCK_NAME)
+
+
+def _private_tempdir() -> str:
+    """The per-uid directory for the temp fallback lock: created 0700, and refused unless this uid owns it."""
+    uid = os.getuid()
+    directory = os.path.join(tempfile.gettempdir(), f"argus-gpu-{uid}")
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(directory, 0o700)
+    st = os.stat(directory, follow_symlinks=False)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        raise RuntimeError(
+            f"GPU lock directory {directory} is not a private directory owned by this uid; "
+            "set ARGUS_GPU_LEASE_PATH to a lock path you control"
+        )
+    return directory
 
 
 _warned_fallback: set[str] = set()
@@ -435,6 +453,14 @@ class LeaseCoordinator:
                 if st.st_uid == os.geteuid():
                     with contextlib.suppress(OSError):
                         os.fchmod(fd, LOCK_FILE_MODE)
+                    st = os.fstat(fd)
+                # 0660 after a successful chmod has no other-access bits. A file this process does not own, or an
+                # fchmod that did not stick, can stay 0666: any local user can then open it and hold the flock.
+                if stat.S_IMODE(st.st_mode) & 0o007:
+                    raise RuntimeError(
+                        f"GPU lock path {self.lock_path} is open to other users "
+                        f"(mode {stat.S_IMODE(st.st_mode):04o}); refusing to take a lease anyone else can hold"
+                    )
                 while True:
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -462,6 +488,7 @@ class LeaseCoordinator:
                     with contextlib.suppress(OSError):
                         fcntl.flock(fd, fcntl.LOCK_UN)
                     os.close(fd)
+                    fd = -1  # the handler below also closes; a second close can hit another thread's new fd
                     if time.monotonic() >= deadline:
                         raise GpuLeaseTimeout(
                             f"GPU lease not acquired within {self.timeout_s:g}s ({self.lock_path}): "
@@ -471,7 +498,8 @@ class LeaseCoordinator:
                     continue
                 break
             except BaseException:
-                os.close(fd)
+                if fd >= 0:
+                    os.close(fd)
                 raise
         try:
             locked_at = time.monotonic()
@@ -735,6 +763,8 @@ class Footprint:
             raise ValueError("kind must be a non-empty string")
         _non_negative_mb("vram_mb", self.vram_mb)
         _non_negative_mb("model_mb", self.model_mb)
+        if self.model_mb > self.vram_mb:
+            raise ValueError("model_mb cannot exceed vram_mb")
 
 
 LEASE_ERRORS: tuple[type[Exception], ...] = (GpuLeaseRefused, GpuLeaseTimeout, BrokerError)

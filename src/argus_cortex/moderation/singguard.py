@@ -136,11 +136,11 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
     the first encoding is still too large.
 
     Raises :class:`GuardCheckFailed` for an image Pillow cannot read or shrink
-    under *max_bytes*, and for a multi-frame image (animated GIF/WebP/APNG,
-    multi-page TIFF): SingGuard judges one picture, so a verdict on frame 0
-    would not describe the frames after it. Split the frames and check each.
-    A multi-picture JPEG (MPO: an Ultra HDR gain map, or a camera's embedded
-    preview) is one picture. Only its primary frame is judged, re-encoded.
+    under *max_bytes*, and for any multi-frame image other than an MPO:
+    SingGuard judges one picture, so a verdict on frame 0 would not describe
+    the frames after it. Split the frames and check each. A multi-picture JPEG
+    (MPO: an Ultra HDR gain map, or a camera's embedded preview) is one picture.
+    Only its primary frame is judged, re-encoded.
     """
     try:
         from PIL import Image, ImageOps
@@ -149,9 +149,9 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
     try:
         with Image.open(io.BytesIO(data)) as im:
             frames = getattr(im, "n_frames", 1)
-            # Extra frames of these formats are further pictures. An MPO's second
-            # frame is auxiliary (a gain map or preview), so it is not in this set.
-            if frames > 1 and im.format in {"GIF", "PNG", "WEBP", "TIFF"}:
+            # Extra frames are further pictures, except an MPO's second frame (a gain map or preview).
+            # An allow-list: animated AVIF, HEIF, FLI/FLC, DCX and the rest are not judged on frame 0.
+            if frames > 1 and im.format != "MPO":
                 raise GuardCheckFailed(
                     f"image has {frames} frames; SingGuard judges one, so check each frame separately"
                 )
