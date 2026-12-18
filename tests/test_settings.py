@@ -208,9 +208,7 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
-def test_a_stat_error_does_not_read_a_later_suite_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_stat_error_does_not_read_a_later_suite_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """EACCES on the first candidate is not 'missing': the system file must not silently replace it."""
     blocked = tmp_path / "user.env"
     blocked.write_text("ARGUS_FROM_USER=1\n", encoding="utf-8")
