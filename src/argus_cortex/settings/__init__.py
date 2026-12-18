@@ -255,9 +255,11 @@ _MAX_NAMED = 20
 
 def _warn_once(path: Path, message: str) -> None:
     key = (str(path), message)
-    if key not in _warned:
+    with _lock:
+        if key in _warned:
+            return
         _warned.add(key)
-        _log.warning("suite settings file %s: %s", path, message)
+    _log.warning("suite settings file %s: %s", path, message)
 
 
 def _other_entries(path: Path) -> list[str]:

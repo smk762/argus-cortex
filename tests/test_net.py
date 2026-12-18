@@ -635,3 +635,22 @@ def test_a_scheme_entry_in_the_plain_http_key_list(
 
     monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, f"other.test,{entry}")
     assert plaintext_credential_host("http://ollama.lan:11434/api") == refused
+
+
+def test_an_explicit_port_zero_is_not_the_default_port() -> None:
+    from argus_cortex.net import plaintext_credential_host
+
+    assert plaintext_credential_host("http://example.test:0/") == "example.test:0"
+    checked = check_url("http://example.test:0/x", resolve=dns({"example.test": [PUBLIC]}))
+    assert checked.port == 0
+
+
+def test_pinned_percent_encodes_an_ipv6_zone_id() -> None:
+    checked = check_url(
+        "http://link.lan/x",
+        resolve=dns({"link.lan": ["fe80::1%eth0"]}),
+        allow_hosts=["link.lan"],
+    )
+    pinned = checked.pinned("fe80::1%eth0")
+    assert pinned == "http://[fe80::1%25eth0]:80/x"
+    assert "%eth0" not in pinned

@@ -35,6 +35,14 @@ def _words(cell: str) -> int:
     return len(re.sub(r"[`*]", "", cell).split())
 
 
+def test_the_lora_pipeline_ends_at_proof_not_atlas() -> None:
+    """Atlas bakes map overlays; it is not a LoRA stage. The pairs line still names atlas."""
+    fit = "\n".join(_section("Repos"))
+    pipeline = next(ln for ln in fit.splitlines() if ln.startswith("**How they fit.**"))
+    assert "`quarry → curator → lens → forge → (trainer) → proof`" in pipeline
+    assert "proof → atlas" not in pipeline
+
+
 def test_the_map_fits_its_budget() -> None:
     size = len(SUITE.read_bytes())
     assert size <= BUDGET, (
