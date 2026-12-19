@@ -25,5 +25,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0013](0013-etc-argus-holds-only-what-every-argus-container-may-read.md) | `/etc/argus` holds only what every argus container may read | proposed | 2026-12-09 |
 | [0014](0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md) | Keep the host GPU lock in a `root:argus 3770` directory, and observe holders with a soft cap | proposed | 2026-12-09 |
 | [0015](0015-a-signed-user-token-beside-the-consumer-token-verified-in-cortex.md) | A signed user token beside the consumer token, verified by `argus_cortex.auth` | proposed | 2026-12-11 |
+| [0016](0016-refuse-a-dns-rebound-host-on-every-http-request.md) | Refuse a DNS-rebound Host on every HTTP request | proposed | 2026-12-19 |
 
 `0000-template.md` is the template, not a decision.

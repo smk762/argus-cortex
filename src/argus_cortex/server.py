@@ -13,6 +13,14 @@ JSON ``{"detail": ...}``, let reads through. :class:`WriteGuard` is that one
 gate, parameterised by a *refuse* predicate; :func:`constant_refuse` and
 :func:`cross_site_refuse` are the two predicates the suite needs today.
 
+:class:`HostGuard` covers every HTTP request, reads included. A page loaded from
+a DNS-rebound name can otherwise read a loopback or LAN service: the browser
+sends the attacker's name as ``Host``, and ADR-0012's token gates writes only.
+The ``Host`` must be an IP literal, ``localhost``, or a name in the same
+*trusted_hosts* list ``cross_site_refuse`` takes. A caller that reaches the
+service by a DNS name (a compose service name, a host name, a reverse proxy's
+forwarded ``Host``) lists that name.
+
 The guard is deliberately **pure ASGI**, not Starlette's ``BaseHTTPMiddleware``:
 ``BaseHTTPMiddleware`` runs the response through an anyio memory stream, which
 buffers the SSE / NDJSON streams these servers return and adds a hop to every
@@ -47,6 +55,8 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
+import socket
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
@@ -71,6 +81,7 @@ __all__ = [
     "TRUTHY",
     "UNSAFE_METHODS",
     "BodyCap",
+    "HostGuard",
     "Refuse",
     "WriteGuard",
     "api_token",
@@ -273,6 +284,35 @@ class WriteGuard:
         await self.app(scope, receive, send)
 
 
+class HostGuard:
+    """Pure-ASGI gate on the ``Host`` of every HTTP request, reads included.
+
+    ``WriteGuard`` sees only unsafe methods, so a page loaded from a DNS-rebound
+    name could still read a service bound on loopback or a LAN address. This
+    answers ``403`` ``{"detail": "untrusted Host"}`` unless the ``Host`` is an IP
+    literal, ``localhost``, or a name in *trusted_hosts* — the same list
+    :func:`cross_site_refuse` takes. A missing or unparseable ``Host`` is refused.
+
+    Register it *after* ``WriteGuard`` and *before* ``CORSMiddleware``
+    (``add_middleware`` inserts at the top of the stack, so the last added is
+    outermost). A refused read then still gets CORS headers, and a refused write
+    is decided by the Host gate first.
+    """
+
+    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = ()) -> None:
+        self.app = app
+        self.trusted = _trusted_host_set(trusted_hosts)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            host = Headers(scope=scope).get("host")
+            name = _host_name(host) if host else None
+            if name is None or (name not in self.trusted and not _rebind_proof(name)):
+                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def constant_refuse(message: str) -> Refuse:
     """A :class:`WriteGuard` predicate refusing *every* unsafe request with the
     same *message* — read-only / replay mode, where no write is ever allowed.
@@ -287,12 +327,27 @@ def constant_refuse(message: str) -> Refuse:
     return _refuse
 
 
+# Dotted numeric forms libc's inet_aton accepts (``127.1``, ``0x7f.0.0.1``) and
+# ``ipaddress`` does not. A DNS name cannot match: every label is digits or ``0x`` hex.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+
+
+def _trusted_host_set(trusted_hosts: Iterable[str]) -> set[str]:
+    """Lower-cased trusted host names, with trailing DNS dots stripped."""
+    return {h.strip().lower().rstrip(".") for h in trusted_hosts if h.strip()}
+
+
 def _host_name(hostport: str) -> str | None:
-    """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased."""
+    """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased.
+
+    Trailing DNS dots are stripped, so ``localhost.`` and ``curator.`` match the
+    same names as ``localhost`` and ``curator``.
+    """
     try:
-        return urlsplit("//" + hostport).hostname
+        name = urlsplit("//" + hostport).hostname
     except ValueError:
         return None
+    return name.rstrip(".") if name else None
 
 
 def _rebind_proof(host: str) -> bool:
@@ -301,18 +356,28 @@ def _rebind_proof(host: str) -> bool:
     A rebinding page is loaded from the attacker's own hostname, so its Host
     header carries that name. An IP literal or ``localhost`` (with or without a
     port; IPv6 as ``[::1]:8080``) can only be sent by a page loaded from that
-    address, which a remote attacker does not control. The hostname is compared
-    case-insensitively after stripping the port.
+    address, which a remote attacker does not control. Shorthand IPv4 that
+    ``inet_aton`` accepts (``127.1``, ``0x7f.0.0.1``) is an address too, not a
+    name. The hostname is compared case-insensitively after stripping the port
+    and trailing DNS dots.
     """
     # Prefer a port-stripped hostname; fall back to the stripped input so a bare
     # IPv6 literal (``::1``, which urlsplit rejects without brackets) still works
     # when a caller already stripped the port.
-    name = _host_name(host) or host.strip().lower()
+    name = _host_name(host) or host.strip().lower().rstrip(".")
     if name == "localhost":
         return True
     try:
         ipaddress.ip_address(name)
     except ValueError:
+        pass
+    else:
+        return True
+    if _NUMERIC_HOST.fullmatch(name) is None:
+        return False
+    try:
+        socket.inet_aton(name)
+    except OSError:
         return False
     return True
 
@@ -342,7 +407,7 @@ def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[st
     * anything else -> refused.
     """
     trusted = set(trusted_origins)
-    hosts = {h.strip().lower() for h in trusted_hosts if h.strip()}
+    hosts = _trusted_host_set(trusted_hosts)
 
     def _refuse(scope: Scope, headers: Headers) -> str | None:
         origin = headers.get("origin")
