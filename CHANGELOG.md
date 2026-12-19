@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-20
+
+**Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in.
+
 ### Added
 
+- **`server.BodyCap(app, max_bytes=None, path_caps=, methods=, error_key=, what=)`** caps the size of a request body
+  without buffering it (ai-code-auditor#771). A declared `Content-Length` over the cap is a `413` before anything is
+  read, a malformed or conflicting one is a `400`, and a chunked body is counted as it arrives. `path_caps` sets a
+  cap per exact path. A handler that catches `ValueError` around its body read must re-raise `limits.TooLarge`.
+- **`limits.read_file_capped(source, max_bytes)`** reads a local file or binary stream up to a cap, and
+  **`limits.read_member(archive, member, max_bytes, strict_size=False)`** does the same for one member of a zip or
+  tar, counting the bytes it really unpacks to (ai-code-auditor#771). Over the cap is `TooLarge`; a missing,
+  non-regular, corrupt or unsupported member is `BadInput`.
 - **`server.HostGuard(app, trusted_hosts=())`** refuses every HTTP request, reads included, whose `Host` is not an
   IP literal, `localhost`, or a name in *trusted_hosts* (argus-cortex#381). The same list and host parsing as
   `cross_site_refuse`. Shorthand IPv4 (`127.1`, `0x7f.0.0.1`) counts as an address; trailing DNS dots are
@@ -46,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preview) as one picture: it judges the primary frame and re-encodes it. Animated GIF/WebP/APNG and
   multi-page TIFF are still refused. A palette-and-alpha image (mode PA) is converted to RGBA before the
   PNG encode, so a large one can be shrunk instead of being rejected.
+- A suite settings file that exists but cannot be checked (a permission error, say) now means no settings, with a
+  warning. The next candidate file used to be read in its place. A same-size rewrite that puts the modified time back
+  is now noticed.
+- `hashing.sha256_cached` returns the digest, uncached, when the file is removed just after it was read, instead of
+  raising.
 - `gpu.describe_holder` skips a timestamp it cannot turn into a duration. A huge integer in the lock-file
   record no longer raises out of a timeout.
 - `PoseAdherence` refuses a verdict whose matches do not fit `output_people`: `matched` cannot exceed it,
@@ -1190,7 +1207,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/smk762/argus-cortex/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0
