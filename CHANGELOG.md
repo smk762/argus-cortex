@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fs.extract_tar` across filesystems** lands each member at the same path as a same-filesystem rename.
+  The `EXDEV` fallback no longer nests a directory inside an existing destination directory
+  (`shutil.move`'s rule), so a caller that later reads `dest` finds the moved content.
 - A broker restart that accepts the re-POST and then drops the response no longer cancels the forgotten lease id
   and leaves the new one queued. The new id is cancelled, sync and async.
 - `pose_wire.PoseSetStats` refuses a nonzero `diversity` or `mean_pairwise_distance` when fewer than 2 poses are
