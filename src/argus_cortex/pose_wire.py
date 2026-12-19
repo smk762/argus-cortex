@@ -295,6 +295,9 @@ class PoseResult(_Versioned):
 
     @model_validator(mode="after")
     def _primary_agrees(self) -> PoseResult:
+        areas = [p.bbox[2] * p.bbox[3] for p in self.people]
+        if any(a < b for a, b in zip(areas, areas[1:], strict=False)):
+            raise ValueError("people are not ordered largest first (by box area)")
         flagged = [i for i, p in enumerate(self.people) if p.primary]
         if self.primary is None:
             if flagged:
@@ -338,7 +341,8 @@ UnusableReasons = Annotated[
 def _since(version: str, minor: tuple[int, int]) -> bool:
     """Whether a payload's *version* is *minor* or later; one whose major.minor isn't numbers counts as earlier."""
     try:
-        return tuple(int(p) for p in version.split(".")[:2]) >= minor
+        parts = [int(p) for p in version.split(".")[:2]]
+        return (*parts, 0)[:2] >= minor  # a bare "2" is 2.0
     except ValueError:
         return False
 
@@ -503,6 +507,14 @@ class PoseSetStats(_Versioned):
             )
         if self.cluster_count != len(self.clusters):
             raise ValueError(f"cluster_count {self.cluster_count} != {len(self.clusters)} clusters")
+        # The ratios repeat the counts; the tolerance lets a producer round them to three places.
+        pairs = self.usable * (self.usable - 1) // 2
+        share = self.comparable_pairs / pairs if pairs else 0.0
+        if abs(self.comparable_share - share) > 1e-3:
+            raise ValueError(f"comparable_share {self.comparable_share} != {share:g}, comparable_pairs over all pairs")
+        largest = max((c.size for c in self.clusters), default=0) / self.usable if self.usable else 0.0
+        if abs(self.largest_cluster_share - largest) > 1e-3:
+            raise ValueError(f"largest_cluster_share {self.largest_cluster_share} != {largest:g}, from the clusters")
         return self
 
 

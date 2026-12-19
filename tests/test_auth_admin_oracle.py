@@ -352,7 +352,8 @@ def test_the_listen_host_may_be_read_per_request() -> None:
 
 def test_open_when_unset_stays_public() -> None:
     """``bearer(open_when_unset=True)`` is public API (ai-code-auditor#771 owner decision); this helper is beside it."""
-    import inspect
-
-    assert "open_when_unset" in inspect.signature(bearer).parameters
+    _env(Case(None, "1", False, None, None, LOOP), ADMIN_INSECURE)
+    os.environ.pop(ADMIN_INSECURE, None)
+    assert _status(bearer(open_when_unset=True), None) == 200
+    assert _status(bearer(), None) == 503
     assert {"bearer", "check_bearer", "admin_bearer"} <= set(auth.__all__)

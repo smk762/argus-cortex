@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from argus_cortex import pose_wire
 from argus_cortex.pose_wire import (
     NUM_KEYPOINTS,
     POSE_PARTS,
@@ -543,3 +544,21 @@ def test_the_schema_states_exactly_one_source_as_the_validator_does(doc: dict) -
         except ValidationError:
             accepted = False
         assert (_one_of_matches(defs[model.__name__], doc) == 1) == accepted
+
+
+def test_people_are_ordered_largest_first() -> None:
+    big, small = _person(primary=True), _person() | {"bbox": [0, 0, 5, 10]}
+    assert len(PoseResult.model_validate(_result(people=[big, small])).people) == 2
+    with pytest.raises(ValidationError, match="largest first"):
+        PoseResult.model_validate(_result(people=[small, big], primary=1))
+
+
+@pytest.mark.parametrize("field", ["comparable_share", "largest_cluster_share"])
+def test_a_ratio_that_contradicts_its_counts_is_refused(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        PoseSetStats.model_validate(_STATS | {field: 0.9})
+
+
+def test_a_bare_major_version_reads_as_its_first_minor() -> None:
+    assert pose_wire._since("2", (2, 0))
+    assert not pose_wire._since("1", (1, 2))
