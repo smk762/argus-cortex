@@ -459,6 +459,7 @@ class _Body:
 
     def __init__(self, encoding: str, max_bytes: int, end: float, deadline: float) -> None:
         enc = encoding.strip().lower()
+        self._gzip = enc in ("gzip", "x-gzip")
         if enc in ("", "identity"):
             self._z = None
         elif enc in ("gzip", "x-gzip", "deflate"):
@@ -480,9 +481,18 @@ class _Body:
             self._add(chunk)
         else:
             try:
-                while chunk and not self._z.eof:
+                while chunk:
+                    if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
+                        if not self._gzip:
+                            raise UrlRefused("the response body could not be decoded (data after its end)")
+                        chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
+                        if not chunk:
+                            break
+                        self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
                     self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
-                    chunk = self._z.unconsumed_tail
+                    chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
+                    if time.monotonic() > self._end:
+                        break  # many tiny members in one chunk: refused below
             except zlib.error as exc:
                 raise UrlRefused("the response body could not be decoded") from exc
         if time.monotonic() > self._end:

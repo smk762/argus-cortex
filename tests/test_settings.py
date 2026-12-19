@@ -294,7 +294,8 @@ def test_apply_given_one_name_as_a_string_sets_that_name_alone(suite: Path, monk
     """A str is a Collection[str] too: "ARGUS_HOME" must not match ARGUS or HOME as substrings."""
     suite.write_text("ARGUS_HOME=/srv/argus\nARGUS=x\nHOME=/tmp/elsewhere\nUS_H=y\n", encoding="utf-8")
     for name in ("ARGUS_HOME", "ARGUS", "US_H"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "x")  # records that it was unset (delenv alone does not), so apply() is undone
+        monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", "")  # blank, so apply() would fill it if it matched
     assert settings.apply("ARGUS_HOME") == ["ARGUS_HOME"]
     assert "ARGUS" not in os.environ and "US_H" not in os.environ and os.environ["HOME"] == ""
@@ -315,7 +316,7 @@ def test_cortex_reads_its_own_settings_from_the_file(suite: Path, monkeypatch: p
     assert StoreConfig.from_env().qdrant_url == "http://q.test:6333"
     assert env_flag("ARGUS_T_READ_ONLY")
     monkeypatch.setenv("ARGUS_GPU_COORDINATOR", "none")  # one service opts out of the suite's broker
-    assert type(coordinator_from_env()).__name__ != "BrokerCoordinator"
+    assert type(coordinator_from_env()).__name__ == "NullCoordinator"
 
 
 def test_show_names_variables_and_never_a_value(suite: Path, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:

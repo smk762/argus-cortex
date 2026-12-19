@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caller. The lock page says a crash can leave that record stale.
 - Peer and suite-file "say once" warnings take the module lock, so two threads do not both log the same
   first warning.
+- `net.fetch` and `net.afetch` decode every member of a multi-member gzip body, where they used to
+  return the first one as the whole. Other data after the end of a compressed body is now refused; the zero
+  padding that may follow a gzip member is still skipped.
+- A redirect to port `0` no longer counts as the same origin as the scheme's default port in `backends` and
+  `moderation`, so it carries no credentials.
+- `pose_wire.PoseResult` refuses `people` that are not ordered largest first by box area, and `PoseSetStats`
+  refuses a `comparable_share` or `largest_cluster_share` that disagrees with its counts.
 
 ### Changed
 
@@ -450,7 +457,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite file quoting** (`settings.parse_env`). **Check your suite file when you upgrade.** A value that opens with a
   quote now ends at the matching quote, so `KEY="abc" # note` reads `abc` (0.18 kept the quotes and the comment).
   Anything after the closing quote but a ` #` comment, or no closing quote, makes the line bad. A bad line is skipped
-  with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
+  with a warning naming its line number, and its variable reads as unset (superseded in 0.20.0: a bad line
+  whose name is valid now sets it to the whole value text). A value that holds its own quote character
   (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
 - **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
   a binding, as does a type parameter (`def f[PAT]()`).
@@ -607,12 +615,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the loop and returned the rest of the path as written, so with a loop under the root, `loop/../link` came back as
   an unfollowed `link`: a symlink that points outside the root was returned instead of refused. A path that does not
   resolve to itself is now refused ("could not be resolved"). Paths without a loop are unaffected.
+  This covered Python before 3.13 only: 3.13 and later still accepted the loop until 0.17.0 (see its Fixed
+  entry), so a deployer on 3.13 needs 0.17.0 or later.
 
 ## [0.15.0] - 2026-11-23
 
 **Upgrading:** a service that set `ARGUS_GPU_BROKER_URL` and left `ARGUS_GPU_COORDINATOR` unset changed coordinator
 in this minor, from `none` to the broker. Set `ARGUS_GPU_COORDINATOR=none` before upgrading to keep the old
-behaviour. An explicit `ARGUS_GPU_COORDINATOR` is unchanged.
+behaviour. An explicit `ARGUS_GPU_COORDINATOR` is unchanged. From 0.16.0 the URL is also read from the suite
+file, where it switches every service that reads that file.
 
 ### Added
 - **GPU broker: zero-config clients.** With `ARGUS_GPU_COORDINATOR` unset, `ARGUS_GPU_BROKER_URL` alone selects the
