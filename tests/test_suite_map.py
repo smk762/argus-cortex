@@ -35,6 +35,12 @@ def _words(cell: str) -> int:
     return len(re.sub(r"[`*]", "", cell).split())
 
 
+def test_the_suite_import_is_an_agent_context_read() -> None:
+    """The @ import reads a sibling checkout. That is agent context, not a code, test, build or CI dependency."""
+    local = "\n".join(_section("Local checkouts"))
+    assert "sibling-checkout-read" in local and "exempt" in local
+
+
 def test_the_lora_pipeline_ends_at_proof_not_atlas() -> None:
     """Atlas bakes map overlays; it is not a LoRA stage. The pairs line still names atlas."""
     fit = "\n".join(_section("Repos"))

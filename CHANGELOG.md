@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A broker restart that accepts the re-POST and then drops the response no longer cancels the forgotten lease id
+  and leaves the new one queued. The new id is cancelled, sync and async.
+- `pose_wire.PoseSetStats` refuses a nonzero `diversity` or `mean_pairwise_distance` when fewer than 2 poses are
+  usable or no pair is comparable, as those fields' descriptions already require.
 - SingGuard downscale treats a multi-picture JPEG (MPO, including an Ultra HDR gain map or an embedded
   preview) as one picture: it judges the primary frame and re-encodes it. Animated GIF/WebP/APNG and
   multi-page TIFF are still refused. A palette-and-alpha image (mode PA) is converted to RGBA before the
@@ -168,6 +172,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
   dropped for a plain `http://` host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`; list such a host,
   or use https.
+- **Images:** the 0.14.0 `open_image` fix is withdrawn. `max_pixels` above Pillow's own limit is no longer honoured;
+  an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 - **For services:** bind `server.DEFAULT_BIND` and gate write routes with `server.api_token` (ADR-0012); callers send
   `peers.peer_auth_headers`. `allow_hosts` takes `scheme://host:port` to pin the scheme too.
 
@@ -198,6 +204,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
   (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
+  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
+  now held to Pillow's limit, which withdraws the 0.14.0 fix that honoured a higher cap. **Upgrading:** an image
+  over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 
 ### Added
 - **Bind loopback, gate write routes with a service token** ([ADR-0012](docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md),
@@ -312,9 +322,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Upgrading:** a root-owned 640 suite file in any other group is no longer read; `chown root:argus` it.
 - **A suite file's lines end only at `\n`, `\r\n` or `\r`**: a form feed, `\x85`, U+2028 or U+2029 in a value no longer
   cuts it short or shifts the line numbers a warning reports.
-- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
-  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
-  now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 - **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
   rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
   the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,

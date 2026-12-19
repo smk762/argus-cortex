@@ -790,7 +790,13 @@ class BrokerCoordinator:
                 if polled is None:  # the broker restarted and lost the queued request: register and ask again
                     self._forget_registration()
                     self._register(client)
-                    polled = self._post_lease(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+                    try:
+                        polled = self._post_lease(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+                    except BaseException:
+                        # The re-POST may already be queued under a new id. status still names the id the broker
+                        # forgot, so the handler below would release that one and leave the new one.
+                        self._cancel_unanswered(client, req)
+                        raise
                 status = polled
         except BaseException as exc:
             # Whatever ended the wait (timeout, a 5xx mid-poll that sends us to the fallback, a bad payload,
@@ -1004,9 +1010,15 @@ class BrokerCoordinator:
                 if polled is None:  # see _acquire
                     self._forget_registration()
                     await self._aregister(client)
-                    polled = await self._apost_lease(
-                        client, req.model_copy(update={"wait_s": self._poll_wait(deadline)})
-                    )
+                    try:
+                        polled = await self._apost_lease(
+                            client, req.model_copy(update={"wait_s": self._poll_wait(deadline)})
+                        )
+                    except BaseException:
+                        # See _acquire: cancel the id the re-POST may have created, not the one the broker forgot.
+                        # Finish it even if this task is cancelled again; alease() closes the client as it leaves.
+                        await self._acancel_unanswered_to_the_end(client, req)
+                        raise
                 status = polled
         except BaseException as exc:  # see _acquire: never leave the request in the queue
             if status.state == "queued":

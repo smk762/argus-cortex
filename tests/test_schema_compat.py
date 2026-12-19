@@ -418,7 +418,20 @@ def test_the_0161_service_version_bump_is_recorded_as_breaking() -> None:
     section = text.split("## [0.16.1]", 1)[1].split("## [0.16.0]", 1)[0]
     assert "**Breaking.**" in section
     assert "service_version` moved from 1.0 to 1.1" in section
-    assert "### Added" not in section
+    added = section.split("### Added", 1)[1].split("\n### ", 1)[0] if "### Added" in section else ""
+    assert "service_version" not in added
+
+
+def test_the_0200_open_image_reversal_is_recorded_as_a_change() -> None:
+    """0.20.0 withdrew the 0.14.0 open_image fix. That is a behaviour change, not a fix note buried in Fixed."""
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = text.split("## [0.20.0]", 1)[1].split("\n## [", 1)[0]
+    short = section.split("### ", 1)[0]
+    assert "0.14.0" in short and "withdrawn" in short
+    changed = section.split("### Changed", 1)[1].split("### Added", 1)[0]
+    fixed = section.split("### Fixed", 1)[1]
+    assert "MAX_IMAGE_PIXELS" in changed
+    assert "MAX_IMAGE_PIXELS" not in fixed
 
 
 def test_the_0200_pose_wire_notes_do_not_deny_the_schema_change() -> None:

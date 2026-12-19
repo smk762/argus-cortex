@@ -435,6 +435,45 @@ def test_a_broker_that_ignores_wait_is_not_hammered() -> None:
     assert broker._polls["L1"] > 10**6 - 8  # about 4 polls in 0.2 s, not thousands
 
 
+class _RepostAcceptedThenLost(FakeBroker):
+    """The broker restarts, accepts the re-POST under a new id, and drops that response."""
+
+    lost_id: str | None = None
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.startswith("/leases/"):
+            return httpx.Response(404)
+        if request.method == "POST" and path == "/leases":
+            body = json.loads(request.content) if request.content else {}
+            if self.lost_id is not None and body.get("wait_s") == 0:
+                self.requests.append(body)
+                return httpx.Response(
+                    200, json=self._status(self.lost_id, "queued", position=1, reason="waiting for VRAM")
+                )
+            if len(self.requests) >= 1 and self.lost_id is None:
+                self.requests.append(body)
+                self.lost_id = f"L{next(self._ids)}"
+                raise httpx.ConnectError("timed out", request=request)
+        return super()._handle(request)
+
+
+def test_a_lost_repost_after_restart_cancels_the_new_lease_not_the_forgotten_one() -> None:
+    broker = _RepostAcceptedThenLost(polls_before_grant=1)
+    with _coordinator(broker).lease(caller="x", min_vram_mb=100) as handle:
+        assert handle.via == "fallback"
+    assert broker.lost_id is not None
+    assert broker.releases[broker.lost_id]["outcome"] == "cancelled"
+
+
+async def test_async_lost_repost_after_restart_cancels_the_new_lease() -> None:
+    broker = _RepostAcceptedThenLost(polls_before_grant=1)
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=100) as handle:
+        assert handle.via == "fallback"
+    assert broker.lost_id is not None
+    assert broker.releases[broker.lost_id]["outcome"] == "cancelled"
+
+
 def test_queued_lease_lost_by_a_restarted_broker_is_requested_again() -> None:
     broker = FakeBroker(polls_before_grant=2)
     coordinator = _coordinator(broker)

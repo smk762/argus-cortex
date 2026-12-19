@@ -167,6 +167,15 @@ _STATS = {
 }
 
 
+def test_diversity_is_zero_without_a_comparable_pair() -> None:
+    """diversity and mean_pairwise_distance are 0 under 2 usable poses or with no comparable pair."""
+    with pytest.raises(ValidationError, match="diversity"):
+        PoseSetStats.model_validate(_STATS | {"diversity": 0.5})
+    with pytest.raises(ValidationError, match="diversity"):
+        PoseSetStats.model_validate(_STATS | {"count": 2, "usable": 2, "mean_pairwise_distance": 1.5})
+    assert PoseSetStats.model_validate(_STATS).diversity == 0.0
+
+
 def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
     # Before puppet_version 1.2 there were no reasons: an empty map with unusable images is not a miscount,
     # and a leftover / ignored reasons map must not reject the payload either.
