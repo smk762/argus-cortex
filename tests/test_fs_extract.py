@@ -95,18 +95,56 @@ def test_a_link_the_data_filter_lets_through_is_still_refused(dest: Path, monkey
     assert not os.path.lexists(dest / "up")
 
 
-def test_a_destination_on_another_filesystem_is_copied_into(dest: Path, monkeypatch) -> None:
-    real = Path.rename
+def _cross_device(monkeypatch) -> None:
+    """Make every rename out of the staging tree fail with ``EXDEV``, including ``os.rename``."""
+    real_path = Path.rename
+    real_os = os.rename
 
-    def cross_device(self: Path, target):
-        if self.parent.name == "stage":
+    def from_stage(path: object) -> bool:
+        return "stage" in Path(path).parts
+
+    def cross_device_path(self: Path, target):
+        if from_stage(self):
             raise OSError(errno.EXDEV, "cross-device")
-        return real(self, target)
+        return real_path(self, target)
 
-    monkeypatch.setattr(Path, "rename", cross_device)
+    def cross_device_os(src, dst, *args, **kwargs):
+        if from_stage(src):
+            raise OSError(errno.EXDEV, "cross-device")
+        return real_os(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "rename", cross_device_path)
+    monkeypatch.setattr(os, "rename", cross_device_os)
+
+
+def test_a_destination_on_another_filesystem_is_copied_into(dest: Path, monkeypatch) -> None:
+    _cross_device(monkeypatch)
     with archive(("file", "sub/a.txt", ""), ("symlink", "sub/l", "a.txt")) as tar:
         extract_tar(tar, dest)
     assert (dest / "sub" / "a.txt").read_bytes() == b"x" and (dest / "sub" / "l").is_symlink()
+
+
+def test_a_cross_filesystem_move_lands_on_an_existing_empty_directory(dest: Path, monkeypatch) -> None:
+    """``rename`` replaces an empty directory; the ``EXDEV`` fallback must not nest ``src`` inside it."""
+    _cross_device(monkeypatch)
+    (dest / "sub").mkdir()
+    with archive(("file", "sub/a.txt", ""), ("symlink", "sub/l", "a.txt")) as tar:
+        extract_tar(tar, dest)
+    assert (dest / "sub" / "a.txt").read_bytes() == b"x" and (dest / "sub" / "l").is_symlink()
+    assert not (dest / "sub" / "sub").exists()
+
+
+def test_a_cross_filesystem_move_refuses_a_nonempty_destination_directory(dest: Path, monkeypatch) -> None:
+    """``rename`` raises when the destination directory is not empty; the fallback must do the same."""
+    _cross_device(monkeypatch)
+    (dest / "sub").mkdir()
+    (dest / "sub" / "kept.txt").write_text("prior")
+    with archive(("file", "sub/a.txt", "")) as tar, pytest.raises(OSError) as caught:
+        extract_tar(tar, dest)
+    assert caught.value.errno == errno.ENOTEMPTY
+    assert (dest / "sub" / "kept.txt").read_text() == "prior"
+    assert not (dest / "sub" / "a.txt").exists()
+    assert not (dest / "sub" / "sub").exists()
 
 
 NAMES = st.lists(st.sampled_from(["a", "b", ".", "..", "", "c.txt"]), min_size=1, max_size=4).map("/".join)

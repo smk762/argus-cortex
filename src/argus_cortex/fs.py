@@ -264,7 +264,32 @@ def _move(src: Path, dst: Path) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-        shutil.move(str(src), str(dst))
+        _copy_onto(src, dst)
+
+
+def _copy_onto(src: Path, dst: Path) -> None:
+    """Copy *src* onto *dst* with ``rename`` semantics, then remove *src*. Links stay links.
+
+    ``shutil.move`` would put *src* inside *dst* when *dst* is an existing directory, so the same
+    extract would land at a different path depending on whether the two sides share a filesystem.
+    """
+    if os.path.lexists(dst):
+        src_dir = src.is_dir() and not src.is_symlink()
+        dst_dir = dst.is_dir() and not dst.is_symlink()
+        if src_dir and dst_dir:
+            if any(dst.iterdir()):
+                raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(dst))
+            dst.rmdir()
+        elif src_dir or dst_dir:
+            raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(dst))
+        else:
+            dst.unlink()
+    if src.is_symlink() or not src.is_dir():
+        shutil.copy2(src, dst, follow_symlinks=False)
+        src.unlink()
+        return
+    shutil.copytree(src, dst, symlinks=True)
+    shutil.rmtree(src)
 
 
 def _remove_escaping_links(tree: Path) -> list[str]:
