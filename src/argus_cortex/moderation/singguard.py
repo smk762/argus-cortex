@@ -53,7 +53,8 @@ _MIN_EDGE = 256  # below this, give up rather than send SingGuard a postage stam
 _NEEDS_PILLOW = "downscaling images needs: pip install argus-cortex[images] (or pass downscale=False)"
 # Fits a 2048-token slow writeup plus a short cascade preface. 4000
 # cut recorded reasoning mid-sentence on cascade scans.
-_EXPLANATION_MAX = 16384
+EXPLANATION_MAX = 16384
+_EXPLANATION_MAX = EXPLANATION_MAX  # the old name: released curators import it, see moderation._http
 _FIELD_MAX = 200
 
 
@@ -123,7 +124,7 @@ def to_result(payload: object, policy: str = "default") -> GuardResult:
     return GuardResult(
         safe=safe,
         rules=rules,
-        explanation=_clip(payload.get("explanation"), _EXPLANATION_MAX),
+        explanation=_clip(payload.get("explanation"), EXPLANATION_MAX),
         model=_clip(payload.get("model"), _FIELD_MAX),
         policy=policy,
         thinking=_clip(payload.get("thinking"), _FIELD_MAX),

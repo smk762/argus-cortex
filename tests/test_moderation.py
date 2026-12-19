@@ -315,7 +315,7 @@ def test_singguard_config() -> None:
 def test_to_result_keeps_a_long_explanation() -> None:
     writeup = "Cascade: fast flagged this; the slow pass is the verdict.\n\n" + ("A posed adult. " * 400)
     writeup = writeup.strip()
-    assert 4000 < len(writeup) < singguard._EXPLANATION_MAX
+    assert 4000 < len(writeup) < singguard.EXPLANATION_MAX
     result = singguard.to_result(
         {"safe": True, "verdict": "safe", "rule": "Safe", "explanation": writeup, "categories": []}
     )
@@ -323,7 +323,7 @@ def test_to_result_keeps_a_long_explanation() -> None:
 
 
 def test_to_result_clips_explanation_at_max() -> None:
-    exact = "y" * singguard._EXPLANATION_MAX
+    exact = "y" * singguard.EXPLANATION_MAX
     over = exact + "z"
     payload = {"safe": True, "verdict": "safe", "rule": "Safe", "categories": []}
     assert singguard.to_result({**payload, "explanation": exact}).explanation == exact
@@ -714,6 +714,7 @@ def test_the_old_private_module_still_serves_released_curators() -> None:
     from argus_cortex.moderation import _http
 
     assert _http._request_json is transport.request_json
+    assert singguard._EXPLANATION_MAX == singguard.EXPLANATION_MAX
     assert _http._OPENER is transport._OPENER and _http._split_credentials is transport._split_credentials
     for name in ("CheckFailed", "is_number", "multipart_image", "post_json", "service_url", "sibling_url"):
         assert getattr(_http, name) is getattr(transport, name)

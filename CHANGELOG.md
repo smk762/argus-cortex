@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own detector client imports it instead of reaching into `moderation._http` (argus-curator does, in four modules):
   `service_url`, `sibling_url`, `multipart_image`, `post_json`, `get_json`, `request_json`, `is_number`, and
   `unreachable(url, timeout)`, new: why a server can't be used, or `None` when it answers anything below 500.
-  `moderation._http` still re-exports the old names for released curators.
+  `moderation.singguard.EXPLANATION_MAX`, the length a guard's explanation is cut to, is public too. The old private
+  names still work for released curators.
 
 ### Changed
 
