@@ -13,7 +13,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from argus_cortex.fs import extract_tar
+from argus_cortex.fs import _move, extract_tar
 
 KINDS = {"dir": tarfile.DIRTYPE, "symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE}
 
@@ -145,6 +145,37 @@ def test_a_cross_filesystem_move_refuses_a_nonempty_destination_directory(dest: 
     assert (dest / "sub" / "kept.txt").read_text() == "prior"
     assert not (dest / "sub" / "a.txt").exists()
     assert not (dest / "sub" / "sub").exists()
+
+
+def _exdev_rename(monkeypatch) -> None:
+    """Make ``Path.rename`` fail with ``EXDEV``, so ``_move`` takes the copy fallback."""
+
+    def cross_device(self: Path, target):
+        raise OSError(errno.EXDEV, "cross-device")
+
+    monkeypatch.setattr(Path, "rename", cross_device)
+
+
+def test_a_cross_filesystem_move_onto_itself_keeps_the_source(tmp_path: Path, monkeypatch) -> None:
+    """``rename`` onto the same path is a no-op; the fallback must not unlink the only copy."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "a.txt"
+    src.write_text("keep")
+    _move(src, src)
+    assert src.read_text() == "keep"
+
+
+def test_a_cross_filesystem_move_into_its_own_subtree_is_refused(tmp_path: Path, monkeypatch) -> None:
+    """``rename`` refuses a directory moved into itself; the fallback must not recurse and leave debris."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "a"
+    src.mkdir()
+    (src / "f.txt").write_text("x")
+    with pytest.raises(OSError) as caught:
+        _move(src, src / "b")
+    assert caught.value.errno == errno.EINVAL
+    assert (src / "f.txt").read_text() == "x"
+    assert not (src / "b").exists()
 
 
 NAMES = st.lists(st.sampled_from(["a", "b", ".", "..", "", "c.txt"]), min_size=1, max_size=4).map("/".join)

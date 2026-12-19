@@ -273,8 +273,19 @@ def _copy_onto(src: Path, dst: Path) -> None:
     ``shutil.move`` would put *src* inside *dst* when *dst* is an existing directory, so the same
     extract would land at a different path depending on whether the two sides share a filesystem.
     """
+    if os.path.lexists(src) and os.path.lexists(dst):
+        try:
+            if os.path.samefile(src, dst):
+                return  # rename onto itself is a no-op
+        except OSError:
+            pass
+    src_dir = src.is_dir() and not src.is_symlink()
+    if src_dir:
+        src_res = Path(os.path.realpath(src))
+        dst_res = Path(os.path.realpath(dst))
+        if dst_res == src_res or dst_res.is_relative_to(src_res):
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), str(dst))
     if os.path.lexists(dst):
-        src_dir = src.is_dir() and not src.is_symlink()
         dst_dir = dst.is_dir() and not dst.is_symlink()
         if src_dir and dst_dir:
             if any(dst.iterdir()):
