@@ -13,7 +13,7 @@ image_name: argus-cortex
 package_name: argus_cortex
 post_test: ''
 project_name: argus-cortex
-python_min: '3.11'
+python_min: '3.12'
 ruff_pin: 0.15.16
 test_extras: dev
 version_build_arg: false

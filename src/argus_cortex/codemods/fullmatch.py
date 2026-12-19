@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import re
+import re._constants as _c
+import re._parser as _p
 from dataclasses import dataclass, field
 
 import libcst as cst
 import libcst.metadata
-
-try:  # Python 3.11+
-    import re._constants as _c
-    import re._parser as _p
-except ImportError:  # pragma: no cover
-    import sre_constants as _c  # type: ignore[no-redef]
-    import sre_parse as _p  # type: ignore[no-redef]
 
 # The default safe_name pattern, with and without anchors: a check like this guards a path segment.
 _SAFE_NAME = re.compile(r"\^?\[A-Za-z0-9\]\[A-Za-z0-9\._-\]\*\$?|\^?\[A-Za-z0-9\]\[A-Za-z0-9\._-\]\{0,\d+\}\$?")

@@ -29,14 +29,12 @@ import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex import tracing
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from argus_cortex.net import plaintext_credential_host as _plaintext_host
-
-T = TypeVar("T")
 
 
 class BackendError(RuntimeError):
@@ -50,7 +48,7 @@ class BackendKind(StrEnum):
     REMOTE = "remote"
 
 
-def with_retries(
+def with_retries[T](
     fn: Callable[[], T],
     *,
     attempts: int = 3,

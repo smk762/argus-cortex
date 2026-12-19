@@ -14,13 +14,11 @@ store (as the Postgres store first did, duplicating ``backends``' pattern):
 from __future__ import annotations
 
 import importlib
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from types import ModuleType
-
-T = TypeVar("T")
 
 
 class StoreError(RuntimeError):
@@ -67,7 +65,7 @@ def resolve_error_types(specs: Iterable[tuple[str, str | tuple[str, ...]]]) -> t
     return tuple(found)
 
 
-def wrap_errors(op: Callable[[], T], *, errors: tuple[type[BaseException], ...], label: str) -> T:
+def wrap_errors[T](op: Callable[[], T], *, errors: tuple[type[BaseException], ...], label: str) -> T:
     """Run *op*, folding any exception in *errors* into a :class:`StoreError`.
 
     Mirrors ``backends._send``: a bad DSN/URL, unreachable server, constraint

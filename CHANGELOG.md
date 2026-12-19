@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Python 3.12 is the floor** (`requires-python = ">=3.12"`, was `>=3.11`). CI tests 3.12 and 3.13, and the
+  release install check covers both. **Migration:** a virtualenv on 3.11 has to be made again. Ship this as a
+  minor release: a package that caps cortex below the next minor keeps the old floor until it raises its own
+  (argus-cortex#387).
 - `suite_links`: argus-retina and ai-code-auditor name their live demos (retina.dragonhound.dev,
   auditor.dragonhound.dev), and argus-forge names Studio's Forge page (studio.dragonhound.dev/forge/) as its demo.
   No `best` link changes: each of the three still resolves to its docs page.
