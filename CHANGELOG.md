@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`server.HostGuard(app, trusted_hosts=())`** refuses every HTTP request, reads included, whose `Host` is not an
+  IP literal, `localhost`, or a name in *trusted_hosts* (argus-cortex#381). The same list and host parsing as
+  `cross_site_refuse`. Shorthand IPv4 (`127.1`, `0x7f.0.0.1`) counts as an address; trailing DNS dots are
+  stripped. A caller that reaches the service by a DNS name lists that name. **Migration:** adopting it is a
+  breaking change for operators whose clients use a DNS name that is not yet listed.
 - **`fs.extract_tar(tar, dest, drop_escaping_links=False)`** unpacks an archive with nothing landing outside `dest`
   (ai-code-auditor#771, ported from ai-code-auditor). It checks links again after tarfile's `data` filter, which let
   some through on CPython 3.13.5, raises only `tarfile.TarError` for a refused archive, and leaves `dest` as it was.

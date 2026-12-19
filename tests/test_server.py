@@ -15,6 +15,7 @@ from argus_cortex.server import (
     TRUTHY,
     UNSAFE_METHODS,
     BodyCap,
+    HostGuard,
     WriteGuard,
     constant_refuse,
     cross_site_refuse,
@@ -215,7 +216,19 @@ def test_cross_site_refuse_allows_same_host_by_address(host: str) -> None:
 
 @pytest.mark.parametrize(
     "host",
-    ["localhost:8000", "LOCALHOST:8000", "127.0.0.1:8080", "[::1]:8080", "localhost", "127.0.0.1"],
+    [
+        "localhost:8000",
+        "LOCALHOST:8000",
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "localhost",
+        "127.0.0.1",
+        "localhost.",
+        "LOCALHOST.:8000",
+        "127.1",
+        "127.1:8100",
+        "0x7f.0.0.1",
+    ],
 )
 def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) -> None:
     """``_rebind_proof`` must strip the port itself; a raw Host header often includes one."""
@@ -224,7 +237,7 @@ def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) 
     assert _rebind_proof(host) is True
 
 
-@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80"])
+@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80", "attacker.example."])
 def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
     from argus_cortex.server import _rebind_proof
 
@@ -234,6 +247,73 @@ def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
 def test_cross_site_read_is_never_gated() -> None:
     client = TestClient(_app(cross_site_refuse([])))
     assert client.get("/", headers={"Origin": "https://evil.example"}).status_code == 200
+
+
+def _host_app(trusted_hosts: tuple[str, ...] = ()) -> Starlette:
+    routes = [
+        Route("/", _echo, methods=["GET", "POST"]),
+        Route("/stream", _stream, methods=["GET"]),
+    ]
+    app = Starlette(routes=routes)
+    app.add_middleware(HostGuard, trusted_hosts=trusted_hosts)
+    return app
+
+
+def test_host_guard_refuses_a_rebound_read() -> None:
+    """GET is not exempt: a rebound name must not read the service."""
+    client = TestClient(_host_app(), base_url="http://rebind.example")
+    resp = client.get("/")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "untrusted Host"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8100", "localhost:8100", "localhost.", "127.1", "[::1]:8100"])
+def test_host_guard_allows_an_address_or_localhost(host: str) -> None:
+    client = TestClient(_host_app(), base_url=f"http://{host}")
+    assert client.get("/").status_code == 200
+
+
+def test_host_guard_allows_a_listed_dns_name_with_or_without_a_trailing_dot() -> None:
+    client = TestClient(_host_app(("curator.lan",)), base_url="http://curator.lan.")
+    assert client.get("/").status_code == 200
+    listed = TestClient(_host_app(("curator.lan.",)), base_url="http://curator.lan")
+    assert listed.get("/").status_code == 200
+
+
+def test_host_guard_leaves_streaming_reads_intact() -> None:
+    client = TestClient(_host_app(), base_url="http://127.0.0.1")
+    with client.stream("GET", "/stream") as resp:
+        assert resp.status_code == 200
+        assert list(resp.iter_text()) == ["chunk-0\n", "chunk-1\n", "chunk-2\n"]
+
+
+def test_host_guard_refuses_a_missing_host() -> None:
+    seen: list[str] = []
+
+    async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+        seen.append(scope["type"])
+
+    guard = HostGuard(inner)
+    scope = {"type": "http", "method": "GET", "path": "/", "headers": []}
+
+    async def receive():  # noqa: ANN202
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    sent: list[dict] = []
+
+    async def send(message):  # noqa: ANN001,ANN202
+        sent.append(message)
+
+    asyncio.run(guard(scope, receive, send))
+    assert seen == []
+    assert sent[0]["status"] == 403
+
+
+def test_cross_site_allows_same_host_shorthand_and_trailing_dot() -> None:
+    shorthand = TestClient(_app(cross_site_refuse([])), base_url="http://127.1:8100")
+    assert shorthand.post("/", headers={"Origin": "http://127.1:8100"}).status_code == 200
+    dotted = TestClient(_app(cross_site_refuse([])), base_url="http://localhost.:8100")
+    assert dotted.post("/", headers={"Origin": "http://localhost.:8100"}).status_code == 200
 
 
 # ── BodyCap ──────────────────────────────────────────────────────────────────
