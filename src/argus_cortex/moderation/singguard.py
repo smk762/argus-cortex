@@ -40,7 +40,7 @@ import json
 
 from pydantic import BaseModel, Field
 
-from argus_cortex.moderation._http import CheckFailed, ModerationConfigError, post_json, service_url
+from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError, post_json, service_url
 
 THINKING_MODES = ("fast", "fast-slow", "slow", "cascade")
 # Who wrote the text of a text-only check: the person asking, or a model answering.
