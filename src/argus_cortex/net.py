@@ -485,6 +485,9 @@ class _Body:
                     if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
                         if not self._gzip:
                             raise UrlRefused("the response body could not be decoded (data after its end)")
+                        chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
+                        if not chunk:
+                            break
                         self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
                     self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
                     chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail

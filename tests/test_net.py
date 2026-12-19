@@ -667,6 +667,15 @@ def test_every_member_of_a_gzip_body_is_decoded() -> None:
     assert _fetch_encoded("gzip", a, b) == b"one two"
 
 
+def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
+    a, b, pad = gzip.compress(b"one "), gzip.compress(b"two"), bytes(8)
+    assert _fetch_encoded("gzip", a + pad) == b"one "
+    assert _fetch_encoded("gzip", a, pad[:1], pad) == b"one "
+    assert _fetch_encoded("gzip", a + pad, pad + b) == b"one two"
+    with pytest.raises(UrlRefused, match="could not be decoded"):
+        _fetch_encoded("gzip", a + pad + b"junk")
+
+
 @pytest.mark.parametrize(
     ("encoding", "raw"),
     [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
