@@ -176,7 +176,7 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         port = parts.port  # raises on a non-numeric or out-of-range port
     except ValueError:
         raise BackendError("a base_url has a port that is not a number in 0-65535") from None
-    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port if port is not None else _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:

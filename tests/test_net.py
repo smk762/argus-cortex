@@ -654,3 +654,23 @@ def test_pinned_percent_encodes_an_ipv6_zone_id() -> None:
     pinned = checked.pinned("fe80::1%eth0")
     assert pinned == "http://[fe80::1%25eth0]:80/x"
     assert "%eth0" not in pinned
+
+
+def _fetch_encoded(encoding: str, *chunks: bytes) -> bytes:
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": encoding}, content=iter(chunks))})
+    return fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport).body
+
+
+def test_every_member_of_a_gzip_body_is_decoded() -> None:
+    a, b = gzip.compress(b"one "), gzip.compress(b"two")
+    assert _fetch_encoded("gzip", a + b) == b"one two"
+    assert _fetch_encoded("gzip", a, b) == b"one two"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "raw"),
+    [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
+)
+def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
+    with pytest.raises(UrlRefused, match="could not be decoded"):
+        _fetch_encoded(encoding, raw)

@@ -161,7 +161,10 @@ def _defined(tree: ast.Module) -> set[str]:
                     bound = p.rest if isinstance(p, ast.MatchMapping) else getattr(p, "name", None)
                     if bound:
                         names.add(bound)
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for header in _header(node):
+                names |= _walrus_targets(header)
+        else:
             for child in ast.iter_child_nodes(node):
                 # A handler's or case's body is reached through _module_level; only its own expression is scanned.
                 if isinstance(child, ast.ExceptHandler):
@@ -171,6 +174,17 @@ def _defined(tree: ast.Module) -> set[str]:
                 if child is not None and not isinstance(child, ast.stmt):
                     names |= _walrus_targets(child)
     return names
+
+
+def _header(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> list[ast.AST]:
+    """The expressions of a def's or class's header, which run in the enclosing scope. Not its body."""
+    if isinstance(node, ast.ClassDef):
+        return [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
+    a = node.args
+    args = [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]
+    notes = [arg.annotation for arg in args if arg is not None]
+    found = [*node.decorator_list, *a.defaults, *a.kw_defaults, *notes, node.returns]
+    return [e for e in found if e is not None]
 
 
 def _walrus_targets(node: ast.AST) -> set[str]:
@@ -295,3 +309,13 @@ def test_a_walrus_in_a_lambda_default_binds_in_the_enclosing_scope() -> None:
 def test_a_type_alias_statement_counts_as_defined() -> None:
     names = _defined(ast.parse("type Alias = int\nif True:\n    type Nested[T] = list[T]\n"))
     assert {"Alias", "Nested"} <= names and "T" not in names
+
+
+def test_a_walrus_in_a_def_or_class_header_counts_as_defined() -> None:
+    src = (
+        "@(deco := print)\ndef f(a=(default := 1), *, k: (note := int) = (kw := 2)) -> (ret := int): (body := 1)\n"
+        "class C((base := object), metaclass=(meta := type)): (inner := 1)\n"
+    )
+    names = _defined(ast.parse(src))
+    assert {"f", "C", "deco", "default", "note", "kw", "ret", "base", "meta"} <= names
+    assert not {"body", "inner"} & names

@@ -26,7 +26,7 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         port = parts.port
     except ValueError:  # a port that is not a number: no origin a request was sent to
         return scheme, "", None
-    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port if port is not None else _DEFAULT_PORTS.get(scheme)
 
 
 class _OriginBoundRedirects(urllib.request.HTTPRedirectHandler):

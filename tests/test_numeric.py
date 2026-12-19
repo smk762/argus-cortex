@@ -33,6 +33,7 @@ def test_always_in_range(x: float) -> None:
 
 def test_exported_at_the_top_level() -> None:
     assert "clamp01" in argus_cortex.__all__
+    assert argus_cortex.clamp01 is clamp01
 
 
 def test_the_unreleased_clamp01_note_matches_the_default() -> None:
