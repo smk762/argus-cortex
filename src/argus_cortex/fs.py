@@ -26,10 +26,12 @@ import contextlib
 import errno
 import os
 import re
+import secrets
 import shutil
 import stat
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
@@ -196,6 +198,9 @@ def _member_filter(drop_escaping_links: bool):
             # target from inside "a/": "a/" -> ".." passed the data filter and linked out of dest.
             member = member.replace(name=member.name.rstrip("/"), deep=False)
         try:
+            if (member.issym() or member.islnk()) and os.path.normpath(member.name) == ".":
+                # A link in place of the root itself: 3.12.13 and 3.13.5 let "." -> "." through, 3.14 refuses it.
+                raise tarfile.OutsideDestinationError(member, path)
             return tarfile.data_filter(member, path)
         except tarfile.FilterError:
             if drop_escaping_links and (member.issym() or member.islnk()):
@@ -203,6 +208,17 @@ def _member_filter(drop_escaping_links: bool):
             raise
 
     return keep
+
+
+# What a malformed archive raises besides TarError: a NUL in a pax name (ValueError), a compressed stream that is cut
+# short or corrupt.
+_MALFORMED: tuple[type[Exception], ...] = (ValueError, EOFError, zlib.error)
+with contextlib.suppress(ImportError):  # a CPython built without liblzma
+    from lzma import LZMAError
+
+    _MALFORMED += (LZMAError,)
+# An OSError that only the archive's own members can cause in a fresh, empty tree. gzip and bz2 give theirs no errno.
+_MEMBER_ERRNOS = frozenset({None, errno.EEXIST, errno.ENOTDIR, errno.EISDIR, errno.ENAMETOOLONG, errno.ELOOP})
 
 
 def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_escaping_links: bool = False) -> list[str]:
@@ -215,7 +231,11 @@ def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_esca
 
     tarfile's ``data`` filter does most of this, but is only as good as the interpreter's: CPython 3.13.5 let a
     hard link to an escaping symlink through as a copy of that symlink, and a malformed link raises ``KeyError``
-    or ``RecursionError``. So every link is checked again after unpacking, and those two become ``ExtractError``.
+    or ``RecursionError``. So every link is checked again after unpacking, and those two become ``ExtractError``, as do
+    a corrupt stream, a name the filesystem can't hold and members that clash with each other.
+
+    A member that can't replace what *dest* already holds (a directory onto a non-empty one, or onto a file) raises
+    ``OSError`` before anything is moved in: trees are not merged.
 
     Not covered: the unpacked size. Cap it from the members' declared sizes first when the archive is a client's.
     """
@@ -232,13 +252,20 @@ def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_esca
         return kept
 
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
-        stage = Path(tmp) / "stage"
+        # A name the archive can't know: a link to "../<stage>/x" would pass every check here, then lead out of dest.
+        stage = Path(tmp) / f"stage-{secrets.token_hex(16)}"
         try:
             tar.extractall(stage, filter=keep)
         except KeyError as exc:
             raise tarfile.ExtractError(f"a link to a member the archive doesn't hold: {exc}") from exc
         except RecursionError as exc:
             raise tarfile.ExtractError("a link that leads back to itself") from exc
+        except _MALFORMED as exc:
+            raise tarfile.ExtractError(f"the archive is malformed: {exc}") from exc
+        except OSError as exc:  # a full disk or a denied write is not the archive's doing, so it stays an OSError
+            if exc.errno not in _MEMBER_ERRNOS:
+                raise
+            raise tarfile.ExtractError(f"a member that can't be unpacked: {exc.strerror or exc}") from exc
         escaped = _remove_escaping_links(stage)
         if escaped and not drop_escaping_links:
             raise tarfile.ExtractError(f"links that lead out of the tree: {', '.join(escaped[:5])}")
@@ -253,8 +280,28 @@ def _commit_extracted(stage: Path, dest: Path) -> None:
     elif not dest.exists():
         _move(stage, dest)
     else:
-        for child in list(stage.iterdir()):
+        children = list(stage.iterdir())
+        for child in children:  # all of them before the first move, so a clash leaves dest as it was
+            _refuse_clash(child, dest / child.name)
+        for child in children:
             _move(child, dest / child.name)
+
+
+def _refuse_clash(src: Path, dst: Path) -> None:
+    """Raise the ``OSError`` that renaming *src* onto *dst* would, without moving anything."""
+    if not os.path.lexists(dst):
+        return
+    src_dir = src.is_dir() and not src.is_symlink()
+    dst_dir = dst.is_dir() and not dst.is_symlink()
+    if src_dir and not dst_dir:
+        code = errno.ENOTDIR
+    elif dst_dir and not src_dir:
+        code = errno.EISDIR
+    elif src_dir and any(dst.iterdir()):
+        code = errno.ENOTEMPTY
+    else:
+        return
+    raise OSError(code, os.strerror(code), str(dst))
 
 
 def _move(src: Path, dst: Path) -> None:
@@ -344,7 +391,10 @@ def fsync_dir(directory: Path | str) -> None:
     directory (``EINVAL``, ``ENOTSUP``, ``EOPNOTSUPP``, ``ENOSYS``), this is a silent no-op: the
     rename has already happened, and raising would not undo it. Any other ``OSError`` (``EIO``,
     ``EACCES``, a missing directory) is raised, so a durability failure is not reported as success.
+    Windows cannot open a directory at all (``EACCES``), so there it is always a no-op.
     """
+    if os.name == "nt":
+        return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(directory, flags)

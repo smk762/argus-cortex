@@ -141,6 +141,7 @@ class BodyCap:
     so the ASGI server drops the connection instead of sending a second status line.
 
     Pass a default *max_bytes* (int or 0-arg callable), *path_caps* (exact path -> int or callable), or both.
+    A path is matched as sent, then without the app's ``root_path`` (a mount, or a proxy prefix).
     Paths matching neither pass through untouched. *methods* defaults to :data:`UNSAFE_METHODS`. *error_key* sets
     the JSON error field (``"detail"`` by default; pass ``"error"`` for services whose clients read ``{"error": ...}``).
 
@@ -173,7 +174,10 @@ class BodyCap:
         self._what = what
 
     def _cap_for(self, scope: Scope) -> int | None:
-        spec = self._path_caps.get(scope.get("path", ""), self._default_cap)
+        path = scope.get("path", "")
+        # Under a mount, or uvicorn's --root-path, the path carries that prefix and the app's own routes don't name it.
+        route = path.removeprefix(scope.get("root_path", "").rstrip("/"))
+        spec = self._path_caps.get(path, self._path_caps.get(route, self._default_cap))
         if spec is None:
             return None
         cap = spec() if callable(spec) else spec
@@ -361,9 +365,14 @@ def _rebind_proof(host: str) -> bool:
     name. The hostname is compared case-insensitively after stripping the port
     and trailing DNS dots.
     """
-    # Prefer a port-stripped hostname; fall back to the stripped input so a bare
-    # IPv6 literal (``::1``, which urlsplit rejects without brackets) still works
-    # when a caller already stripped the port.
+    # A bare address is checked before a port is looked for, so an IPv6 literal whose
+    # brackets a caller already stripped (``HostGuard`` does) still counts as one.
+    try:
+        ipaddress.ip_address(host.strip())  # first: _host_name reads a bare "fd12::1" as host "fd12", port ":1"
+    except ValueError:
+        pass
+    else:
+        return True
     name = _host_name(host) or host.strip().lower().rstrip(".")
     if name == "localhost":
         return True

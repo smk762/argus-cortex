@@ -285,10 +285,13 @@ def default_lock_path() -> str:
     return os.path.join(_private_tempdir(), LOCK_NAME)
 
 
+def _private_tempdir_path() -> str:
+    return os.path.join(tempfile.gettempdir(), f"argus-gpu-{os.getuid()}")
+
+
 def _private_tempdir() -> str:
     """The per-uid directory for the temp fallback lock: created 0700, and refused unless this uid owns it."""
-    uid = os.getuid()
-    directory = os.path.join(tempfile.gettempdir(), f"argus-gpu-{uid}")
+    directory = _private_tempdir_path()
     with contextlib.suppress(FileExistsError):
         os.mkdir(directory, 0o700)
     st = os.stat(directory, follow_symlinks=False)
@@ -429,6 +432,8 @@ class LeaseCoordinator:
         deadline = time.monotonic() + self.timeout_s
         directory = os.path.dirname(self.lock_path)
         if directory:
+            if directory == _private_tempdir_path():
+                _private_tempdir()  # a temp cleaner may have removed it: makedirs would leave it 0755, refused next time
             os.makedirs(directory, exist_ok=True)
             self._refuse_if_open(directory)
         # Several UIDs can write the lock directory, so never follow a symlink

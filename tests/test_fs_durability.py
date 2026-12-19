@@ -63,6 +63,20 @@ def test_fsync_dir_is_a_no_op_when_directory_fsync_is_unsupported(
     fsync_dir(tmp_path)  # a platform that cannot open a directory does not raise
 
 
+def test_fsync_dir_is_a_no_op_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows answers EACCES to opening any directory, which elsewhere is a real failure."""
+    import argus_cortex.fs as fs_mod
+
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(fs_mod.os, "open", refuse)
+    with pytest.raises(PermissionError):
+        fsync_dir(str(tmp_path))
+    monkeypatch.setattr(fs_mod.os, "name", "nt")
+    fsync_dir(str(tmp_path))
+
+
 def test_fsync_dir_raises_when_the_path_is_not_a_directory(tmp_path: Path) -> None:
     file_path = tmp_path / "not-a-directory"
     file_path.write_bytes(b"x")

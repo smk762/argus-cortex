@@ -112,6 +112,21 @@ def test_the_temp_fallback_lock_is_in_a_private_directory(tmp_path: Path, monkey
     assert stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
 
 
+def test_a_fallback_lock_directory_a_temp_cleaner_removed_is_made_private_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recreated with the umask's 0755, it would be refused by every process that starts afterwards."""
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(gpu, "LOCK_DIR", str(tmp_path / "missing"))
+    monkeypatch.setattr(gpu.tempfile, "tempdir", str(tmp_path))
+    coordinator = gpu.LeaseCoordinator(timeout_s=1, probe=lambda device: None)
+    directory = Path(coordinator.lock_path).parent
+    directory.rmdir()
+    with coordinator.lease(caller="a", min_vram_mb=0):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert gpu.default_lock_path() == coordinator.lock_path
+
+
 def test_a_fallback_lock_directory_others_can_write_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pre-existing fallback directory that is not private to this uid could hold or replace the lock: refuse it."""
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)

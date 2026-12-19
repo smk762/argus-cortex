@@ -465,6 +465,22 @@ def test_a_dripping_response_hits_the_deadline(monkeypatch) -> None:
     assert drip.taken == 5
 
 
+def test_a_response_cut_short_of_its_declared_length_is_not_returned_as_whole() -> None:
+    from http.client import HTTPResponse, IncompleteRead
+
+    def answer(raw: bytes, method: str) -> HTTPResponse:
+        resp = HTTPResponse(mock.Mock(makefile=lambda *_a, **_k: io.BytesIO(raw)), method=method)
+        resp.begin()
+        return resp
+
+    raw = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort"
+    with pytest.raises(IncompleteRead) as caught:
+        read_response(answer(raw, "GET"), 100)
+    assert (caught.value.partial, caught.value.expected) == (b"short", 4)
+    assert read_response(answer(raw + b"-all", "GET"), 100) == b"short-all"
+    assert read_response(answer(raw, "HEAD"), 100) == b""  # a HEAD declares a length and sends nothing
+
+
 def test_a_real_urlopen_answer_is_read() -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from threading import Thread

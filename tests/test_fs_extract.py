@@ -60,9 +60,12 @@ REFUSED = [
     ("symlink", "up", "../../etc/passwd"),
     ("symlink", "abs", "/etc/passwd"),
     ("symlink", "a/", ".."),
+    ("symlink", "back", "../stage/x"),  # out and back in by the temporary tree's old fixed name
     ("hardlink", "gone", "no-such-member"),
     ("hardlink", ".", "."),
     ("fifo", "pipe", ""),
+    ("file", "planted.txt/under", ""),  # a member under another that is a file
+    ("file", "n" * 300, ""),
 ]
 
 
@@ -73,6 +76,41 @@ def test_what_leaves_the_root_is_refused_and_dest_is_unchanged(tmp_path: Path, d
             extract_tar(tar, target)
     assert [p.name for p in dest.iterdir()] == ["kept.txt"] and not (tmp_path / "missing").exists()
     assert [p.name for p in tmp_path.iterdir()] == ["out"]  # no evil file, and no temporary tree left behind
+
+
+def _pax_nul() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        info = tarfile.TarInfo("a")
+        info.pax_headers = {"path": "a\0b"}
+        tar.addfile(info)
+    return buf.getvalue()
+
+
+def _cut_gzip() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("a")
+        info.size = 200_000
+        tar.addfile(info, io.BytesIO(os.urandom(info.size)))
+    return buf.getvalue()[:100_000]
+
+
+@pytest.mark.parametrize("raw", [_pax_nul(), _cut_gzip()], ids=["nul in a pax name", "cut gzip"])
+def test_a_malformed_archive_is_a_tar_error(dest: Path, raw: bytes) -> None:
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar, pytest.raises(tarfile.TarError):
+        extract_tar(tar, dest)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"]
+
+
+def test_a_full_disk_is_not_blamed_on_the_archive(dest: Path, monkeypatch) -> None:
+    def full(self, *args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(tarfile.TarFile, "makefile", full)
+    with archive(("file", "a", "")) as tar, pytest.raises(OSError) as caught:
+        extract_tar(tar, dest)
+    assert caught.value.errno == errno.ENOSPC
 
 
 def test_escaping_links_can_be_left_out_but_escaping_files_never(dest: Path) -> None:
@@ -101,7 +139,7 @@ def _cross_device(monkeypatch) -> None:
     real_os = os.rename
 
     def from_stage(path: object) -> bool:
-        return "stage" in Path(path).parts
+        return any(part.startswith("stage-") for part in Path(path).parts)
 
     def cross_device_path(self: Path, target):
         if from_stage(self):
@@ -145,6 +183,21 @@ def test_a_cross_filesystem_move_refuses_a_nonempty_destination_directory(dest: 
     assert (dest / "sub" / "kept.txt").read_text() == "prior"
     assert not (dest / "sub" / "a.txt").exists()
     assert not (dest / "sub" / "sub").exists()
+
+
+@pytest.mark.parametrize(("kind", "code"), [("file", errno.ENOTDIR), ("dir", errno.ENOTEMPTY)])
+def test_a_clash_with_what_dest_holds_moves_nothing_in(dest: Path, kind: str, code: int) -> None:
+    clash = dest / "m"
+    if kind == "dir":
+        clash.mkdir()
+        (clash / "old").write_text("prior")
+    else:
+        clash.write_text("prior")
+    before = sorted(p.relative_to(dest) for p in dest.rglob("*"))
+    with archive(("file", "a", ""), ("file", "m/n", ""), ("file", "z", "")) as tar, pytest.raises(OSError) as caught:
+        extract_tar(tar, dest)
+    assert caught.value.errno == code
+    assert sorted(p.relative_to(dest) for p in dest.rglob("*")) == before
 
 
 def _exdev_rename(monkeypatch) -> None:
