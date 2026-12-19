@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caller. The lock page says a crash can leave that record stale.
 - Peer and suite-file "say once" warnings take the module lock, so two threads do not both log the same
   first warning.
-- `net.fetch` and `open_response_stream` decode every member of a multi-member gzip body, where they used to
+- `net.fetch` and `net.afetch` decode every member of a multi-member gzip body, where they used to
   return the first one as the whole. Other data after the end of a compressed body is now refused; the zero
   padding that may follow a gzip member is still skipped.
 - A redirect to port `0` no longer counts as the same origin as the scheme's default port in `backends` and
