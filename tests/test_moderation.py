@@ -976,7 +976,6 @@ def test_a_redirect_from_https_down_to_http_is_refused() -> None:
     import urllib.error  # noqa: PLC0415
     import urllib.request  # noqa: PLC0415
 
-
     handler = transport._OriginBoundRedirects()
     req = urllib.request.Request("https://guard.test/infer", headers={"Authorization": "Basic x"})
     with pytest.raises(urllib.error.HTTPError, match="https to http"):
