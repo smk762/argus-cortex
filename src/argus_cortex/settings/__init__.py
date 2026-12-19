@@ -178,10 +178,18 @@ def suite_file_candidates() -> tuple[Path, ...]:
 
 
 def suite_file() -> Path | None:
-    """The suite file that would be read: the first candidate that exists, or ``None``."""
+    """The suite file that would be read: the first candidate that exists, or ``None``.
+
+    One that cannot be checked (a directory this user may not enter) is returned too, as :func:`suite_settings` stops
+    there rather than read a later candidate. Reading it then raises the ``OSError``."""
     for path in suite_file_candidates():
-        if path.exists():
-            return path
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        return path
     return None
 
 
@@ -317,7 +325,7 @@ def suite_settings() -> Mapping[str, str]:
     for path in suite_file_candidates():
         try:
             st = os.stat(path)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):  # the latter: a service account's HOME=/dev/null
             if explicit:
                 _warn_once(path, f"named by {ENV_FILE_VAR} but does not exist")
             continue

@@ -178,7 +178,8 @@ def _gpu_lock_steps() -> str:
 
 def _container() -> int:
     candidates = [c for c in suite_file_candidates() if str(c) != SYSTEM_SUITE_FILE]
-    mine = candidates[0] if candidates else Path("~/.config/argus/suite.env").expanduser()
+    # os.path's expanduser leaves "~" when there is no home; Path's raises
+    mine = candidates[0] if candidates else Path(os.path.expanduser("~/.config/argus/suite.env"))
     print(
         CONTAINER_STEPS.format(
             system=SYSTEM_SUITE_FILE,

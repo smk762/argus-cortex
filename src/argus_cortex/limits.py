@@ -36,14 +36,15 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import io
-import lzma
 import os
 import stat
 import tarfile
 import time
 import zipfile
 import zlib
+from http.client import IncompleteRead
 from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -133,7 +134,8 @@ def read_response(
 ) -> bytes:
     """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
     :class:`TooLarge`. With *deadline*, ``TimeoutError`` once that many seconds pass with the body unfinished; a
-    read already waiting can still take up to the socket's own timeout.
+    read already waiting can still take up to the socket's own timeout. A connection dropped before the declared
+    length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
 
     A declared ``Content-Length`` over the cap is refused before reading; a malformed one is :class:`BadInput`."""
     headers = getattr(resp, "headers", None)
@@ -148,11 +150,30 @@ def read_response(
         # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
         part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
         if not part:
+            # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
+            owed = getattr(resp, "length", None)
+            if isinstance(owed, int) and owed > 0:
+                raise IncompleteRead(bytes(body), owed)
             return bytes(body)
         body += part
         if len(body) > max_bytes:
             raise TooLarge(what, max_bytes)
 
+
+# What reading a corrupt or unsupported member raises.
+_ARCHIVE_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    zlib.error,
+    OSError,
+    EOFError,
+    RuntimeError,
+    ValueError,
+)
+with contextlib.suppress(ImportError):  # a CPython built without liblzma: tarfile and zipfile import without it too
+    from lzma import LZMAError
+
+    _ARCHIVE_ERRORS += (LZMAError,)
 
 _ZIP_BOUNDED_METHODS: tuple[int, ...] = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
@@ -249,7 +270,7 @@ def read_member(
                         raise BadInput(f"{label} unpacks to more than its declared size ({info.file_size} bytes)")
         except (TooLarge, BadInput):
             raise
-        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, OSError, EOFError, RuntimeError, ValueError) as exc:
+        except _ARCHIVE_ERRORS as exc:
             raise BadInput(f"cannot read {label} from archive: {exc}") from exc
     if isinstance(archive, tarfile.TarFile):
         try:
@@ -276,7 +297,7 @@ def read_member(
                 return _read_stream_capped(fh, max_bytes, what=label, chunk=chunk)
         except (TooLarge, BadInput, TypeError):
             raise
-        except (tarfile.TarError, zlib.error, lzma.LZMAError, OSError, EOFError, ValueError) as exc:
+        except _ARCHIVE_ERRORS as exc:
             raise BadInput(f"cannot read {what or member!s} from archive: {exc}") from exc
     raise TypeError("archive must be a ZipFile or TarFile")
 

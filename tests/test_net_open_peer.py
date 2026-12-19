@@ -110,6 +110,23 @@ def test_same_origin_is_followed_only_on_that_origin(peer: Server, other: Server
     assert other.seen == []
 
 
+def test_a_followed_redirects_body_is_never_read() -> None:
+    """urllib drains it with an uncapped read() before the next hop, past any cap the caller puts on the answer."""
+    from argus_cortex.net import _PeerRedirects
+
+    class Body:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    body = Body()
+    req = urllib.request.Request("http://peer.example/a")
+    handler = _PeerRedirects([SAME_ORIGIN])
+    assert handler.redirect_request(req, body, 302, "Found", {}, "http://peer.example/b") is not None
+    assert body.closed
+
+
 def test_a_named_origin_is_followed_without_the_callers_headers(peer: Server, other: Server) -> None:
     peer.redirects = {"/away": (302, f"{other.url}/x")}
     req = urllib.request.Request(f"{peer.url}/away", headers=KEYS)

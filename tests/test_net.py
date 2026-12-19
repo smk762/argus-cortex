@@ -645,15 +645,16 @@ def test_an_explicit_port_zero_is_not_the_default_port() -> None:
     assert checked.port == 0
 
 
-def test_pinned_percent_encodes_an_ipv6_zone_id() -> None:
+def test_pinned_keeps_an_ipv6_zone_id_as_the_socket_needs_it() -> None:
+    """httpx hands the literal to the resolver unchanged: ``%25eth0`` would be an interface named ``25eth0``."""
     checked = check_url(
         "http://link.lan/x",
         resolve=dns({"link.lan": ["fe80::1%eth0"]}),
         allow_hosts=["link.lan"],
     )
     pinned = checked.pinned("fe80::1%eth0")
-    assert pinned == "http://[fe80::1%25eth0]:80/x"
-    assert "%eth0" not in pinned
+    assert pinned == "http://[fe80::1%eth0]:80/x"
+    assert httpx.URL(pinned).host == "fe80::1%eth0"
 
 
 def _fetch_encoded(encoding: str, *chunks: bytes) -> bytes:

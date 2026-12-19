@@ -114,9 +114,9 @@ class CheckedUrl:
 
     def pinned(self, ip: str) -> str:
         parts = urlsplit(self.url)
-        # A zone id from getaddrinfo (`fe80::1%eth0`) is not a URL character: `%` must be `%25`.
-        pinned_ip = ip.replace("%", "%25") if "%" in ip else ip
-        literal = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+        # A zone id (`fe80::1%eth0`) stays as getaddrinfo gave it: httpx connects to the literal without
+        # unquoting it, so RFC 6874's `%25eth0` would name an interface that doesn't exist.
+        literal = f"[{ip}]" if ":" in ip else ip
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         return f"{self.scheme}://{literal}:{self.port}{path}"
 
@@ -393,6 +393,7 @@ class _PeerRedirects(urllib.request.HTTPRedirectHandler):
             new.method = req.get_method()  # urllib turns a HEAD into a GET
             if _parse(newurl) != sent:  # any header may be a credential (X-API-Key), so only harmless ones go on
                 new.headers = {k: v for k, v in new.headers.items() if k in _KEPT_OFF_ORIGIN}
+            fp.close()  # urllib reads the redirect's whole body, uncapped, before it follows; a closed one reads as b""
         return new
 
 

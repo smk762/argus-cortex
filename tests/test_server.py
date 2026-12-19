@@ -267,7 +267,9 @@ def test_host_guard_refuses_a_rebound_read() -> None:
     assert resp.json()["detail"] == "untrusted Host"
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1:8100", "localhost:8100", "localhost.", "127.1", "[::1]:8100"])
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1:8100", "localhost:8100", "localhost.", "127.1", "[::1]:8100", "[fd12::1]:8100", "[fe80::1]"]
+)
 def test_host_guard_allows_an_address_or_localhost(host: str) -> None:
     client = TestClient(_host_app(), base_url=f"http://{host}")
     assert client.get("/").status_code == 200
@@ -343,6 +345,18 @@ def test_body_cap_enforces_default_and_path_caps_and_skips_reads() -> None:
     assert "larger than 5 bytes" in over.json()["error"]
     assert client.post("/other", content=b"0123456789").text == "10"
     assert client.post("/other", content=b"0123456789!").status_code == 413
+
+
+def test_body_cap_path_caps_hold_under_a_mount_or_root_path() -> None:
+    from starlette.routing import Mount
+
+    capped = _body_cap_app(path_caps={"/upload": 5})
+    mounted = TestClient(Starlette(routes=[Mount("/sub", capped)]))
+    assert mounted.post("/sub/upload", content=b"12345").text == "5"
+    assert mounted.post("/sub/upload", content=b"123456").status_code == 413
+    assert mounted.post("/sub/other", content=b"123456").text == "6"
+    proxied = TestClient(capped, root_path="/api")
+    assert proxied.post("/api/upload", content=b"123456").status_code == 413
 
 
 def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> None:

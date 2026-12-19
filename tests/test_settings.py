@@ -228,7 +228,23 @@ def test_a_stat_error_does_not_read_a_later_suite_file(tmp_path: Path, monkeypat
     monkeypatch.setattr(settings.os, "stat", stat)
     monkeypatch.setattr(settings, "_cache", None)
     assert settings.suite_settings() == {}
+    assert settings.suite_file() == blocked  # what the diagnostics name is what was tried
     assert settings.read_suite_file(later) == {"ARGUS_FROM_SYSTEM": "1"}
+
+
+def test_a_home_that_is_not_a_directory_does_not_hide_the_next_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A service account's ``HOME=/dev/null``: nothing can exist under it, so the system file is still read."""
+    not_a_dir = tmp_path / "null"
+    not_a_dir.write_text("", encoding="utf-8")
+    system = tmp_path / "system.env"
+    system.write_text("ARGUS_FROM_SYSTEM=1\n", encoding="utf-8")
+    system.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    monkeypatch.setattr(settings, "suite_file_candidates", lambda: (not_a_dir / "argus" / "suite.env", system))
+    monkeypatch.setattr(settings, "_cache", None)
+    assert settings.suite_settings() == {"ARGUS_FROM_SYSTEM": "1"}
 
 
 def test_suite_settings_never_raises_on_an_unexpected_read_failure(
@@ -395,6 +411,16 @@ def test_as_checks_the_system_or_named_path_not_a_lone_host_user_candidate(
     out = capsys.readouterr().out
     assert f"no {system}" in out
     assert "would read" not in out
+
+
+@posix_only
+def test_container_steps_print_for_a_user_with_no_home(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")  # no candidates, so the default path is shown
+    monkeypatch.setattr(os.path, "expanduser", lambda path: path)  # what it answers when no home is known
+    assert main(["--container"]) == 0
+    assert "~/.config/argus/suite.env" in capsys.readouterr().out
 
 
 @posix_only

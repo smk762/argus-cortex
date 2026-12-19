@@ -9,14 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.23.0] - 2026-12-20
 
-**Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in.
+**Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now
+refuse or raise where they did not (under Changed): the GPU lock file, its temp-directory default, `gpu.Footprint`,
+and `fs.fsync_dir` with `fs.write_atomic`.
 
 ### Added
 
 - **`server.BodyCap(app, max_bytes=None, path_caps=, methods=, error_key=, what=)`** caps the size of a request body
   without buffering it (ai-code-auditor#771). A declared `Content-Length` over the cap is a `413` before anything is
   read, a malformed or conflicting one is a `400`, and a chunked body is counted as it arrives. `path_caps` sets a
-  cap per exact path. A handler that catches `ValueError` around its body read must re-raise `limits.TooLarge`.
+  cap per exact path, matched with or without the app's `root_path`. A handler that catches `ValueError` around its
+  body read must re-raise `limits.TooLarge`.
 - **`limits.read_file_capped(source, max_bytes)`** reads a local file or binary stream up to a cap, and
   **`limits.read_member(archive, member, max_bytes, strict_size=False)`** does the same for one member of a zip or
   tar, counting the bytes it really unpacks to (ai-code-auditor#771). Over the cap is `TooLarge`; a missing,
@@ -59,8 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multi-page TIFF are still refused. A palette-and-alpha image (mode PA) is converted to RGBA before the
   PNG encode, so a large one can be shrunk instead of being rejected.
 - A suite settings file that exists but cannot be checked (a permission error, say) now means no settings, with a
-  warning. The next candidate file used to be read in its place. A same-size rewrite that puts the modified time back
-  is now noticed.
+  warning. The next candidate file used to be read in its place. `settings.suite_file()` and
+  `python -m argus_cortex.settings` name that file too. A same-size rewrite that puts the modified time back is now
+  noticed.
 - `hashing.sha256_cached` returns the digest, uncached, when the file is removed just after it was read, instead of
   raising.
 - `gpu.describe_holder` skips a timestamp it cannot turn into a duration. A huge integer in the lock-file
@@ -69,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and each matched output index is distinct and in range.
 - `tracing.setup` returns `False` and starts nothing when a real tracer provider is already set.
 - `net.plaintext_credential_host` and URL checks keep an explicit port `0` instead of treating it as the
-  scheme default. `CheckedUrl.pinned` percent-encodes an IPv6 zone id (`%` becomes `%25`).
+  scheme default.
 - A GPU holder record stays within the bytes a waiter reads after JSON escaping, including a non-ASCII
   caller. The lock page says a crash can leave that record stale.
 - Peer and suite-file "say once" warnings take the module lock, so two threads do not both log the same
@@ -88,6 +92,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release install check covers both. **Migration:** a virtualenv on 3.11 has to be made again. Ship this as a
   minor release: a package that caps cortex below the next minor keeps the old floor until it raises its own
   (argus-cortex#387).
+- **`fs.fsync_dir`, and so `fs.write_atomic`, raises a real directory fsync failure** (`EIO`, `EACCES`, a missing
+  directory) instead of ignoring it. Only "this platform or filesystem can't" is still a no-op. When `write_atomic`
+  raises for this, the file has already been replaced; pass `dir_fsync=False` for a directory the process can write
+  but not read.
+- **The GPU lease refuses a lock file other users can open** (any other-access mode bit left after its own `chmod`)
+  with a `RuntimeError`. **Migration:** delete a `0666` lock file that an older cortex made under another user.
+- **The temp-directory GPU lock moved** from `<tempdir>/argus-gpu-<uid>.lock` to
+  `<tempdir>/argus-gpu-<uid>/argus-gpu.lock`, in a `0700` directory. A default outside `/run/argus-gpu` is logged once.
+  **Migration:** a host that relies on this fallback upgrades its GPU services together, since the old and new paths
+  don't exclude each other.
+- **`gpu.Footprint` refuses a `model_mb` larger than its `vram_mb`** with a `ValueError`.
 - `suite_links`: argus-retina and ai-code-auditor name their live demos (retina.dragonhound.dev,
   auditor.dragonhound.dev), and argus-forge names Studio's Forge page (studio.dragonhound.dev/forge/) as its demo.
   No `best` link changes: each of the three still resolves to its docs page.
