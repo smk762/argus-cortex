@@ -10,8 +10,8 @@ install:  ## Create venv and install with test extras
 	$(UV) pip install -e ".[dev]"
 
 lint:  ## Ruff check + format check
-	$(UV)x ruff@0.15.16 check src/ tests/
-	$(UV)x ruff@0.15.16 format --check src/ tests/
+	$(UV)x ruff@0.15.16 check src/ tests/ consumers/
+	$(UV)x ruff@0.15.16 format --check src/ tests/ consumers/
 
 imports:  ## Import contracts (.importlinter)
 	PYTHONPATH=src $(UV)x --from 'import-linter==2.17' lint-imports --no-cache

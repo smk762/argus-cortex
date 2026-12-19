@@ -134,10 +134,10 @@ The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, w
   needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
 
-Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
+`argus-<repo>-<topic>` directories are worktrees of `<repo>`.
 
-These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
-dependency: no code, test, build or CI step reads another repo's checkout. `@` imports exempt `sibling-checkout-read`.
+These paths are for reading a sibling's docs and for working in it. They are never a dependency: no code, test, build or
+CI step reads another repo's checkout, except cortex's consumer check (ADR-0017). `@` imports exempt `sibling-checkout-read`.
 
 ## The import block (every repo's CLAUDE.md)
 

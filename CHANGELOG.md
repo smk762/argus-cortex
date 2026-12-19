@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Consumer check** (CI only, nothing in the package changes): a PR that changes cortex runs every consumer's own
+  tests on cortex before and after it, and fails on what it newly breaks
+  ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)).
+
 ## [0.23.0] - 2026-12-20
 
 **Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now
