@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`argus_cortex.moderation.transport`** is the HTTP path the moderation clients share, now public so a service with
+  its own detector client imports it instead of reaching into `moderation._http` (argus-curator does, in four modules):
+  `service_url`, `sibling_url`, `multipart_image`, `post_json`, `get_json`, `request_json`, `is_number`, and
+  `unreachable(url, timeout)`, new: why a server can't be used, or `None` when it answers anything below 500.
+  `moderation.singguard.EXPLANATION_MAX`, the length a guard's explanation is cut to, is public too. The old private
+  names still work for released curators.
+
+### Changed
+
+- `request_json` refuses a header with a line break as a `ModerationConfigError`, as `post_json` already did. Before,
+  it reached `http.client`, whose `ValueError` read as "a body that is not JSON".
+
 ## [0.23.0] - 2026-12-20
 
 **Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now
