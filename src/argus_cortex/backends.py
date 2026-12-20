@@ -29,14 +29,12 @@ import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex import tracing
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from argus_cortex.net import plaintext_credential_host as _plaintext_host
-
-T = TypeVar("T")
 
 
 class BackendError(RuntimeError):
@@ -50,7 +48,7 @@ class BackendKind(StrEnum):
     REMOTE = "remote"
 
 
-def with_retries(
+def with_retries[T](
     fn: Callable[[], T],
     *,
     attempts: int = 3,
@@ -178,7 +176,7 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         port = parts.port  # raises on a non-numeric or out-of-range port
     except ValueError:
         raise BackendError("a base_url has a port that is not a number in 0-65535") from None
-    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port if port is not None else _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:

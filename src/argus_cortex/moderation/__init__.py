@@ -9,7 +9,6 @@ the caller's: each stage reads its own environment and passes a URL in.
 
 from __future__ import annotations
 
-from argus_cortex.moderation._http import CheckFailed, ModerationConfigError
 from argus_cortex.moderation.nudenet import (
     CONTENT_RATINGS,
     DEFAULT_EXPOSED_LABELS,
@@ -43,6 +42,7 @@ from argus_cortex.moderation.singguard import (
     rule_letter,
     rule_matches,
 )
+from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError
 
 __all__ = [
     "CONTENT_RATINGS",

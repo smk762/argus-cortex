@@ -50,13 +50,17 @@ The lock directory is `/run/argus-gpu` (`gpu.LOCK_DIR`), `root:argus`, mode `377
 sticky), created at boot by the tmpfiles.d line `d /run/argus-gpu 3770 root argus -` (`gpu.TMPFILES_LINE`). Each GPU
 container mounts it at the same path and sets `ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock`. The lease opens
 the file with mode `0660` and `fchmod`s it to `0660` (`gpu.LOCK_FILE_MODE`) when it owns it, never `0666`; setgid
-keeps its group `argus`, and sticky stops another UID from replacing the path under a held flock. After flock the
-lease also checks the path still names that inode and retries if not. `gpu.default_lock_path()` is in
-`/run/argus-gpu` when that directory exists, else `$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else
-`<tempdir>/argus-gpu-<uid>.lock`. A lock directory every user can write to is refused (any local user could hold the
-lock forever); set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only during cutover, which keeps the path with one warning per
-coordinator. `python -m argus_cortex.settings --container` prints the host steps. The symlink and regular-file guards
-stay.
+keeps its group `argus`, and sticky stops another UID from replacing the path under a held flock. A file that is
+still open to other users after that (any other-access bit: a pre-existing file this process does not own, or an
+`fchmod` that did not stick) is refused, not used. After flock the lease also checks the path still names that
+inode and retries if not. `gpu.default_lock_path()` is in `/run/argus-gpu` when that directory exists, else
+`$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else `<tempdir>/argus-gpu-<uid>.lock`. That tempdir
+fallback sits in a world-writable directory, so the refusal below applies to it: a lease is not taken there unless
+the cutover flag is set. A lease excludes only processes that lock the same file, so a coordinator whose default is
+not in `/run/argus-gpu` names its path in one warning, and the timeout names it too. A lock directory every user can
+write to is refused (any local user could hold the lock forever), including `<tempdir>` and the old `/tmp/argus-gpu`;
+set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only during cutover, which keeps the path with one warning per coordinator.
+`python -m argus_cortex.settings --container` prints the host steps. The symlink and regular-file guards stay.
 
 For the hold: once it has the lock, the holder writes a record into the lock file (caller, pid, hostname, acquire
 time; never a secret) and truncates it before unlocking. A waiter that times out reads it and names the holder and how

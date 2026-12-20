@@ -38,7 +38,7 @@ from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, Field
 
-from argus_cortex.moderation._http import (
+from argus_cortex.moderation.transport import (
     CheckFailed,
     get_json,
     is_number,

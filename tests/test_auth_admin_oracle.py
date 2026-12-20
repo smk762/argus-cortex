@@ -217,8 +217,16 @@ ALL_CASES = [
 ]
 
 
+# Open is a success status. Closed is an auth decision (401/403) or "not configured" (503). Anything else,
+# including 404 and 5xx, is not a denial: a crash must not look like the route refused the caller.
+_OPEN = frozenset({200, 201, 202, 204})
+_CLOSED = frozenset({401, 403, 503})
+
+
 def _allows(status: int) -> bool:
-    return status == 200
+    if status not in _OPEN | _CLOSED:
+        raise AssertionError(f"status {status} is neither an open nor an auth denial")
+    return status in _OPEN
 
 
 def _token_set(case: Case) -> bool:
@@ -258,6 +266,14 @@ ORACLE = [
     ("opt-out, published on the LAN", Case(None, "1", False, None, LOOP, LAN), 503),
     ("opt-out, published bind unset", Case(None, "1", False, None, LOOP, None), 503),
 ]
+
+
+def test_a_server_error_is_not_counted_as_an_auth_denial() -> None:
+    with pytest.raises(AssertionError, match="neither an open nor an auth denial"):
+        _allows(500)
+    assert _allows(200) is True
+    assert _allows(401) is False
+    assert _allows(503) is False
 
 
 @pytest.mark.parametrize(("case", "expected"), [(c, e) for _, c, e in ORACLE], ids=[n for n, _, _ in ORACLE])
@@ -336,7 +352,8 @@ def test_the_listen_host_may_be_read_per_request() -> None:
 
 def test_open_when_unset_stays_public() -> None:
     """``bearer(open_when_unset=True)`` is public API (ai-code-auditor#771 owner decision); this helper is beside it."""
-    import inspect
-
-    assert "open_when_unset" in inspect.signature(bearer).parameters
+    _env(Case(None, "1", False, None, None, LOOP), ADMIN_INSECURE)
+    os.environ.pop(ADMIN_INSECURE, None)
+    assert _status(bearer(open_when_unset=True), None) == 200
+    assert _status(bearer(), None) == 503
     assert {"bearer", "check_bearer", "admin_bearer"} <= set(auth.__all__)

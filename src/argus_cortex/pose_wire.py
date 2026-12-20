@@ -295,6 +295,9 @@ class PoseResult(_Versioned):
 
     @model_validator(mode="after")
     def _primary_agrees(self) -> PoseResult:
+        areas = [p.bbox[2] * p.bbox[3] for p in self.people]
+        if any(a < b for a, b in zip(areas, areas[1:], strict=False)):
+            raise ValueError("people are not ordered largest first (by box area)")
         flagged = [i for i, p in enumerate(self.people) if p.primary]
         if self.primary is None:
             if flagged:
@@ -338,7 +341,8 @@ UnusableReasons = Annotated[
 def _since(version: str, minor: tuple[int, int]) -> bool:
     """Whether a payload's *version* is *minor* or later; one whose major.minor isn't numbers counts as earlier."""
     try:
-        return tuple(int(p) for p in version.split(".")[:2]) >= minor
+        parts = [int(p) for p in version.split(".")[:2]]
+        return (*parts, 0)[:2] >= minor  # a bare "2" is 2.0
     except ValueError:
         return False
 
@@ -494,8 +498,23 @@ class PoseSetStats(_Versioned):
                 raise ValueError("an unusable item needs its unusable_reason (puppet_version 1.2 and later)")
         if self.comparable_pairs > self.usable * (self.usable - 1) // 2:
             raise ValueError(f"comparable_pairs {self.comparable_pairs} exceeds the {self.usable} usable poses' pairs")
+        # The field text says both are 0 in this case. A nonzero diversity would pass a gate that reads it directly.
+        if (self.usable < 2 or self.comparable_pairs == 0) and (
+            self.diversity != 0 or self.mean_pairwise_distance != 0
+        ):
+            raise ValueError(
+                "diversity and mean_pairwise_distance are 0 under 2 usable poses or with no comparable pair"
+            )
         if self.cluster_count != len(self.clusters):
             raise ValueError(f"cluster_count {self.cluster_count} != {len(self.clusters)} clusters")
+        # The ratios repeat the counts; the tolerance lets a producer round them to three places.
+        pairs = self.usable * (self.usable - 1) // 2
+        share = self.comparable_pairs / pairs if pairs else 0.0
+        if abs(self.comparable_share - share) > 1e-3:
+            raise ValueError(f"comparable_share {self.comparable_share} != {share:g}, comparable_pairs over all pairs")
+        largest = max((c.size for c in self.clusters), default=0) / self.usable if self.usable else 0.0
+        if abs(self.largest_cluster_share - largest) > 1e-3:
+            raise ValueError(f"largest_cluster_share {self.largest_cluster_share} != {largest:g}, from the clusters")
         return self
 
 
@@ -999,6 +1018,13 @@ class PoseAdherence(_Versioned):
         found = [m for m in self.matches if m.output is not None]
         if len(found) != self.matched or sum(m.close for m in self.matches) != self.close:
             raise ValueError("matched and close disagree with the matches")
+        if self.matched > self.output_people:
+            raise ValueError("matched cannot exceed output_people")
+        outputs = [m.output for m in found]
+        if any(output is None or output >= self.output_people for output in outputs):
+            raise ValueError("a matched output index is outside output_people")
+        if len(set(outputs)) != len(outputs):
+            raise ValueError("two target people match the same output person")
         if sum(m.unusable_reason is None for m in self.matches) != self.comparable:
             raise ValueError("comparable disagrees with the matches that have no unusable_reason")
         if self.adheres != (self.comparable > 0 and self.close == self.comparable):

@@ -7,6 +7,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Consumer check** (CI only, nothing in the package changes): a PR that changes cortex runs every consumer's own
+  tests on cortex before and after it, and fails on what it newly breaks
+  ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)).
+
+## [0.23.0] - 2026-12-20
+
+**Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now
+refuse or raise where they did not (under Changed): the GPU lock file, its temp-directory default, `gpu.Footprint`,
+and `fs.fsync_dir` with `fs.write_atomic`.
+
+### Added
+
+- **`server.env_flag` and `settings.get_int` take a declared `Setting`**, as `api_token` and `bearer` already do, so
+  a service renaming a flag or a number to `ARGUS_<SERVICE>_<NAME>` still reads the old name (argus-cortex#409).
+  Without this, a protection flag left under its old name would have read as off.
+- **`argus_cortex.moderation.transport`** is the HTTP path the moderation clients share, now public so a service with
+  its own detector client imports it instead of reaching into `moderation._http` (argus-curator does, in four modules):
+  `service_url`, `sibling_url`, `multipart_image`, `post_json`, `get_json`, `request_json`, `is_number`, and
+  `unreachable(url, timeout)`, new: why a server can't be used, or `None` when it answers anything below 500.
+  `moderation.singguard.EXPLANATION_MAX`, the length a guard's explanation is cut to, is public too. The old private
+  names still work for released curators.
+- **`server.BodyCap(app, max_bytes=None, path_caps=, methods=, error_key=, what=)`** caps the size of a request body
+  without buffering it (ai-code-auditor#771). A declared `Content-Length` over the cap is a `413` before anything is
+  read, a malformed or conflicting one is a `400`, and a chunked body is counted as it arrives. `path_caps` sets a
+  cap per exact path, matched with or without the app's `root_path`. A handler that catches `ValueError` around its
+  body read must re-raise `limits.TooLarge`.
+- **`limits.read_file_capped(source, max_bytes)`** reads a local file or binary stream up to a cap, and
+  **`limits.read_member(archive, member, max_bytes, strict_size=False)`** does the same for one member of a zip or
+  tar, counting the bytes it really unpacks to (ai-code-auditor#771). Over the cap is `TooLarge`; a missing,
+  non-regular, corrupt or unsupported member is `BadInput`.
+- **`server.HostGuard(app, trusted_hosts=())`** refuses every HTTP request, reads included, whose `Host` is not an
+  IP literal, `localhost`, or a name in *trusted_hosts* (argus-cortex#381). The same list and host parsing as
+  `cross_site_refuse`. Shorthand IPv4 (`127.1`, `0x7f.0.0.1`) counts as an address; trailing DNS dots are
+  stripped. A caller that reaches the service by a DNS name lists that name. **Migration:** adopting it is a
+  breaking change for operators whose clients use a DNS name that is not yet listed.
+- **`fs.extract_tar(tar, dest, drop_escaping_links=False)`** unpacks an archive with nothing landing outside `dest`
+  (ai-code-auditor#771, ported from ai-code-auditor). It checks links again after tarfile's `data` filter, which let
+  some through on CPython 3.13.5, raises only `tarfile.TarError` for a refused archive, and leaves `dest` as it was.
+- **`net.open_peer(request, timeout=, follow=())`** is `urlopen` for a URL the operator configured
+  (ai-code-auditor#771): http(s) only, no environment proxy, every redirect refused unless `follow` names its target
+  (`net.SAME_ORIGIN` or an `allow_hosts` entry). For the hand-written openers and redirect handlers across the suite.
+- **`limits.read_response(resp, max_bytes, deadline=None)`** reads a `urllib` answer under a size cap and, if given, a
+  total deadline (ai-code-auditor#771, from argus-darkroom's `read_capped`). Over the cap is `TooLarge`.
+- **`clamp01(x, *, pass_non_finite=False)`** maps NaN to `0.0` and clamps `±inf` to the nearer end of `[0, 1]`
+  (`+inf` is `1.0`, `-inf` is `0.0`). Pass `pass_non_finite=True` to return NaN and `±inf` unchanged, for a
+  caller whose own `[0, 1]` check should refuse a score that could not be measured rather than rank it
+  (argus-proof's scorers).
+- **`fs.write_atomic(..., tmp_prefix=)`** names the temporary file `<tmp_prefix><random>.tmp` in place of
+  `.<name>.<random>.tmp`, for a caller that sweeps what a crash left by its own pattern (argus-darkroom's
+  `<id>.*.tmp`). A prefix with a path separator or NUL raises `ValueError`.
+
+### Fixed
+
+- **`fs.extract_tar` across filesystems** lands each member at the same path as a same-filesystem rename.
+  The `EXDEV` fallback no longer nests a directory inside an existing destination directory
+  (`shutil.move`'s rule), so a caller that later reads `dest` finds the moved content.
+- **`fs.extract_tar`'s `EXDEV` fallback** keeps `rename` semantics for a move onto the same path
+  (a no-op) and refuses a directory moved into its own subtree (`EINVAL`), instead of deleting the
+  source or recursing until the path limit.
+- A broker restart that accepts the re-POST and then drops the response no longer cancels the forgotten lease id
+  and leaves the new one queued. The new id is cancelled, sync and async.
+- `pose_wire.PoseSetStats` refuses a nonzero `diversity` or `mean_pairwise_distance` when fewer than 2 poses are
+  usable or no pair is comparable, as those fields' descriptions already require.
+- SingGuard downscale treats a multi-picture JPEG (MPO, including an Ultra HDR gain map or an embedded
+  preview) as one picture: it judges the primary frame and re-encodes it. Animated GIF/WebP/APNG and
+  multi-page TIFF are still refused. A palette-and-alpha image (mode PA) is converted to RGBA before the
+  PNG encode, so a large one can be shrunk instead of being rejected.
+- A suite settings file that exists but cannot be checked (a permission error, say) now means no settings, with a
+  warning. The next candidate file used to be read in its place. `settings.suite_file()` and
+  `python -m argus_cortex.settings` name that file too. A same-size rewrite that puts the modified time back is now
+  noticed.
+- `hashing.sha256_cached` returns the digest, uncached, when the file is removed just after it was read, instead of
+  raising.
+- `gpu.describe_holder` skips a timestamp it cannot turn into a duration. A huge integer in the lock-file
+  record no longer raises out of a timeout.
+- `PoseAdherence` refuses a verdict whose matches do not fit `output_people`: `matched` cannot exceed it,
+  and each matched output index is distinct and in range.
+- `tracing.setup` returns `False` and starts nothing when a real tracer provider is already set.
+- `net.plaintext_credential_host` and URL checks keep an explicit port `0` instead of treating it as the
+  scheme default.
+- A GPU holder record stays within the bytes a waiter reads after JSON escaping, including a non-ASCII
+  caller. The lock page says a crash can leave that record stale.
+- Peer and suite-file "say once" warnings take the module lock, so two threads do not both log the same
+  first warning.
+- `net.fetch` and `net.afetch` decode every member of a multi-member gzip body, where they used to
+  return the first one as the whole. Other data after the end of a compressed body is now refused; the zero
+  padding that may follow a gzip member is still skipped.
+- A redirect to port `0` no longer counts as the same origin as the scheme's default port in `backends` and
+  `moderation`, so it carries no credentials.
+- `pose_wire.PoseResult` refuses `people` that are not ordered largest first by box area, and `PoseSetStats`
+  refuses a `comparable_share` or `largest_cluster_share` that disagrees with its counts.
+
+### Changed
+
+- `request_json` refuses a header with a line break as a `ModerationConfigError`, as `post_json` already did. Before,
+  it reached `http.client`, whose `ValueError` read as "a body that is not JSON".
+- **Python 3.12 is the floor** (`requires-python = ">=3.12"`, was `>=3.11`). CI tests 3.12 and 3.13, and the
+  release install check covers both. **Migration:** a virtualenv on 3.11 has to be made again. Ship this as a
+  minor release: a package that caps cortex below the next minor keeps the old floor until it raises its own
+  (argus-cortex#387).
+- **`fs.fsync_dir`, and so `fs.write_atomic`, raises a real directory fsync failure** (`EIO`, `EACCES`, a missing
+  directory) instead of ignoring it. Only "this platform or filesystem can't" is still a no-op. When `write_atomic`
+  raises for this, the file has already been replaced; pass `dir_fsync=False` for a directory the process can write
+  but not read.
+- **The GPU lease refuses a lock file other users can open** (any other-access mode bit left after its own `chmod`)
+  with a `RuntimeError`. **Migration:** delete a `0666` lock file that an older cortex made under another user.
+- **The temp-directory GPU lock moved** from `<tempdir>/argus-gpu-<uid>.lock` to
+  `<tempdir>/argus-gpu-<uid>/argus-gpu.lock`, in a `0700` directory. A default outside `/run/argus-gpu` is logged once.
+  **Migration:** a host that relies on this fallback upgrades its GPU services together, since the old and new paths
+  don't exclude each other.
+- **`gpu.Footprint` refuses a `model_mb` larger than its `vram_mb`** with a `ValueError`.
+- `suite_links`: argus-retina and ai-code-auditor name their live demos (retina.dragonhound.dev,
+  auditor.dragonhound.dev), and argus-forge names Studio's Forge page (studio.dragonhound.dev/forge/) as its demo.
+  No `best` link changes: each of the three still resolves to its docs page.
+
+- `SUITE.md`: argus-echo 0.4.0, row unchanged. Echo moves to cortex 0.21: its GPU engines gate `/admin/*` with
+  `auth.admin_bearer` and leave the plain-http broker rule to the broker client. On its Grok engine,
+  `POST /synthesise` and `/synthesise/stream` need a named consumer's `ECHO_CLONE_TOKENS` bearer, as the clone
+  routes do on every engine (xAI bills each utterance); a consumer that speaks through Grok sends its token.
+
 ## [0.22.0] - 2026-12-14
 
 **Upgrading, in short:** `ARGUS_ADMIN_OPEN` is no longer read. A dev setup that still sets it gets `503` on
@@ -121,6 +243,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Credentials over plain http:** the broker token, admin token, `RemoteBackend` keys and moderation Basic auth are
   dropped for a plain `http://` host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`; list such a host,
   or use https.
+- **Images:** the 0.14.0 `open_image` fix is withdrawn. `max_pixels` above Pillow's own limit is no longer honoured;
+  an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 - **For services:** bind `server.DEFAULT_BIND` and gate write routes with `server.api_token` (ADR-0012); callers send
   `peers.peer_auth_headers`. `allow_hosts` takes `scheme://host:port` to pin the scheme too.
 
@@ -151,6 +275,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SUITE.md`: argus-retina 0.4.0 adds a "Need it? Use it" row for `X-Argus-Priority` on retina's `POST /infer`
   (waiting calls are served by class, `realtime` first; `/health`'s `queued` counts them).
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
+  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
+  now held to Pillow's limit, which withdraws the 0.14.0 fix that honoured a higher cap. **Upgrading:** an image
+  over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 
 ### Added
 - **Bind loopback, gate write routes with a service token** ([ADR-0012](docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md),
@@ -265,9 +393,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Upgrading:** a root-owned 640 suite file in any other group is no longer read; `chown root:argus` it.
 - **A suite file's lines end only at `\n`, `\r\n` or `\r`**: a form feed, `\x85`, U+2028 or U+2029 in a value no longer
   cuts it short or shifts the line numbers a warning reports.
-- **`limits.open_image` no longer raises Pillow's process-wide `MAX_IMAGE_PIXELS`** for a `max_pixels` above twice
-  it (about 179M): that window weakened the bomb check of every other `Image.open` in the process. Such a cap is
-  now held to Pillow's limit. **Upgrading:** an image over about 179M pixels is `TooLarge` whatever `max_pixels` says.
 - **Moderation clients no longer send a URL's `user:password@` over plain `http://` to a host nobody allowed**, the
   rule `RemoteBackend` and the broker client follow: to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
   the Basic auth header is dropped, with one warning per host naming the variable. **Upgrading:** a NudeNet,
@@ -381,7 +506,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite file quoting** (`settings.parse_env`). **Check your suite file when you upgrade.** A value that opens with a
   quote now ends at the matching quote, so `KEY="abc" # note` reads `abc` (0.18 kept the quotes and the comment).
   Anything after the closing quote but a ` #` comment, or no closing quote, makes the line bad. A bad line is skipped
-  with a warning naming its line number, and its variable reads as unset. A value that holds its own quote character
+  with a warning naming its line number, and its variable reads as unset (superseded in 0.20.0: a bad line
+  whose name is valid now sets it to the whole value text). A value that holds its own quote character
   (`KEY="p"ss"word"`, which 0.18 read as `p"ss"word`) is now one of those: write it unquoted or in the other quote.
 - **`fullmatch` codemod**: after `from m import *` no known pattern name is trusted, and `type NAME = ...` counts as
   a binding, as does a type parameter (`def f[PAT]()`).
@@ -538,8 +664,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the loop and returned the rest of the path as written, so with a loop under the root, `loop/../link` came back as
   an unfollowed `link`: a symlink that points outside the root was returned instead of refused. A path that does not
   resolve to itself is now refused ("could not be resolved"). Paths without a loop are unaffected.
+  This covered Python before 3.13 only: 3.13 and later still accepted the loop until 0.17.0 (see its Fixed
+  entry), so a deployer on 3.13 needs 0.17.0 or later.
 
 ## [0.15.0] - 2026-11-23
+
+**Upgrading:** a service that set `ARGUS_GPU_BROKER_URL` and left `ARGUS_GPU_COORDINATOR` unset changed coordinator
+in this minor, from `none` to the broker. Set `ARGUS_GPU_COORDINATOR=none` before upgrading to keep the old
+behaviour. An explicit `ARGUS_GPU_COORDINATOR` is unchanged. From 0.16.0 the URL is also read from the suite
+file, where it switches every service that reads that file.
 
 ### Added
 - **GPU broker: zero-config clients.** With `ARGUS_GPU_COORDINATOR` unset, `ARGUS_GPU_BROKER_URL` alone selects the
@@ -1106,7 +1239,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/smk762/argus-cortex/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/smk762/argus-cortex/compare/v0.19.0...v0.20.0

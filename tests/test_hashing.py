@@ -212,6 +212,25 @@ def test_replacing_the_inode_invalidates_even_when_the_bytes_match(
     assert len(calls) == 1
 
 
+def test_a_file_removed_after_the_read_still_returns_its_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The post-read stat can miss the file. The bytes were hashed; that digest is returned and not cached."""
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"abc")
+    real = hashing.sha256_file
+
+    def _unlink_after_read(path: Path | str, *, chunk_size: int = 1 << 20) -> str:
+        digest = real(path, chunk_size=chunk_size)
+        Path(path).unlink()
+        return digest
+
+    monkeypatch.setattr(hashing, "sha256_file", _unlink_after_read)
+    assert sha256_cached(path) == sha256_hex(b"abc")
+    path.write_bytes(b"xyz")
+    assert sha256_cached(path) == sha256_hex(b"xyz")
+
+
 def test_a_file_that_changes_while_it_is_hashed_is_not_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "a.bin"
     path.write_bytes(b"A" * 64)

@@ -769,7 +769,12 @@ class BrokerCoordinator:
 
     def _acquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s
-        status = self._first_post(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+        try:
+            status = self._first_post(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+        except KeyboardInterrupt:
+            # The POST may already be queued or granted on the broker, with no lease id seen here.
+            self._cancel_unanswered(client, req)
+            raise
         try:
             while status.state == "queued":
                 if self._remaining(deadline) <= 0:
@@ -785,7 +790,13 @@ class BrokerCoordinator:
                 if polled is None:  # the broker restarted and lost the queued request: register and ask again
                     self._forget_registration()
                     self._register(client)
-                    polled = self._post_lease(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+                    try:
+                        polled = self._post_lease(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+                    except BaseException:
+                        # The re-POST may already be queued under a new id. status still names the id the broker
+                        # forgot, so the handler below would release that one and leave the new one.
+                        self._cancel_unanswered(client, req)
+                        raise
                 status = polled
         except BaseException as exc:
             # Whatever ended the wait (timeout, a 5xx mid-poll that sends us to the fallback, a bad payload,
@@ -946,6 +957,23 @@ class BrokerCoordinator:
                         await self._acancel_unanswered(client, req)
                 raise
 
+    async def _acancel_unanswered_to_the_end(self, client: Any, req: LeaseRequest) -> None:
+        """:meth:`_acancel_unanswered`, finished even if this task is cancelled again meanwhile.
+
+        Same reason as :meth:`_arelease_to_the_end`: a cancel during the first POST leaves no lease id, and a
+        second cancel must not abandon the follow-up that finds and releases it.
+        """
+        cancel = asyncio.ensure_future(self._acancel_unanswered(client, req))
+        while not cancel.done():
+            try:
+                await asyncio.shield(cancel)
+            except asyncio.CancelledError:
+                continue
+            except Exception:  # noqa: BLE001 - the follow-up is done; result() below raises it
+                break
+        with contextlib.suppress(Exception):
+            cancel.result()
+
     async def _acancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
         """:meth:`_cancel_unanswered`, async."""
         try:
@@ -960,7 +988,13 @@ class BrokerCoordinator:
 
     async def _aacquire(self, client: Any, req: LeaseRequest) -> LeaseStatus:
         deadline = time.monotonic() + self.timeout_s
-        status = await self._afirst_post(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+        try:
+            status = await self._afirst_post(client, req.model_copy(update={"wait_s": self._poll_wait(deadline)}))
+        except asyncio.CancelledError:
+            # The POST may already be queued or granted. Finish the cancel even if this task is cancelled again:
+            # the caller's client closes as soon as this exception leaves alease().
+            await self._acancel_unanswered_to_the_end(client, req)
+            raise
         try:
             while status.state == "queued":
                 if self._remaining(deadline) <= 0:
@@ -976,9 +1010,15 @@ class BrokerCoordinator:
                 if polled is None:  # see _acquire
                     self._forget_registration()
                     await self._aregister(client)
-                    polled = await self._apost_lease(
-                        client, req.model_copy(update={"wait_s": self._poll_wait(deadline)})
-                    )
+                    try:
+                        polled = await self._apost_lease(
+                            client, req.model_copy(update={"wait_s": self._poll_wait(deadline)})
+                        )
+                    except BaseException:
+                        # See _acquire: cancel the id the re-POST may have created, not the one the broker forgot.
+                        # Finish it even if this task is cancelled again; alease() closes the client as it leaves.
+                        await self._acancel_unanswered_to_the_end(client, req)
+                        raise
                 status = polled
         except BaseException as exc:  # see _acquire: never leave the request in the queue
             if status.state == "queued":

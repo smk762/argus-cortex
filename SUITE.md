@@ -24,7 +24,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-darkroom** | service | 8106 | Guarded image generation: checks prompt and output, generates via ComfyUI (optionally in a body pose, through puppet), and records every attempt. |
 | **argus-survey** | service | 8107 | Survey-grade point-cloud deliverables for land surveyors, with explicit datum operations and a recorded job. |
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
-| **argus-mask** | service | 8109 | A talking face in the browser, driven by audio or text, with consent-checked faces and voices from any echo engine. |
+| **argus-mask** | service | 8109 (a2f 8112) | A talking face in the browser, driven by audio or text, with consent-checked faces and echo voices. |
 | **argus-puppet** | service | 8220 | Body pose for LoRA sets: keypoints, pose diversity, pose copying, and ControlNet pose images. |
 | **argus-iris** | service | 8120 (agent 9110) | GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
 | **argus-retina** | service (images) | 8130–8137 | Shared stateless detector servers (nudity, watermark, OCR, synthetic, C2PA, guard, faces); AGPL, reached only over HTTP. |
@@ -40,10 +40,10 @@ compose stack, so run one at a time or remap the host port.
 | **argus-assay** | UI | 3108 | Review UI for mint: moderators and owners approve cards, templates and teasers. |
 | **argus-handbook** | docs (static) | n/a | The suite's public docs site: external service setup, and every package's docs behind an opsec gate. |
 | **argus-halo** | infra | n/a | Terraform for a public, read-only demo deployment of the suite; not currently running. |
-| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as SHA-pinnable `v1.x.y` tags. |
+| **argus-ci** | infra | n/a | Reusable GitHub Actions workflows and actions (CI with type/coverage gates, suite checks, docs checks, lint rules, demo deploys), released as git-bolt-signed, SHA-pinnable `v1.x.y` tags. |
 | **argus-pkg-template** | infra | n/a | Copier template for new Argus Python packages, including their release workflow. |
 
-**How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof → atlas`, sharing cortex's
+**How they fit.** LoRA pipeline: `quarry → curator → lens → forge → (trainer) → proof`, sharing cortex's
 `TargetProfile`. Darkroom is how the suite generates images. Retina serves the detectors other stages call. UIs are thin
 clients: the service decides. Pairs: darkroom ↔ safelight · curator ↔ cull · lens ↔ lightbox · survey ↔ sightline ·
 mint ↔ assay · atlas ↔ realms; studio has pages for most services.
@@ -54,6 +54,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 |---|---|---|
 | Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly, or drive your own backend for new work. |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | suite rule agpl-import; no own nudity or policy definitions. |
+| Call a detector server of your own | `argus_cortex.moderation.transport` | Your own HTTP client. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | suite rule agpl-import |
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
@@ -70,16 +71,15 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
-| Guard a FastAPI server's writes, or run read-only | `argus_cortex.server` `WriteGuard` | Use `BaseHTTPMiddleware` (it buffers streams). |
-| Join a request path onto a directory, or name a file from an id or upload | `argus_cortex.fs` `safe_join`, `safe_name` (`is_safe_name` to test) | suite rule request-path-to-fs |
+| Guard writes, Host, body, or read-only | `argus_cortex.server` `WriteGuard`, `HostGuard`, `BodyCap` | `BaseHTTPMiddleware` (buffers streams). |
+| Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | suite rule request-path-to-fs |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
-| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch` | suite rule request-url-outbound |
+| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | suite rule request-url-outbound |
 | Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
-| Read a request body, upload, base64 or image from a client | `argus_cortex.limits` `read_body` | Read client bytes without a size cap. |
-| Read an audio clip from a client or a folder | `argus_cortex.limits.open_audio` | Trust a header's length. |
-| Link a package (a post, a card, a README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
+| Read body, upload, archive, file, base64, image, audio or `urllib` | `argus_cortex.limits` `read_body`, `read_member`, `read_file_capped`, `read_response`, `open_audio` | Uncapped read or trust header length. |
+| Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
-| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Write another helper, or a naive local time. |
+| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
@@ -90,7 +90,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Score, dedupe, rank or split images or speech clips | **curator** `POST /export` | Re-rank or re-split a curated set yourself. |
 | Body pose, pose diversity, or a pose ControlNet image | **puppet** `POST /pose`; read its replies with `argus_cortex.pose_wire` | Load a pose model, or parse pose JSON by hand. |
 | Shortlist source portraits for a mask face | **curator** `face_source` | Pick a face source by eye. |
-| Caption or keyword images, or an Immich library | **lens** `POST /caption`, `/immich/caption/stream` | Prompt your own VLM for training captions. |
+| Caption or keyword images, or an Immich library | **lens** `POST /caption`, `/immich/caption/stream` | Prompt your own VLM for training captions, or overwrite a person's Immich description. |
 | Training configs, or evaluating a LoRA | **forge**, **proof** | |
 | Reuse the setup a LoRA passed evaluation with | **proof** `GET /report/{run_id}/manifest` | Re-enter the setup by hand. |
 | Terrain, georeferencing, map tiles | **atlas** (stylised), **survey** (survey-grade) | |
@@ -103,11 +103,12 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
 | Host a demo or static site | **argus-ci** `actions/pages-deploy@v1` | Deploy production from every `dev` commit. |
+| Verify a pinned CI action | **argus-ci** git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
 ## Shared rules
 
-Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, pinned by SHA). A rule that can't be a lint says which tests hold it
+Suite-level checks are argus-ci's `suite-rules.yml` rules. A rule that can't be a lint says which tests hold it
 (argus-ci#19).
 
 | Rule | Enforced by |
@@ -124,20 +125,20 @@ Suite-level checks are argus-ci's `suite-rules.yml` rules (a `v1.x.y` release, p
 
 Decisions are MADR files in the repo's `docs/adr/` (suite-wide ones in cortex's `docs/adr/`, format ADR-0001). **Check
 `docs/adr/` before changing something that looks deliberate.** argus-ci's suite-check (`adr/decisions.py`) fails a PR
-that needs an ADR, a citation or a `no-adr:` reason; its docstring lists the triggers and its error names those hit. Agents may draft ADRs; they
+that needs an ADR, a citation or a `no-adr:` reason, naming the triggers hit. Agents may draft ADRs; they
 stay `proposed` until a person accepts. An accepted ADR is never edited: supersede it with a new one.
 
 ## Local checkouts
 
-The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, with two exceptions:
+The maintainer's siblings live under `~/`, at `../argus-<name>`, with two exceptions:
 - cortex is `../argus-core`, the path the import block below reads. A clone named after the repo, `argus-cortex`,
   needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
 
-Directories named `argus-<repo>-<topic>` are worktrees of `<repo>`, not separate repos.
+`argus-<repo>-<topic>` directories are worktrees of `<repo>`.
 
-These paths are for reading a sibling's docs (README, `docs/`, CLAUDE.md) and for working in it. They are never a
-dependency: no code, test, build or CI step reads another repo's checkout (suite rule `sibling-checkout-read`).
+Read a sibling's docs there, or work in it. No code, test,
+build or CI step but cortex's consumer check (ADR-0017) reads them. `@` imports exempt `sibling-checkout-read`.
 
 ## The import block (every repo's CLAUDE.md)
 

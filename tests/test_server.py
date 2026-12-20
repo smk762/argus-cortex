@@ -14,6 +14,8 @@ from argus_cortex.server import (
     FALSY,
     TRUTHY,
     UNSAFE_METHODS,
+    BodyCap,
+    HostGuard,
     WriteGuard,
     constant_refuse,
     cross_site_refuse,
@@ -214,7 +216,19 @@ def test_cross_site_refuse_allows_same_host_by_address(host: str) -> None:
 
 @pytest.mark.parametrize(
     "host",
-    ["localhost:8000", "LOCALHOST:8000", "127.0.0.1:8080", "[::1]:8080", "localhost", "127.0.0.1"],
+    [
+        "localhost:8000",
+        "LOCALHOST:8000",
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "localhost",
+        "127.0.0.1",
+        "localhost.",
+        "LOCALHOST.:8000",
+        "127.1",
+        "127.1:8100",
+        "0x7f.0.0.1",
+    ],
 )
 def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) -> None:
     """``_rebind_proof`` must strip the port itself; a raw Host header often includes one."""
@@ -223,7 +237,7 @@ def test_rebind_proof_accepts_localhost_and_ips_with_or_without_port(host: str) 
     assert _rebind_proof(host) is True
 
 
-@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80"])
+@pytest.mark.parametrize("host", ["attacker.example:8100", "evil.lan", "not-an-ip:80", "attacker.example."])
 def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
     from argus_cortex.server import _rebind_proof
 
@@ -233,3 +247,226 @@ def test_rebind_proof_rejects_dns_names_even_with_a_port(host: str) -> None:
 def test_cross_site_read_is_never_gated() -> None:
     client = TestClient(_app(cross_site_refuse([])))
     assert client.get("/", headers={"Origin": "https://evil.example"}).status_code == 200
+
+
+def _host_app(trusted_hosts: tuple[str, ...] = ()) -> Starlette:
+    routes = [
+        Route("/", _echo, methods=["GET", "POST"]),
+        Route("/stream", _stream, methods=["GET"]),
+    ]
+    app = Starlette(routes=routes)
+    app.add_middleware(HostGuard, trusted_hosts=trusted_hosts)
+    return app
+
+
+def test_host_guard_refuses_a_rebound_read() -> None:
+    """GET is not exempt: a rebound name must not read the service."""
+    client = TestClient(_host_app(), base_url="http://rebind.example")
+    resp = client.get("/")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "untrusted Host"
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1:8100", "localhost:8100", "localhost.", "127.1", "[::1]:8100", "[fd12::1]:8100", "[fe80::1]"]
+)
+def test_host_guard_allows_an_address_or_localhost(host: str) -> None:
+    client = TestClient(_host_app(), base_url=f"http://{host}")
+    assert client.get("/").status_code == 200
+
+
+def test_host_guard_allows_a_listed_dns_name_with_or_without_a_trailing_dot() -> None:
+    client = TestClient(_host_app(("curator.lan",)), base_url="http://curator.lan.")
+    assert client.get("/").status_code == 200
+    listed = TestClient(_host_app(("curator.lan.",)), base_url="http://curator.lan")
+    assert listed.get("/").status_code == 200
+
+
+def test_host_guard_leaves_streaming_reads_intact() -> None:
+    client = TestClient(_host_app(), base_url="http://127.0.0.1")
+    with client.stream("GET", "/stream") as resp:
+        assert resp.status_code == 200
+        assert list(resp.iter_text()) == ["chunk-0\n", "chunk-1\n", "chunk-2\n"]
+
+
+def test_host_guard_refuses_a_missing_host() -> None:
+    seen: list[str] = []
+
+    async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+        seen.append(scope["type"])
+
+    guard = HostGuard(inner)
+    scope = {"type": "http", "method": "GET", "path": "/", "headers": []}
+
+    async def receive():  # noqa: ANN202
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    sent: list[dict] = []
+
+    async def send(message):  # noqa: ANN001,ANN202
+        sent.append(message)
+
+    asyncio.run(guard(scope, receive, send))
+    assert seen == []
+    assert sent[0]["status"] == 403
+
+
+def test_cross_site_allows_same_host_shorthand_and_trailing_dot() -> None:
+    shorthand = TestClient(_app(cross_site_refuse([])), base_url="http://127.1:8100")
+    assert shorthand.post("/", headers={"Origin": "http://127.1:8100"}).status_code == 200
+    dotted = TestClient(_app(cross_site_refuse([])), base_url="http://localhost.:8100")
+    assert dotted.post("/", headers={"Origin": "http://localhost.:8100"}).status_code == 200
+
+
+# ── BodyCap ──────────────────────────────────────────────────────────────────
+
+
+def _body_cap_app(**kwargs) -> Starlette:
+    async def body_len(request):  # noqa: ANN001,ANN202
+        return PlainTextResponse(str(len(await request.body())))
+
+    app = Starlette(
+        routes=[
+            Route("/upload", body_len, methods=["POST"]),
+            Route("/upload", _echo, methods=["GET"]),
+            Route("/other", body_len, methods=["POST"]),
+        ]
+    )
+    app.add_middleware(BodyCap, **kwargs)
+    return app
+
+
+def test_body_cap_enforces_default_and_path_caps_and_skips_reads() -> None:
+    client = TestClient(_body_cap_app(max_bytes=10, path_caps={"/upload": lambda: 5}, error_key="error"))
+    assert client.get("/upload").status_code == 200
+    assert client.post("/upload", content=b"12345").text == "5"
+    over = client.post("/upload", content=b"123456")
+    assert over.status_code == 413 and over.headers.get("connection") == "close"
+    assert "larger than 5 bytes" in over.json()["error"]
+    assert client.post("/other", content=b"0123456789").text == "10"
+    assert client.post("/other", content=b"0123456789!").status_code == 413
+
+
+def test_body_cap_path_caps_hold_under_a_mount_or_root_path() -> None:
+    from starlette.routing import Mount
+
+    capped = _body_cap_app(path_caps={"/upload": 5})
+    mounted = TestClient(Starlette(routes=[Mount("/sub", capped)]))
+    assert mounted.post("/sub/upload", content=b"12345").text == "5"
+    assert mounted.post("/sub/upload", content=b"123456").status_code == 413
+    assert mounted.post("/sub/other", content=b"123456").text == "6"
+    proxied = TestClient(capped, root_path="/api")
+    assert proxied.post("/api/upload", content=b"123456").status_code == 413
+
+
+def test_body_cap_refuses_bad_and_conflicting_content_length_and_streams() -> None:
+    import json
+
+    from argus_cortex.limits import TooLarge
+
+    async def run() -> None:
+        calls = 0
+
+        async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+            nonlocal calls
+            calls += 1
+            while True:
+                msg = await receive()
+                if not msg.get("more_body", False):
+                    break
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        mw = BodyCap(inner, path_caps={"/u": 5})
+
+        async def call(headers, chunks):  # noqa: ANN001,ANN202
+            sent = []
+            it = iter(chunks)
+
+            async def recv():  # noqa: ANN202
+                return next(it, {"type": "http.request", "body": b"", "more_body": False})
+
+            async def snd(m):  # noqa: ANN001,ANN202
+                sent.append(m)
+
+            scope = {"type": "http", "method": "POST", "path": "/u", "headers": headers}
+            await mw(scope, recv, snd)
+            return sent
+
+        res = await call([(b"content-length", b"3"), (b"content-length", b"4")], [])
+        assert res[0]["status"] == 400 and calls == 0
+        res = await call([(b"content-length", "²".encode())], [])
+        assert res[0]["status"] == 400 and calls == 0
+        res = await call([(b"content-length", b"99")], [])
+        assert res[0]["status"] == 413 and calls == 0
+        assert "larger than 5 bytes" in json.loads(res[1]["body"])["detail"]
+        res = await call(
+            [],
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ],
+        )
+        assert res[0]["status"] == 413 and calls == 1
+
+        async def early_start(scope, receive, send):  # noqa: ANN001,ANN202
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await receive()
+            await receive()
+
+        mw2 = BodyCap(early_start, max_bytes=5)
+        it = iter(
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": False},
+            ]
+        )
+        with pytest.raises(TooLarge, match="response already started"):
+            await mw2(
+                {"type": "http", "method": "POST", "path": "/x", "headers": []},
+                lambda: asyncio.sleep(0, result=next(it)),
+                lambda m: asyncio.sleep(0),
+            )
+
+        # Once over cap, a second receive() from an app that caught ValueError does not pull more bytes
+        # and any subsequent exception before response start still turns into 413.
+        recv_calls = 0
+
+        async def swallow_and_re_read(scope, receive, send):  # noqa: ANN001,ANN202
+            try:
+                await receive()
+                await receive()
+            except ValueError:
+                await receive()  # must raise TooLarge without calling underlying recv again
+
+        mw3 = BodyCap(swallow_and_re_read, max_bytes=5)
+        chunks = iter(
+            [
+                {"type": "http.request", "body": b"abc", "more_body": True},
+                {"type": "http.request", "body": b"def", "more_body": True},
+                {"type": "http.request", "body": b"extra", "more_body": False},
+            ]
+        )
+
+        async def counting_recv():  # noqa: ANN202
+            nonlocal recv_calls
+            recv_calls += 1
+            return next(chunks)
+
+        sent3 = []
+        await mw3(
+            {"type": "http", "method": "POST", "path": "/x", "headers": []},
+            counting_recv,
+            lambda m: asyncio.sleep(0, result=sent3.append(m)),
+        )
+        assert sent3[0]["status"] == 413 and recv_calls == 2
+
+        # Non-OWS whitespace in Content-Length is rejected with 400 + Connection: close
+        res = await call([(b"content-length", b"3\x0b")], [])
+        assert res[0]["status"] == 400 and (b"connection", b"close") in res[0]["headers"]
+
+    asyncio.run(run())
+    with pytest.raises(ValueError, match="max_bytes or path_caps"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0))
+    with pytest.raises(ValueError, match="non-negative"):
+        BodyCap(lambda s, r, snd: asyncio.sleep(0), max_bytes=-1)

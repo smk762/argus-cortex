@@ -441,6 +441,7 @@ def lockups():
 
 
 TILE_MARK_RATIO = 0.72  # the mark's share of the tile's side in apple-icon / icon-192 / icon-512
+MAGICK_TIMEOUT_S = 120  # a hung magick must not hang favicon generation
 
 
 def favicons():
@@ -505,9 +506,10 @@ def favicons():
                         str(out),
                     ],
                     check=True,
+                    timeout=MAGICK_TIMEOUT_S,
                 )
                 frames.append(str(out))
-            subprocess.run(["magick", *frames, str(dst / "favicon.ico")], check=True)
+            subprocess.run(["magick", *frames, str(dst / "favicon.ico")], check=True, timeout=MAGICK_TIMEOUT_S)
             for name, size in (("apple-icon.png", 180), ("icon-192.png", 192), ("icon-512.png", 512)):
                 subprocess.run(
                     [
@@ -523,6 +525,7 @@ def favicons():
                         str(dst / name),
                     ],
                     check=True,
+                    timeout=MAGICK_TIMEOUT_S,
                 )
 
 

@@ -44,6 +44,7 @@ from argus_cortex.moderation import (
     rule_letter,
     rule_matches,
     singguard,
+    transport,
 )
 
 _FAIL = 99  # this red value gets an HTTP 500 from either fake
@@ -314,7 +315,7 @@ def test_singguard_config() -> None:
 def test_to_result_keeps_a_long_explanation() -> None:
     writeup = "Cascade: fast flagged this; the slow pass is the verdict.\n\n" + ("A posed adult. " * 400)
     writeup = writeup.strip()
-    assert 4000 < len(writeup) < singguard._EXPLANATION_MAX
+    assert 4000 < len(writeup) < singguard.EXPLANATION_MAX
     result = singguard.to_result(
         {"safe": True, "verdict": "safe", "rule": "Safe", "explanation": writeup, "categories": []}
     )
@@ -322,7 +323,7 @@ def test_to_result_keeps_a_long_explanation() -> None:
 
 
 def test_to_result_clips_explanation_at_max() -> None:
-    exact = "y" * singguard._EXPLANATION_MAX
+    exact = "y" * singguard.EXPLANATION_MAX
     over = exact + "z"
     payload = {"safe": True, "verdict": "safe", "rule": "Safe", "categories": []}
     assert singguard.to_result({**payload, "explanation": exact}).explanation == exact
@@ -423,6 +424,52 @@ def test_downscale_refuses_multi_frame_images(size: tuple[int, int]) -> None:
     frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:])
     with pytest.raises(GuardCheckFailed, match="2 frames"):
         singguard.downscale(buf.getvalue())
+
+
+def test_downscale_refuses_a_multi_frame_image_that_is_not_an_mpo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Animated AVIF is not in the old GIF/PNG/WEBP/TIFF list, and must not be judged on frame 0."""
+
+    class _Avif:
+        format = "AVIF"
+        n_frames = 2
+        size = (8, 8)
+        mode = "RGB"
+
+        def seek(self, _index: int) -> None:
+            return None
+
+        def __enter__(self) -> _Avif:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(Image, "open", lambda *_args, **_kwargs: _Avif())
+    with pytest.raises(GuardCheckFailed, match="2 frames"):
+        singguard.downscale(b"\x00avif")
+
+
+def test_downscale_judges_an_mpo_by_its_primary_frame() -> None:
+    """An MPO's second frame is a gain map or preview, not a second picture."""
+    primary = Image.new("RGB", (2000, 1000), (0, 0, 255))
+    extra = Image.new("RGB", (2000, 1000), (255, 0, 0))
+    buf = io.BytesIO()
+    primary.save(buf, "MPO", save_all=True, append_images=[extra])
+    out = singguard.downscale(buf.getvalue())
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format == "JPEG" and getattr(im, "n_frames", 1) == 1
+        assert max(im.size) <= singguard.MAX_EDGE
+        pixel = im.convert("RGB").getpixel((im.size[0] // 2, im.size[1] // 2))
+        assert pixel[2] > pixel[0]
+
+
+def test_downscale_saves_a_palette_alpha_image_as_png() -> None:
+    """Mode PA is alpha, and PNG cannot encode it, so the shrink converts to RGBA first."""
+    buf = io.BytesIO()
+    Image.new("PA", (2000, 1000), (3, 255)).save(buf, "TIFF")
+    out = singguard.downscale(buf.getvalue())
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format == "PNG" and max(im.size) <= singguard.MAX_EDGE
 
 
 def test_singguard_without_pillow_fails_at_construction(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -608,7 +655,7 @@ def test_ocr_read_refuses_an_unknown_priority_before_sending(ocr_server, priorit
 
 @pytest.mark.parametrize("header", [{"X-Argus-Test": "a\nb"}, {"X-Argus-Test\r\nX-Evil": "1"}, {"X-A\nB": "1"}])
 def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server, header: dict[str, str]) -> None:
-    from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
+    from argus_cortex.moderation.transport import post_json
 
     fake, url = ocr_server
     with pytest.raises(ModerationConfigError, match="line break"):
@@ -618,12 +665,59 @@ def test_post_json_refuses_a_header_line_break_as_a_config_error(ocr_server, hea
 
 @pytest.mark.parametrize("content_type", ["text/plain\r\nX-Evil: 1", "a\nb", "x\ry"])
 def test_post_json_refuses_a_content_type_line_break_as_a_config_error(ocr_server, content_type: str) -> None:
-    from argus_cortex.moderation._http import post_json  # noqa: PLC0415 - the private helper under test
+    from argus_cortex.moderation.transport import post_json
 
     fake, url = ocr_server
     with pytest.raises(ModerationConfigError, match="Content-Type.*line break"):
         post_json(f"{url}/infer", b"", content_type, 5, "OCR", OcrCheckFailed)
     assert fake.seen == []
+
+
+def test_request_json_refuses_a_header_line_break_too(ocr_server) -> None:
+    fake, url = ocr_server
+    with pytest.raises(ModerationConfigError, match="line break"):
+        transport.request_json("POST", f"{url}/infer", b"", {"X-A": "1\r\nX-Evil: 1"}, 5, "OCR", OcrCheckFailed)
+    assert fake.seen == []
+
+
+@pytest.mark.parametrize(("status", "reason"), [(200, None), (404, None), (503, "returned HTTP 503")])
+def test_unreachable_counts_any_answer_below_500_as_up(status: int, reason: str | None) -> None:
+    sent: list[str | None] = []
+
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            sent.append(self.headers.get("Authorization"))
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert transport.unreachable(f"http://user:pw@127.0.0.1:{server.server_port}/health", 5) == reason
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert sent == ["Basic dXNlcjpwdw=="]
+
+
+def test_unreachable_names_the_reason_and_never_the_url() -> None:
+    why = transport.unreachable("http://user:hunter2@127.0.0.1:1/health", 2)
+    assert why is not None and why.startswith("is not answering: ") and "hunter2" not in why
+    assert transport.unreachable("file:///etc/passwd", 2) == "is not an http(s) URL"
+
+
+def test_the_old_private_module_still_serves_released_curators() -> None:
+    """Released curators import these from ``moderation._http``; it goes once curator's dev does not."""
+    from argus_cortex.moderation import _http
+
+    assert _http._request_json is transport.request_json
+    assert singguard._EXPLANATION_MAX == singguard.EXPLANATION_MAX
+    assert _http._OPENER is transport._OPENER and _http._split_credentials is transport._split_credentials
+    for name in ("CheckFailed", "is_number", "multipart_image", "post_json", "service_url", "sibling_url"):
+        assert getattr(_http, name) is getattr(transport, name)
 
 
 def test_ocr_transcript_keeps_reading_order_and_filters_by_score(ocr_server) -> None:
@@ -667,7 +761,7 @@ def test_normalize_text_keeps_combining_marks() -> None:
 
 
 def test_is_number_refuses_an_int_past_the_float_range() -> None:
-    from argus_cortex.moderation._http import is_number
+    from argus_cortex.moderation.transport import is_number
 
     huge = json.loads("1" + "0" * 400)  # json.loads returns it exactly; math.isfinite alone raises OverflowError
     assert not is_number(huge) and not is_number(-huge)
@@ -883,9 +977,7 @@ def test_a_redirect_from_https_down_to_http_is_refused() -> None:
     import urllib.error  # noqa: PLC0415
     import urllib.request  # noqa: PLC0415
 
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
-    handler = _http._OriginBoundRedirects()
+    handler = transport._OriginBoundRedirects()
     req = urllib.request.Request("https://guard.test/infer", headers={"Authorization": "Basic x"})
     with pytest.raises(urllib.error.HTTPError, match="https to http"):
         handler.redirect_request(req, None, 302, "Found", {}, "http://guard.test/infer")

@@ -13,6 +13,14 @@ JSON ``{"detail": ...}``, let reads through. :class:`WriteGuard` is that one
 gate, parameterised by a *refuse* predicate; :func:`constant_refuse` and
 :func:`cross_site_refuse` are the two predicates the suite needs today.
 
+:class:`HostGuard` covers every HTTP request, reads included. A page loaded from
+a DNS-rebound name can otherwise read a loopback or LAN service: the browser
+sends the attacker's name as ``Host``, and ADR-0012's token gates writes only.
+The ``Host`` must be an IP literal, ``localhost``, or a name in the same
+*trusted_hosts* list ``cross_site_refuse`` takes. A caller that reaches the
+service by a DNS name (a compose service name, a host name, a reverse proxy's
+forwarded ``Host``) lists that name.
+
 The guard is deliberately **pure ASGI**, not Starlette's ``BaseHTTPMiddleware``:
 ``BaseHTTPMiddleware`` runs the response through an anyio memory stream, which
 buffers the SSE / NDJSON streams these servers return and adds a hop to every
@@ -47,11 +55,14 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+import re
+import socket
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
 from argus_cortex import settings
 from argus_cortex.auth import _token, bearer
+from argus_cortex.limits import TooLarge
 from argus_cortex.net import is_loopback_host
 from argus_cortex.settings import Setting
 
@@ -59,7 +70,7 @@ try:
     from starlette.datastructures import Headers
     from starlette.requests import HTTPConnection
     from starlette.responses import JSONResponse
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 except ImportError as exc:  # pragma: no cover
     raise ImportError("argus_cortex.server requires Starlette: pip install argus-cortex[server]") from exc
 
@@ -69,6 +80,8 @@ __all__ = [
     "READ_METHODS",
     "TRUTHY",
     "UNSAFE_METHODS",
+    "BodyCap",
+    "HostGuard",
     "Refuse",
     "WriteGuard",
     "api_token",
@@ -98,14 +111,21 @@ FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
 _log = logging.getLogger(__name__)
 
 
-def env_flag(name: str) -> bool:
+def env_flag(name: str | Setting) -> bool:
     """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
 
     Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
     like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
     off would leave a protection flag disabled.
+
+    *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
+    on. The error then names the variable that holds the value.
     """
-    raw = settings.get(name, "").lower()
+    if isinstance(name, Setting):
+        raw = (name.get() or "").lower()
+        name = (name.source() or "").partition(":")[2] or name.name
+    else:
+        raw = settings.get(name, "").lower()
     if raw in TRUTHY:
         return True
     if raw in FALSY:
@@ -116,6 +136,135 @@ def env_flag(name: str) -> bool:
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a
 # ``403`` detail message to refuse it, or ``None`` to let it through.
 Refuse = Callable[[Scope, Headers], "str | None"]
+
+
+class BodyCap:
+    """Pure-ASGI request body size cap (streaming-safe, never buffers responses).
+
+    Checks every ``Content-Length`` header before reading (conflicting or non-numeric values return ``400``,
+    over-cap returns ``413`` with ``Connection: close`` so multipart parsers never spool). Chunked bodies are
+    counted as chunks arrive through ``receive``; once past the cap the app's read raises :class:`TooLarge`, its
+    unsent response is replaced by ``413``, and if ``http.response.start`` was already sent the error is re-raised
+    so the ASGI server drops the connection instead of sending a second status line.
+
+    Pass a default *max_bytes* (int or 0-arg callable), *path_caps* (exact path -> int or callable), or both.
+    A path is matched as sent, then without the app's ``root_path`` (a mount, or a proxy prefix).
+    Paths matching neither pass through untouched. *methods* defaults to :data:`UNSAFE_METHODS`. *error_key* sets
+    the JSON error field (``"detail"`` by default; pass ``"error"`` for services whose clients read ``{"error": ...}``).
+
+    Note: :class:`TooLarge` subclasses ``ValueError``; handlers catching ``ValueError`` around body reads should
+    re-raise ``TooLarge`` so an oversized chunked request aborts before running handler side effects."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int | Callable[[], int] | None = None,
+        *,
+        path_caps: Mapping[str, int | Callable[[], int]] | None = None,
+        methods: Iterable[str] = UNSAFE_METHODS,
+        error_key: str = "detail",
+        what: str = "request body",
+    ) -> None:
+        caps = dict(path_caps or {})
+        if max_bytes is None and not caps:
+            raise ValueError("BodyCap requires max_bytes or path_caps")
+        if isinstance(max_bytes, int) and max_bytes < 0:
+            raise ValueError("BodyCap limit must be non-negative")
+        for p, spec in caps.items():
+            if isinstance(spec, int) and spec < 0:
+                raise ValueError(f"BodyCap limit for {p!r} must be non-negative")
+        self.app = app
+        self._default_cap = max_bytes
+        self._path_caps = caps
+        self._methods = frozenset(m.upper() for m in methods)
+        self._error_key = error_key
+        self._what = what
+
+    def _cap_for(self, scope: Scope) -> int | None:
+        path = scope.get("path", "")
+        # Under a mount, or uvicorn's --root-path, the path carries that prefix and the app's own routes don't name it.
+        route = path.removeprefix(scope.get("root_path", "").rstrip("/"))
+        spec = self._path_caps.get(path, self._path_caps.get(route, self._default_cap))
+        if spec is None:
+            return None
+        cap = spec() if callable(spec) else spec
+        if cap < 0:
+            raise ValueError("BodyCap limit must be non-negative")
+        return cap
+
+    async def _refuse(self, scope: Scope, receive: Receive, send: Send, cap: int) -> None:
+        _log.warning("request body over cap: path=%r cap_bytes=%d", scope.get("path"), cap)
+        body = {self._error_key: f"{self._what} is larger than {cap} bytes"}
+        await JSONResponse(body, status_code=413, headers={"Connection": "close"})(scope, receive, send)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"].upper() not in self._methods:
+            await self.app(scope, receive, send)
+            return
+        cap = self._cap_for(scope)
+        if cap is None:
+            await self.app(scope, receive, send)
+            return
+        # Inspect every Content-Length header, not dict()'s last one: conflicting values are malformed.
+        lengths = {v.strip(b" \t") for k, v in scope.get("headers", ()) if k.lower() == b"content-length"}
+        if len(lengths) > 1:
+            await JSONResponse(
+                {self._error_key: "conflicting Content-Length headers"},
+                status_code=400,
+                headers={"Connection": "close"},
+            )(scope, receive, send)
+            return
+        raw = next(iter(lengths), None)
+        if raw is not None:
+            if not (raw.isascii() and raw.isdigit()) or len(raw) > 19:
+                await JSONResponse(
+                    {self._error_key: "Content-Length is not a number"},
+                    status_code=400,
+                    headers={"Connection": "close"},
+                )(scope, receive, send)
+                return
+            if int(raw) > cap:
+                await self._refuse(scope, receive, send, cap)
+                return
+
+        seen = 0
+        over = False
+        started = False
+
+        async def counted() -> Message:
+            nonlocal seen, over
+            if over:
+                raise TooLarge(self._what, cap)
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > cap:
+                    over = True
+                    raise TooLarge(self._what, cap)
+            return message
+
+        async def guarded(message: Message) -> None:
+            nonlocal started
+            if not over:
+                if message["type"] == "http.response.start":
+                    started = True
+                await send(message)
+
+        try:
+            await self.app(scope, counted, guarded)
+        except TooLarge:
+            if not over:
+                raise
+        except Exception:
+            if not (over and not started):
+                raise
+        if over:
+            if started:
+                _log.warning(
+                    "request body over cap after response started: path=%r cap_bytes=%d", scope.get("path"), cap
+                )
+                raise TooLarge(f"{self._what} (response already started)", cap)
+            await self._refuse(scope, receive, send, cap)
 
 
 class WriteGuard:
@@ -146,6 +295,35 @@ class WriteGuard:
         await self.app(scope, receive, send)
 
 
+class HostGuard:
+    """Pure-ASGI gate on the ``Host`` of every HTTP request, reads included.
+
+    ``WriteGuard`` sees only unsafe methods, so a page loaded from a DNS-rebound
+    name could still read a service bound on loopback or a LAN address. This
+    answers ``403`` ``{"detail": "untrusted Host"}`` unless the ``Host`` is an IP
+    literal, ``localhost``, or a name in *trusted_hosts* — the same list
+    :func:`cross_site_refuse` takes. A missing or unparseable ``Host`` is refused.
+
+    Register it *after* ``WriteGuard`` and *before* ``CORSMiddleware``
+    (``add_middleware`` inserts at the top of the stack, so the last added is
+    outermost). A refused read then still gets CORS headers, and a refused write
+    is decided by the Host gate first.
+    """
+
+    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = ()) -> None:
+        self.app = app
+        self.trusted = _trusted_host_set(trusted_hosts)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            host = Headers(scope=scope).get("host")
+            name = _host_name(host) if host else None
+            if name is None or (name not in self.trusted and not _rebind_proof(name)):
+                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def constant_refuse(message: str) -> Refuse:
     """A :class:`WriteGuard` predicate refusing *every* unsafe request with the
     same *message* — read-only / replay mode, where no write is ever allowed.
@@ -160,12 +338,27 @@ def constant_refuse(message: str) -> Refuse:
     return _refuse
 
 
+# Dotted numeric forms libc's inet_aton accepts (``127.1``, ``0x7f.0.0.1``) and
+# ``ipaddress`` does not. A DNS name cannot match: every label is digits or ``0x`` hex.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+
+
+def _trusted_host_set(trusted_hosts: Iterable[str]) -> set[str]:
+    """Lower-cased trusted host names, with trailing DNS dots stripped."""
+    return {h.strip().lower().rstrip(".") for h in trusted_hosts if h.strip()}
+
+
 def _host_name(hostport: str) -> str | None:
-    """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased."""
+    """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased.
+
+    Trailing DNS dots are stripped, so ``localhost.`` and ``curator.`` match the
+    same names as ``localhost`` and ``curator``.
+    """
     try:
-        return urlsplit("//" + hostport).hostname
+        name = urlsplit("//" + hostport).hostname
     except ValueError:
         return None
+    return name.rstrip(".") if name else None
 
 
 def _rebind_proof(host: str) -> bool:
@@ -174,18 +367,33 @@ def _rebind_proof(host: str) -> bool:
     A rebinding page is loaded from the attacker's own hostname, so its Host
     header carries that name. An IP literal or ``localhost`` (with or without a
     port; IPv6 as ``[::1]:8080``) can only be sent by a page loaded from that
-    address, which a remote attacker does not control. The hostname is compared
-    case-insensitively after stripping the port.
+    address, which a remote attacker does not control. Shorthand IPv4 that
+    ``inet_aton`` accepts (``127.1``, ``0x7f.0.0.1``) is an address too, not a
+    name. The hostname is compared case-insensitively after stripping the port
+    and trailing DNS dots.
     """
-    # Prefer a port-stripped hostname; fall back to the stripped input so a bare
-    # IPv6 literal (``::1``, which urlsplit rejects without brackets) still works
-    # when a caller already stripped the port.
-    name = _host_name(host) or host.strip().lower()
+    # A bare address is checked before a port is looked for, so an IPv6 literal whose
+    # brackets a caller already stripped (``HostGuard`` does) still counts as one.
+    try:
+        ipaddress.ip_address(host.strip())  # first: _host_name reads a bare "fd12::1" as host "fd12", port ":1"
+    except ValueError:
+        pass
+    else:
+        return True
+    name = _host_name(host) or host.strip().lower().rstrip(".")
     if name == "localhost":
         return True
     try:
         ipaddress.ip_address(name)
     except ValueError:
+        pass
+    else:
+        return True
+    if _NUMERIC_HOST.fullmatch(name) is None:
+        return False
+    try:
+        socket.inet_aton(name)
+    except OSError:
         return False
     return True
 
@@ -215,7 +423,7 @@ def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[st
     * anything else -> refused.
     """
     trusted = set(trusted_origins)
-    hosts = {h.strip().lower() for h in trusted_hosts if h.strip()}
+    hosts = _trusted_host_set(trusted_hosts)
 
     def _refuse(scope: Scope, headers: Headers) -> str | None:
         origin = headers.get("origin")

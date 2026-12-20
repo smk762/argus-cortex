@@ -8,6 +8,14 @@ Read request bodies, uploads, base64 payloads and images through these instead o
   malformed one is refused, and a chunked body (no length) is counted as it streams.
 * :func:`read_upload`: reads an ``UploadFile`` in chunks and stops at the cap (``upload.read()``
   reads everything).
+* :func:`read_response`: the same cap for an answer from another service opened with ``urllib`` (or any
+  object with ``read1``), plus a total deadline: ``urlopen``'s timeout bounds each read, so a server sending a byte
+  at a time never hits it. For a URL that isn't the operator's, use ``net.fetch``, which caps the body itself.
+* :func:`read_member`: reads one member from a ``ZipFile`` or ``TarFile`` up to a byte cap, checking both its
+  declared size and the bytes decompression actually yields (and refusing non-regular tar members or zip methods
+  stdlib cannot bound).
+* :func:`read_file_capped`: reads a local file or binary stream up to a byte cap (``fstat`` check on regular files
+  plus chunked reading for pipes and growing files).
 * :func:`decode_base64`: checks the *encoded* length before decoding, then the decoded size.
   A ``data:...;base64,`` prefix is accepted.
 * :func:`open_image`: checks the pixel count from the header before anything is decoded, and only
@@ -28,8 +36,16 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import io
-from typing import TYPE_CHECKING, Any, NamedTuple
+import os
+import stat
+import tarfile
+import time
+import zipfile
+import zlib
+from http.client import IncompleteRead
+from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
 if TYPE_CHECKING:  # pragma: no cover
     import numpy as np
@@ -47,6 +63,9 @@ __all__ = [
     "open_audio",
     "open_image",
     "read_body",
+    "read_file_capped",
+    "read_member",
+    "read_response",
     "read_upload",
 ]
 
@@ -108,6 +127,179 @@ async def read_upload(upload: Any, max_bytes: int, *, what: str = "upload", chun
         body += part
         if len(body) > max_bytes:
             raise TooLarge(what, max_bytes)
+
+
+def read_response(
+    resp: Any, max_bytes: int, *, deadline: float | None = None, what: str = "response body", chunk: int = 64 * 1024
+) -> bytes:
+    """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
+    :class:`TooLarge`. With *deadline*, ``TimeoutError`` once that many seconds pass with the body unfinished; a
+    read already waiting can still take up to the socket's own timeout. A connection dropped before the declared
+    length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
+
+    A declared ``Content-Length`` over the cap is refused before reading; a malformed one is :class:`BadInput`."""
+    headers = getattr(resp, "headers", None)
+    declared = _declared(headers) if headers is not None else None
+    if declared is not None and declared > max_bytes:
+        raise TooLarge(what, max_bytes)
+    ends = None if deadline is None else time.monotonic() + deadline
+    body = bytearray()
+    while True:
+        if ends is not None and time.monotonic() >= ends:
+            raise TimeoutError(f"{what} took longer than {deadline:g}s to arrive")
+        # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
+        part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
+        if not part:
+            # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
+            owed = getattr(resp, "length", None)
+            if isinstance(owed, int) and owed > 0:
+                raise IncompleteRead(bytes(body), owed)
+            return bytes(body)
+        body += part
+        if len(body) > max_bytes:
+            raise TooLarge(what, max_bytes)
+
+
+# What reading a corrupt or unsupported member raises.
+_ARCHIVE_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    zlib.error,
+    OSError,
+    EOFError,
+    RuntimeError,
+    ValueError,
+)
+with contextlib.suppress(ImportError):  # a CPython built without liblzma: tarfile and zipfile import without it too
+    from lzma import LZMAError
+
+    _ARCHIVE_ERRORS += (LZMAError,)
+
+_ZIP_BOUNDED_METHODS: tuple[int, ...] = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+
+
+def _read_stream_capped(stream: Any, max_bytes: int, *, what: str, chunk: int) -> bytes:
+    if chunk < 1:
+        raise ValueError("chunk must be positive")
+    body = bytearray()
+    while True:
+        part = stream.read(min(chunk, max_bytes + 1 - len(body)))
+        if not part:
+            return bytes(body)
+        body += part
+        if len(body) > max_bytes:
+            raise TooLarge(what, max_bytes)
+
+
+def read_file_capped(
+    source: str | os.PathLike[str] | BinaryIO,
+    max_bytes: int,
+    *,
+    what: str = "file",
+    chunk: int = CHUNK,
+) -> bytes:
+    """Read a local file or binary stream up to *max_bytes*, else :class:`TooLarge`.
+
+    For a path, ``fstat`` refuses an oversized regular file before allocating; the stream is still read in chunks
+    up to *max_bytes* + 1 so growing files, pipes and ``/proc`` entries stay bounded too."""
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
+    if isinstance(source, (str, os.PathLike)):
+        with open(source, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if stat.S_ISREG(st.st_mode) and st.st_size > max_bytes:
+                raise TooLarge(what, max_bytes)
+            return _read_stream_capped(fh, max_bytes, what=what, chunk=chunk)
+    return _read_stream_capped(source, max_bytes, what=what, chunk=chunk)
+
+
+def read_member(
+    archive: zipfile.ZipFile | tarfile.TarFile,
+    member: str | zipfile.ZipInfo | tarfile.TarInfo,
+    max_bytes: int,
+    *,
+    strict_size: bool = False,
+    allowed_compress: tuple[int, ...] = _ZIP_BOUNDED_METHODS,
+    what: str | None = None,
+    chunk: int = CHUNK,
+) -> bytes:
+    """Read one member from a ``ZipFile`` or ``TarFile``, at most *max_bytes*.
+
+    Refuses the member before opening if its header declares more than *max_bytes*, then counts the bytes
+    decompression actually yields (a header can lie: zip bombs). For a zip, refuses compression methods outside
+    *allowed_compress* (default ``ZIP_STORED`` and ``ZIP_DEFLATED``, the methods stdlib bounds cleanly); with
+    *strict_size*, also refuses when decompressed bytes exceed the header's ``file_size``. For a tar, refuses
+    non-regular members (symlinks, directories, devices, FIFOs).
+
+    :class:`TooLarge` over the cap; :class:`BadInput` for a missing, non-regular, unsupported or corrupt member."""
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
+    if chunk < 1:
+        raise ValueError("chunk must be positive")
+    if isinstance(archive, zipfile.ZipFile):
+        if isinstance(member, zipfile.ZipInfo):
+            info = member
+        elif isinstance(member, str):
+            try:
+                info = archive.getinfo(member)
+            except KeyError as exc:
+                raise BadInput(f"{what or member} is not in the archive") from exc
+        else:
+            raise TypeError("ZipFile member must be a str or ZipInfo")
+        label = what or info.filename
+        if info.is_dir():
+            raise BadInput(f"{label} is not a regular file in the archive")
+        if info.file_size < 0:
+            raise BadInput(f"{label} declares a negative size ({info.file_size})")
+        if info.file_size > max_bytes:
+            raise TooLarge(label, max_bytes)
+        if info.compress_type not in allowed_compress:
+            raise BadInput(f"{label} uses an unsupported zip compression method ({info.compress_type})")
+        cap = min(max_bytes, info.file_size) if strict_size else max_bytes
+        body = bytearray()
+        try:
+            with archive.open(info) as fh:
+                while True:
+                    part = fh.read(min(chunk, cap + 1 - len(body)))
+                    if not part:
+                        return bytes(body)
+                    body += part
+                    if len(body) > max_bytes:
+                        raise TooLarge(label, max_bytes)
+                    if strict_size and len(body) > info.file_size:
+                        raise BadInput(f"{label} unpacks to more than its declared size ({info.file_size} bytes)")
+        except (TooLarge, BadInput):
+            raise
+        except _ARCHIVE_ERRORS as exc:
+            raise BadInput(f"cannot read {label} from archive: {exc}") from exc
+    if isinstance(archive, tarfile.TarFile):
+        try:
+            if isinstance(member, tarfile.TarInfo):
+                tinfo = member
+            elif isinstance(member, str):
+                try:
+                    tinfo = archive.getmember(member)
+                except KeyError as exc:
+                    raise BadInput(f"{what or member} is not in the archive") from exc
+            else:
+                raise TypeError("TarFile member must be a str or TarInfo")
+            label = what or tinfo.name
+            if not tinfo.isfile():
+                raise BadInput(f"{label} is not a regular file in the archive")
+            if tinfo.size < 0:
+                raise BadInput(f"{label} declares a negative size ({tinfo.size})")
+            if tinfo.size > max_bytes:
+                raise TooLarge(label, max_bytes)
+            extracted = archive.extractfile(tinfo)
+            if extracted is None:
+                raise BadInput(f"{label} cannot be extracted as a file")
+            with extracted as fh:
+                return _read_stream_capped(fh, max_bytes, what=label, chunk=chunk)
+        except (TooLarge, BadInput, TypeError):
+            raise
+        except _ARCHIVE_ERRORS as exc:
+            raise BadInput(f"cannot read {what or member!s} from archive: {exc}") from exc
+    raise TypeError("archive must be a ZipFile or TarFile")
 
 
 def _max_encoded(max_bytes: int) -> int:

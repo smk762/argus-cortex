@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -93,8 +94,12 @@ def test_migration_never_opens_a_mutating_admin_route() -> None:
     that flag out for every route that happens to be open today.
     """
     text = (Path(__file__).resolve().parents[1] / "docs" / "paved-roads.md").read_text(encoding="utf-8")
-    section = text.split("## 3. ", 1)[1].split("### 3a.", 1)[0]
-    assert "codemod passes `open_when_unset=True`" not in section
+    found = re.search(r"^## 3\. .*?(?=^## |\Z)", text, re.M | re.S)
+    assert found, "docs/paved-roads.md needs a '## 3. ' section"
+    section = found.group()
+    assert "Migrating a hand-written admin check" in section
+    assert "### 3a." in section
+    assert not re.search(r"codemod\s+(passes|adds|sets|writes)[^.|\n]*open_when_unset\s*=\s*True", section, re.I)
     assert "Never `open_when_unset=True`" in section
     assert "network-reachable service" in section
     assert "/admin/evict" in section and "DELETE /tenants" in section

@@ -31,8 +31,10 @@ def _pypi(name: str) -> str:
     return f"https://pypi.org/project/{name}/"
 
 
-def _demo(sub: str) -> str:
-    return f"https://{sub}.dragonhound.dev"
+def _demo(sub: str, path: str = "") -> str:
+    if path and not path.startswith("/"):
+        raise ValueError(f"demo path {path!r} must start with '/'")  # else it would run into the host name
+    return f"https://{sub}.dragonhound.dev{path}"
 
 
 def _github(repo: str) -> str:
@@ -61,12 +63,17 @@ class PackageLinks:
         raise ValueError(f"{self.name} has no links")  # every entry has at least its repo
 
 
-def _package(name: str, *, docs: str | None = None, pypi: bool = True, demo: str | None = None) -> PackageLinks:
+def _package(
+    name: str, *, docs: str | None = None, pypi: bool = True, demo: str | None = None, demo_path: str = ""
+) -> PackageLinks:
+    """``demo`` is the demo's subdomain; ``demo_path`` is for a demo that is one page of another demo's site."""
+    if demo_path and not demo:
+        raise ValueError(f"{name}: demo_path without demo")
     return PackageLinks(
         name=name,
         docs=_docs(docs) if docs else None,
         pypi=_pypi(name) if pypi else None,
-        demo=_demo(demo) if demo else None,
+        demo=_demo(demo, demo_path) if demo else None,
         github=_github(name),
     )
 
@@ -78,7 +85,7 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-quarry", docs="quarry", demo="quarry"),
         _package("argus-curator", docs="curator", demo="cull"),
         _package("argus-lens", docs="lens", demo="lightbox"),
-        _package("argus-forge", docs="forge"),
+        _package("argus-forge", docs="forge", demo="studio", demo_path="/forge/"),  # Studio's Forge page
         _package("argus-proof", docs="proof", demo="proof"),
         _package("argus-atlas", docs="atlas", demo="atlas"),
         _package("argus-darkroom", docs="darkroom", demo="safelight"),
@@ -90,7 +97,7 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-iris", docs="iris", demo="iris"),
         _package("argus-scout", docs="scout"),
         _package("argus-herald", docs="herald"),
-        _package("argus-retina", docs="retina", pypi=False),
+        _package("argus-retina", docs="retina", pypi=False, demo="retina"),
         _package("argus-studio", pypi=False, demo="studio"),
         # The UIs and static sites: no docs page and not on PyPI, so each links to its hosted demo.
         _package("argus-safelight", pypi=False, demo="safelight"),
@@ -100,7 +107,7 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-assay", pypi=False, demo="assay"),
         _package("argus-realms", pypi=False, demo="realms"),
         _package("argus-handbook", pypi=False, demo="docs"),
-        _package("ai-code-auditor", docs="auditor", pypi=False),
+        _package("ai-code-auditor", docs="auditor", pypi=False, demo="auditor"),
     )
 }
 

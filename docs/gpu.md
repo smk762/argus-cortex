@@ -41,12 +41,15 @@ Each GPU service's compose file mounts the directory at the same path and joins 
 
 Without `ARGUS_GPU_LEASE_PATH`, the lock is `/run/argus-gpu/argus-gpu.lock` when that directory exists, else
 `$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else `<tempdir>/argus-gpu-<uid>.lock` (a fixed name in a
-shared tempdir would let another uid plant or hold the path). The lease makes the file `0660` when it owns it, whatever
-the umask, and narrows a file an older cortex made `0666`. It still refuses a symlink or anything but a regular file at
-the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`, or a world-writable
-temp dir) is refused: any local user could create the lock first and hold it forever. Set
-`ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only during cutover; then each coordinator logs one warning that names this
-directory.
+shared tempdir would let another uid plant or hold the path). That tempdir path is not a lease a shared host should
+take: its directory is world-writable, and the next paragraph refuses a lease there. Shared hosts use
+`/run/argus-gpu`, mode `3770`, group `argus`. The lease makes the file `0660` when it owns it, whatever
+the umask, and narrows a file an older cortex made `0666`. A file that stays open to other users (a pre-existing
+`0666` this process does not own, or a chmod that did not stick) is refused, not used. It still refuses a symlink
+or anything but a regular file at the lock path. A lock directory every user can write to (the old `/tmp/argus-gpu`,
+mode `1777`, or a world-writable temp dir) is refused: any local user could create the lock first and hold it
+forever. Set `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1` only during cutover; then each coordinator logs one warning that
+names this directory.
 
 ### Moving from `/tmp/argus-gpu`
 
@@ -72,7 +75,8 @@ directory.
 
 - **The holder says who it is.** Once it has the lock, the holder writes a short record into the lock file: the
   `caller` it passed, its pid, its hostname (a container's id) and when it took the lock. Nothing in it is a secret.
-  It clears the file before it lets go.
+  It clears the file before it lets go. A holder that crashes or is killed cannot clear it, so the record
+  can be stale: a waiter treats it as a hint while the lock is held, and the next holder overwrites it.
 - **A waiter that times out names it.** `GpuLeaseTimeout`'s message and a warning log line say
   `held by lens-caption (pid 41 on 3f2a9c) for 412s (since 2026-12-09T10:00:00+00:00)`. A pid is the holder's own
   container's. With no record, or one it can't read (a holder on an older cortex, some other program), it says

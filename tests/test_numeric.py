@@ -33,3 +33,26 @@ def test_always_in_range(x: float) -> None:
 
 def test_exported_at_the_top_level() -> None:
     assert "clamp01" in argus_cortex.__all__
+    assert argus_cortex.clamp01 is clamp01
+
+
+def test_the_unreleased_clamp01_note_matches_the_default() -> None:
+    """+inf clamps to 1.0. The unreleased note must not say ±inf maps to 0.0."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    assert "maps NaN and `±inf` to `0.0`" not in unreleased
+    assert clamp01(math.inf) == 1.0 and clamp01(-math.inf) == 0.0
+
+
+@pytest.mark.parametrize("x", [math.nan, math.inf, -math.inf])
+def test_pass_non_finite_returns_it_unchanged(x: float) -> None:
+    """For a caller whose own [0, 1] check should refuse an unmeasured score, not rank it."""
+    got = clamp01(x, pass_non_finite=True)
+    assert got is x or (math.isnan(got) and math.isnan(x))
+
+
+@given(st.floats(allow_nan=False, allow_infinity=False))
+def test_pass_non_finite_clamps_a_finite_value_the_same(x: float) -> None:
+    assert clamp01(x, pass_non_finite=True) == clamp01(x)

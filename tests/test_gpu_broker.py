@@ -435,6 +435,45 @@ def test_a_broker_that_ignores_wait_is_not_hammered() -> None:
     assert broker._polls["L1"] > 10**6 - 8  # about 4 polls in 0.2 s, not thousands
 
 
+class _RepostAcceptedThenLost(FakeBroker):
+    """The broker restarts, accepts the re-POST under a new id, and drops that response."""
+
+    lost_id: str | None = None
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.startswith("/leases/"):
+            return httpx.Response(404)
+        if request.method == "POST" and path == "/leases":
+            body = json.loads(request.content) if request.content else {}
+            if self.lost_id is not None and body.get("wait_s") == 0:
+                self.requests.append(body)
+                return httpx.Response(
+                    200, json=self._status(self.lost_id, "queued", position=1, reason="waiting for VRAM")
+                )
+            if len(self.requests) >= 1 and self.lost_id is None:
+                self.requests.append(body)
+                self.lost_id = f"L{next(self._ids)}"
+                raise httpx.ConnectError("timed out", request=request)
+        return super()._handle(request)
+
+
+def test_a_lost_repost_after_restart_cancels_the_new_lease_not_the_forgotten_one() -> None:
+    broker = _RepostAcceptedThenLost(polls_before_grant=1)
+    with _coordinator(broker).lease(caller="x", min_vram_mb=100) as handle:
+        assert handle.via == "fallback"
+    assert broker.lost_id is not None
+    assert broker.releases[broker.lost_id]["outcome"] == "cancelled"
+
+
+async def test_async_lost_repost_after_restart_cancels_the_new_lease() -> None:
+    broker = _RepostAcceptedThenLost(polls_before_grant=1)
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=100) as handle:
+        assert handle.via == "fallback"
+    assert broker.lost_id is not None
+    assert broker.releases[broker.lost_id]["outcome"] == "cancelled"
+
+
 def test_queued_lease_lost_by_a_restarted_broker_is_requested_again() -> None:
     broker = FakeBroker(polls_before_grant=2)
     coordinator = _coordinator(broker)
@@ -691,6 +730,64 @@ async def test_async_granted_and_released() -> None:
 async def test_async_falls_back_when_down() -> None:
     async with _coordinator(FakeBroker(down=True)).alease(caller="x", min_vram_mb=1) as handle:
         assert handle.via == "fallback"
+
+
+def test_keyboard_interrupt_during_the_first_post_cancels_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = FakeBroker()
+    coordinator = _coordinator(broker)
+    real = coordinator._post_lease
+
+    def interrupt(client: Any, req: Any) -> Any:
+        if req.wait_s != 0.0:
+            raise KeyboardInterrupt
+        return real(client, req)
+
+    monkeypatch.setattr(coordinator, "_post_lease", interrupt)
+    with pytest.raises(KeyboardInterrupt), coordinator.lease(caller="x", min_vram_mb=1):
+        pass
+    assert broker.releases and next(iter(broker.releases.values()))["outcome"] == "cancelled"
+
+
+async def test_a_cancel_during_the_first_post_releases_the_queued_lease() -> None:
+    started = asyncio.Event()
+    released: dict[str, object] = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        path = request.url.path
+        if request.method == "POST" and path == "/leases":
+            if body.get("wait_s") == 0:
+                return httpx.Response(
+                    200,
+                    json={"lease_version": "1.0", "lease_id": "L1", "state": "queued", "ttl_s": 60, "position": 1},
+                )
+            started.set()
+            await asyncio.sleep(30)
+            return httpx.Response(200, json={"lease_version": "1.0", "lease_id": "L1", "state": "granted", "ttl_s": 60})
+        if path.endswith("/release"):
+            released.update(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    coordinator = BrokerCoordinator(
+        "http://iris:8120/",
+        tenant="argus-darkroom",
+        timeout_s=30,
+        async_transport=httpx.MockTransport(handler),
+        detect_container=False,
+        fallback=NullCoordinator(),
+    )
+
+    async def take() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            pass
+
+    task = asyncio.create_task(take())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert released.get("outcome") == "cancelled"
 
 
 async def test_async_cancel_while_queued_gives_the_place_up() -> None:

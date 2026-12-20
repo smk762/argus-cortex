@@ -6,6 +6,8 @@ build/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+# consumers/check.py's default --work
+.consumer-check/
 # local service config for the optional stores (.env.example stays tracked)
 .env
 # hatch-vcs writes this at build time (version derived from git tags)

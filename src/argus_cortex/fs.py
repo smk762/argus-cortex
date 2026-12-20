@@ -11,9 +11,13 @@ What these helpers don't cover: the check-then-use race. A path is checked when 
 a symlink swapped in afterwards by someone who can write under the root is not caught. Callers
 writing into a directory others can write to need ``O_NOFOLLOW`` / ``openat``.
 
-Two more helpers are about durability, not confinement. :func:`fsync_dir` best-effort fsyncs a
-directory. :func:`write_atomic` writes bytes or text to a temporary file in the same directory,
-fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous file or the new one.
+An archive is unpacked through :func:`extract_tar`, which lets nothing it writes land outside the
+destination and leaves the destination as it was when the archive is refused.
+
+Two more helpers are about durability, not confinement. :func:`fsync_dir` fsyncs a directory, and is a
+no-op only where the platform cannot fsync one. :func:`write_atomic` writes bytes or text to a temporary
+file in the same directory, fsyncs it, and ``os.replace``s it into place, so a crash leaves the previous
+file or the new one.
 """
 
 from __future__ import annotations
@@ -21,14 +25,20 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import posixpath
 import re
+import secrets
+import shutil
 import stat
+import tarfile
 import tempfile
+import zlib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
     "SAFE_NAME",
     "PathRefused",
+    "extract_tar",
     "fsync_dir",
     "is_safe_name",
     "is_within",
@@ -182,22 +192,277 @@ def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename")
     return name
 
 
+def _member_filter(drop_escaping_links: bool):
+    def keep(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        if (member.issym() or member.islnk()) and member.name.endswith("/"):
+            # A link named "a/" is created at "a", but some CPython releases (3.13.5, Debian trixie's) judge its
+            # target from inside "a/": "a/" -> ".." passed the data filter and linked out of dest.
+            member = member.replace(name=member.name.rstrip("/"), deep=False)
+        try:
+            if (member.issym() or member.islnk()) and os.path.normpath(member.name) == ".":
+                # A link in place of the root itself: 3.12.13 and 3.13.5 let "." -> "." through, 3.14 refuses it.
+                raise tarfile.OutsideDestinationError(member, path)
+            return tarfile.data_filter(member, path)
+        except tarfile.FilterError:
+            if drop_escaping_links and (member.issym() or member.islnk()):
+                return None
+            raise
+
+    return keep
+
+
+# What a malformed archive raises besides TarError: a NUL in a pax name (ValueError), a compressed stream that is cut
+# short or corrupt.
+_MALFORMED: tuple[type[Exception], ...] = (ValueError, EOFError, zlib.error)
+with contextlib.suppress(ImportError):  # a CPython built without liblzma
+    from lzma import LZMAError
+
+    _MALFORMED += (LZMAError,)
+# An OSError that only the archive's own members can cause in a fresh, empty tree. gzip and bz2 give theirs no errno.
+_MEMBER_ERRNOS = frozenset({None, errno.EEXIST, errno.ENOTDIR, errno.EISDIR, errno.ENAMETOOLONG, errno.ELOOP})
+
+
+def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_escaping_links: bool = False) -> list[str]:
+    """Unpack every member of *tar* under *dest*: no ``..`` out of it, no link that leads out of it, no device
+    file; an absolute member name is kept under *dest*. Returns the links that were left out.
+
+    A refused archive raises ``tarfile.TarError`` and leaves *dest* as it was: members are unpacked into a
+    temporary directory beside *dest* and moved in only after every check passes. With ``drop_escaping_links`` a
+    link that leads out is left out instead of refusing the archive; every other refusal still raises.
+
+    tarfile's ``data`` filter does most of this, but is only as good as the interpreter's: CPython 3.13.5 let a
+    hard link to an escaping symlink through as a copy of that symlink, and a malformed link raises ``KeyError``
+    or ``RecursionError``. So every link is checked again after unpacking, and those two become ``ExtractError``, as do
+    a corrupt stream, a name the filesystem can't hold and members that clash with each other.
+
+    A member that can't replace what *dest* already holds (a directory onto a non-empty one, or onto a file) raises
+    ``OSError`` before anything is moved in: trees are not merged.
+
+    Not covered: the unpacked size. Cap it from the members' declared sizes first when the archive is a client's.
+    """
+    dest = Path(dest)
+    parent = dest.parent  # the same filesystem as dest, so moving the checked tree in is a rename
+    parent.mkdir(parents=True, exist_ok=True)
+    dropped: list[str] = []
+    member_filter = _member_filter(drop_escaping_links)
+
+    def keep(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        kept = member_filter(member, path)
+        if kept is None:
+            dropped.append(member.name)
+        return kept
+
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        stage = Path(tmp) / f"stage-{secrets.token_hex(16)}"
+        try:
+            tar.extractall(stage, filter=keep)
+        except KeyError as exc:
+            raise tarfile.ExtractError(f"a link to a member the archive doesn't hold: {exc}") from exc
+        except RecursionError as exc:
+            raise tarfile.ExtractError("a link that leads back to itself") from exc
+        except _MALFORMED as exc:
+            raise tarfile.ExtractError(f"the archive is malformed: {exc}") from exc
+        except OSError as exc:  # a full disk or a denied write is not the archive's doing, so it stays an OSError
+            if exc.errno not in _MEMBER_ERRNOS:
+                raise
+            raise tarfile.ExtractError(f"a member that can't be unpacked: {exc.strerror or exc}") from exc
+        escaped = _remove_escaping_links(stage)
+        if escaped and not drop_escaping_links:
+            raise tarfile.ExtractError(f"links that lead out of the tree: {', '.join(escaped[:5])}")
+        _commit_extracted(stage, dest)
+    return [*dropped, *escaped]
+
+
+def _commit_extracted(stage: Path, dest: Path) -> None:
+    """Move a checked tree into *dest*. A missing *dest* is that tree renamed; an existing one keeps its inode."""
+    if not stage.is_dir():  # an archive with no members
+        dest.mkdir(parents=True, exist_ok=True)
+    elif not dest.exists():
+        _move(stage, dest)
+    else:
+        children = list(stage.iterdir())
+        for child in children:  # all of them before the first move, so a clash leaves dest as it was
+            _refuse_clash(child, dest / child.name)
+        for child in children:
+            _move(child, dest / child.name)
+
+
+def _refuse_clash(src: Path, dst: Path) -> None:
+    """Raise the ``OSError`` that renaming *src* onto *dst* would, without moving anything."""
+    if not os.path.lexists(dst):
+        return
+    src_dir = src.is_dir() and not src.is_symlink()
+    dst_dir = dst.is_dir() and not dst.is_symlink()
+    if src_dir and not dst_dir:
+        code = errno.ENOTDIR
+    elif dst_dir and not src_dir:
+        code = errno.EISDIR
+    elif src_dir and any(dst.iterdir()):
+        code = errno.ENOTEMPTY
+    else:
+        return
+    raise OSError(code, os.strerror(code), str(dst))
+
+
+def _move(src: Path, dst: Path) -> None:
+    """Rename *src* to *dst*; across filesystems (*dest* is a mount point) copy it, links kept as links."""
+    try:
+        src.rename(dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy_onto(src, dst)
+
+
+def _same_dirent(src: Path, dst: Path) -> bool:
+    """True when *src* and *dst* name the same directory entry. Links are compared as links."""
+    try:
+        left, right = os.lstat(src), os.lstat(dst)
+    except OSError:
+        return False
+    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+
+def _discard(path: Path) -> None:
+    """Remove *path* if it is still there. A directory is removed with its contents."""
+    if not os.path.lexists(path):
+        return
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def _copy_onto(src: Path, dst: Path) -> None:
+    """Copy *src* onto *dst* with ``rename`` semantics, then remove *src*. Links stay links.
+
+    ``shutil.move`` would put *src* inside *dst* when *dst* is an existing directory, so the same
+    extract would land at a different path depending on whether the two sides share a filesystem.
+
+    The copy is written beside *dst* and then swapped into place, so a failed copy leaves *dst*
+    as it was.
+    """
+    if os.path.lexists(src) and os.path.lexists(dst) and _same_dirent(src, dst):
+        return  # rename onto itself, or onto another hard link of the same inode, is a no-op
+    src_dir = src.is_dir() and not src.is_symlink()
+    if src_dir:
+        src_res = Path(os.path.realpath(src))
+        dst_res = Path(os.path.realpath(dst))
+        if dst_res == src_res or dst_res.is_relative_to(src_res):
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), str(dst))
+    dst_exists = os.path.lexists(dst)
+    dst_dir = dst_exists and dst.is_dir() and not dst.is_symlink()
+    if dst_exists:
+        if src_dir and dst_dir:
+            if any(dst.iterdir()):
+                raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(dst))
+        elif src_dir or dst_dir:
+            raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(dst))
+    tmp = dst.parent / f".{dst.name}.{secrets.token_hex(8)}.copy"
+    try:
+        if src.is_symlink() or not src.is_dir():
+            shutil.copy2(src, tmp, follow_symlinks=False)
+        else:
+            shutil.copytree(src, tmp, symlinks=True)
+        if dst_dir:
+            held = dst.parent / f".{dst.name}.{secrets.token_hex(8)}.held"
+            dst.rename(held)
+            try:
+                os.replace(tmp, dst)
+            except OSError:
+                held.rename(dst)
+                raise
+            held.rmdir()
+        else:
+            os.replace(tmp, dst)
+    except BaseException:
+        _discard(tmp)
+        raise
+    if src.is_symlink() or not src.is_dir():
+        src.unlink()
+    else:
+        shutil.rmtree(src)
+
+
+def _stored_target_leaves_tree(tree: Path, link: Path) -> bool:
+    """True when *link*'s stored target leaves the tree once this directory is renamed.
+
+    ``realpath`` follows the link where it sits now. ``../<this directory's name>/x`` resolves
+    back inside the staging tree, then points outside after the rename onto the destination.
+    The stored target is what remains, so it is judged on its own, not through that name.
+    """
+    target = os.readlink(link)
+    if os.name == "nt":  # the host will treat ``\`` as a separator; POSIX stores it literally
+        target = target.replace("\\", "/")
+        if len(target) >= 2 and target[1] == ":":
+            return True
+    parent = link.relative_to(tree).parent.as_posix()
+    if posixpath.isabs(target):
+        return True
+    resolved = posixpath.normpath(posixpath.join(parent, target))
+    return resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved)
+
+
+def _remove_escaping_links(tree: Path) -> list[str]:
+    """Remove every symlink under *tree* that leads out of it; their paths, relative to *tree*. A directory
+    that can't be listed raises ``ExtractError`` rather than being passed over."""
+    root = Path(os.path.realpath(tree))
+    out: list[str] = []
+
+    def unreadable(exc: OSError) -> None:
+        if tree.is_dir():  # no members, no tree: nothing to check
+            raise tarfile.ExtractError(f"can't check {exc.filename} for links out of the tree") from exc
+
+    for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
+        for name in dirnames + filenames:
+            p = Path(dirpath) / name
+            # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
+            # checked as well: following it can walk back into this directory through its own name.
+            if p.is_symlink() and (
+                _stored_target_leaves_tree(tree, p) or not Path(os.path.realpath(p)).is_relative_to(root)
+            ):
+                p.unlink()
+                out.append(str(p.relative_to(tree)))
+    return out
+
+
+# A directory fsync the platform or filesystem does not support. Anything else (EIO, EACCES, ENOENT) is a real
+# failure: the rename may not be durable, and swallowing it would report success.
+_DIR_FSYNC_UNSUPPORTED = frozenset(
+    err
+    for err in (
+        errno.EINVAL,
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOSYS", None),
+    )
+    if err is not None
+)
+
+
 def fsync_dir(directory: Path | str) -> None:
     """Make a rename in *directory* durable, when the platform can.
 
-    Opens *directory* read-only and fsyncs it. When the platform or the filesystem cannot open or
-    fsync a directory, this is a silent no-op: the rename has already happened, and raising would
-    not undo it.
+    Opens *directory* read-only and fsyncs it. When the platform or the filesystem cannot fsync a
+    directory (``EINVAL``, ``ENOTSUP``, ``EOPNOTSUPP``, ``ENOSYS``), this is a silent no-op: the
+    rename has already happened, and raising would not undo it. Any other ``OSError`` (``EIO``,
+    ``EACCES``, a missing directory) is raised, so a durability failure is not reported as success.
+    Windows cannot open a directory at all (``EACCES``), so there it is always a no-op.
     """
+    if os.name == "nt":
+        return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(directory, flags)
-    except OSError:
-        return
+    except OSError as exc:
+        if exc.errno in _DIR_FSYNC_UNSUPPORTED:
+            return
+        raise
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in _DIR_FSYNC_UNSUPPORTED:
+            raise
     finally:
         os.close(fd)
 
@@ -210,6 +475,7 @@ def write_atomic(
     mode: int | None = None,
     preserve_mode: bool = False,
     dir_fsync: bool = True,
+    tmp_prefix: str | None = None,
 ) -> Path:
     """Replace *path* with *data* so a crash never leaves a half-written file.
 
@@ -223,6 +489,10 @@ def write_atomic(
     temporary file's ``0o600`` stands. ``dir_fsync`` (the default) then fsyncs the directory so the
     rename itself is durable.
 
+    The temporary file is named ``.<name>.<random>.tmp``. *tmp_prefix* replaces ``.<name>.``, for a caller that finds
+    what a crash left by its own pattern (``f"{record_id}."`` gives ``<record_id>.<random>.tmp``). It is one name, so
+    a path separator or NUL in it raises :class:`ValueError` before anything is created.
+
     A ``str`` is encoded with *encoding*; ``bytes`` are written unchanged. Returns *path* as a
     :class:`~pathlib.Path`.
     """
@@ -233,7 +503,11 @@ def write_atomic(
     else:
         raise TypeError("data must be bytes or str")
     target = Path(path)
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    if tmp_prefix is None:
+        tmp_prefix = f".{target.name}."
+    elif any(sep and sep in tmp_prefix for sep in ("/", "\\", os.altsep, "\0")):
+        raise ValueError("tmp_prefix must be part of one file name")
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=tmp_prefix, suffix=".tmp")
     tmp = Path(tmp_name)
     try:
         try:

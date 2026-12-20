@@ -68,6 +68,7 @@ def test_footprint_is_frozen() -> None:
         ({"kind": "bake", "vram_mb": True, "model_mb": 0}, "vram_mb"),
         ({"kind": "bake", "vram_mb": 1, "model_mb": False}, "model_mb"),
         ({"kind": "bake", "vram_mb": 1.5}, "vram_mb"),
+        ({"kind": "x", "vram_mb": 1000, "model_mb": 9000}, "model_mb"),
     ],
 )
 def test_footprint_rejects_invalid_values(kwargs: dict[str, object], match: str) -> None:

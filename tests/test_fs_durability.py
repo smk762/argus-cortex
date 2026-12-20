@@ -21,6 +21,8 @@ def test_durability_helpers_are_public() -> None:
     import argus_cortex.fs as fs_mod
 
     assert {"fsync_dir", "write_atomic"} <= set(fs_mod.__all__)
+    for name in ("fsync_dir", "write_atomic"):
+        assert callable(getattr(fs_mod, name))
 
 
 def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,22 +51,58 @@ def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, mon
     assert closed  # the descriptor is fsynced and then closed
 
 
-def test_fsync_dir_is_a_no_op_when_the_directory_cannot_be_opened(
+def test_fsync_dir_is_a_no_op_when_directory_fsync_is_unsupported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import argus_cortex.fs as fs_mod
-
-    file_path = tmp_path / "not-a-directory"
-    file_path.write_bytes(b"x")
-    fsync_dir(tmp_path / "missing")
-    fsync_dir(file_path)
-    fsync_dir("")
 
     def refuse(*_args: object, **_kwargs: object) -> int:
         raise OSError(errno.EOPNOTSUPP, "directories cannot be opened")
 
     monkeypatch.setattr(fs_mod.os, "open", refuse)
     fsync_dir(tmp_path)  # a platform that cannot open a directory does not raise
+
+
+def test_fsync_dir_is_a_no_op_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows answers EACCES to opening any directory, which elsewhere is a real failure."""
+    import argus_cortex.fs as fs_mod
+
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(fs_mod.os, "open", refuse)
+    with pytest.raises(PermissionError):
+        fsync_dir(str(tmp_path))
+    monkeypatch.setattr(fs_mod.os, "name", "nt")
+    fsync_dir(str(tmp_path))
+
+
+def test_fsync_dir_raises_when_the_path_is_not_a_directory(tmp_path: Path) -> None:
+    file_path = tmp_path / "not-a-directory"
+    file_path.write_bytes(b"x")
+    with pytest.raises(OSError):
+        fsync_dir(tmp_path / "missing")
+    with pytest.raises(OSError):
+        fsync_dir(file_path)
+
+
+def test_fsync_dir_raises_a_real_io_error_and_closes_the_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argus_cortex.fs as fs_mod
+
+    closed: list[int] = []
+    real_close = os.close
+
+    def refuse(_fd: int) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(fs_mod.os, "fsync", refuse)
+    monkeypatch.setattr(fs_mod.os, "close", lambda fd: closed.append(fd) or real_close(fd))
+    with pytest.raises(OSError, match="input/output") as raised:
+        fsync_dir(tmp_path)
+    assert raised.value.errno == errno.EIO
+    assert len(closed) == 1
 
 
 def test_fsync_dir_closes_the_descriptor_when_fsync_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,15 +364,21 @@ def test_concurrent_replaces_leave_one_complete_payload(tmp_path: Path) -> None:
     right = b"B" * 200_000
     barrier = threading.Barrier(2)
 
+    errors: list[BaseException] = []
+
     def write(payload: bytes) -> None:
-        barrier.wait()
-        write_atomic(target, payload)
+        try:
+            barrier.wait()
+            write_atomic(target, payload)
+        except BaseException as exc:  # re-raised below; a thread exception would not fail the test on its own
+            errors.append(exc)
 
     threads = [threading.Thread(target=write, args=(left,)), threading.Thread(target=write, args=(right,))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    assert not errors
     assert target.read_bytes() in {left, right}
     assert [p.name for p in tmp_path.iterdir()] == ["f"]
 
@@ -348,3 +392,28 @@ def test_a_write_leaves_exactly_the_payload_and_no_temp(tmp_path: Path, payload:
     write_atomic(target, text)
     assert target.read_bytes() == text.encode()
     assert [p.name for p in tmp_path.iterdir()] == ["f"]
+
+
+def test_tmp_prefix_names_the_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that sweeps what a crash left by its own pattern (``<id>.*.tmp``) can name the temp file to match."""
+    seen: list[str] = []
+    real_replace = os.replace
+
+    def spy(src: str | Path, dst: str | Path) -> None:
+        seen.append(Path(src).name)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    write_atomic(tmp_path / "abc.json", b"x", tmp_prefix="abc.")
+    assert len(seen) == 1 and seen[0].startswith("abc.") and seen[0].endswith(".tmp")
+    assert Path(seen[0]).match("abc.*.tmp")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["abc.json"]
+
+
+@pytest.mark.parametrize("prefix", ["../x.", "sub/x.", "a\\b.", "a\0b."])
+def test_a_tmp_prefix_that_is_not_one_name_is_refused(tmp_path: Path, prefix: str) -> None:
+    (tmp_path / "sub").mkdir()
+    with pytest.raises(ValueError, match="tmp_prefix"):
+        write_atomic(tmp_path / "f", b"x", tmp_prefix=prefix)
+    assert sorted(p.name for p in tmp_path.rglob("*")) == ["sub"]
+    assert not any(tmp_path.parent.glob("x.*.tmp"))

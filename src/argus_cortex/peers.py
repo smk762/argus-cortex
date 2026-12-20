@@ -149,9 +149,11 @@ _said: set[tuple[str, str]] = set()
 
 
 def _say_once(key: tuple[str, str], message: str, *args: object) -> None:
-    if key not in _said:
+    with _lock:
+        if key in _said:
+            return
         _said.add(key)
-        _log.warning(message, *args)
+    _log.warning(message, *args)
 
 
 def _directory() -> tuple[str, str] | None:

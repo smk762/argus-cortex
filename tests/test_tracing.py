@@ -181,6 +181,40 @@ def test_an_error_in_the_body_releases_the_lease_and_marks_the_span(spans: InMem
     assert hold.attributes["error.type"] == "ValueError"
 
 
+def test_a_malformed_lease_url_still_releases_the_lease(spans: InMemorySpanExporter) -> None:
+    """_granted reads base_url after the lease is entered. A ValueError there must still exit the lease."""
+
+    class BadUrl(_Granting):
+        @contextlib.contextmanager
+        def lease(self, *, caller: str, min_vram_mb: int, **_: object) -> Iterator[GpuLease]:
+            try:
+                yield GpuLease(via="broker", lease_id="L1", base_url="http://[x")
+            finally:
+                self.exited.append(caller)
+
+    inner = BadUrl()
+    with pytest.raises(ValueError), tracing.TracedCoordinator(inner).lease(caller="c", min_vram_mb=1):
+        pass
+    assert inner.exited == ["c"]
+    assert spans.get_finished_spans()[-1].status.status_code == StatusCode.ERROR
+
+
+async def test_async_malformed_lease_url_still_releases_the_lease() -> None:
+    class BadUrl(_Granting):
+        @contextlib.asynccontextmanager
+        async def alease(self, *, caller: str, min_vram_mb: int, **_: object):  # noqa: ANN202
+            try:
+                yield GpuLease(via="broker", lease_id="L1", base_url="http://[x")
+            finally:
+                self.exited.append(caller)
+
+    inner = BadUrl()
+    with pytest.raises(ValueError):
+        async with tracing.TracedCoordinator(inner).alease(caller="c", min_vram_mb=1):
+            pass
+    assert inner.exited == ["c"]
+
+
 def test_a_lease_that_is_never_granted_marks_the_wait(spans: InMemorySpanExporter) -> None:
     class Refusing(_Granting):
         @contextlib.contextmanager
@@ -265,6 +299,41 @@ def test_nothing_recording_sends_no_trace_header() -> None:
     seen: list[httpx.Request] = []
     _backend(_ok(seen)).get_json("/x")  # the global provider is the default no-op one in tests
     assert "traceparent" not in seen[0].headers
+
+
+def test_setup_starts_nothing_when_a_provider_is_already_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second setup must not build a provider or a batch thread, and must not claim it did."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    existing = TracerProvider()
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: existing)
+    started: list[BatchSpanProcessor] = []
+    real_init = BatchSpanProcessor.__init__
+
+    def spy(self: BatchSpanProcessor, *args: object, **kwargs: object) -> None:
+        started.append(self)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(BatchSpanProcessor, "__init__", spy)
+    try:
+        assert tracing.setup("argus-test", exporter=InMemorySpanExporter()) is False
+        assert started == []
+    finally:
+        for processor in started:
+            processor.shutdown()
+        existing.shutdown()
+
+
+def test_setup_installs_a_provider_when_none_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    from opentelemetry import trace
+
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: trace.ProxyTracerProvider())
+    installed: list[TracerProvider] = []
+    monkeypatch.setattr(trace, "set_tracer_provider", installed.append)
+    assert tracing.setup("argus-test", exporter=InMemorySpanExporter()) is True
+    assert len(installed) == 1
+    installed[0].shutdown()
 
 
 def test_a_hosted_provider_gets_a_span_but_no_traceparent(spans: InMemorySpanExporter) -> None:

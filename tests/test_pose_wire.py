@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from argus_cortex import pose_wire
 from argus_cortex.pose_wire import (
     NUM_KEYPOINTS,
     POSE_PARTS,
@@ -165,6 +166,15 @@ _STATS = {
     "largest_cluster_share": 0.0,
     "params": {},
 }
+
+
+def test_diversity_is_zero_without_a_comparable_pair() -> None:
+    """diversity and mean_pairwise_distance are 0 under 2 usable poses or with no comparable pair."""
+    with pytest.raises(ValidationError, match="diversity"):
+        PoseSetStats.model_validate(_STATS | {"diversity": 0.5})
+    with pytest.raises(ValidationError, match="diversity"):
+        PoseSetStats.model_validate(_STATS | {"count": 2, "usable": 2, "mean_pairwise_distance": 1.5})
+    assert PoseSetStats.model_validate(_STATS).diversity == 0.0
 
 
 def test_a_pre_1_2_payload_with_unusable_images_still_reads() -> None:
@@ -427,6 +437,19 @@ def test_an_adherence_verdict_agrees_with_its_counts_and_matches() -> None:
     ):
         with pytest.raises(ValidationError, match=why):
             PoseAdherence.model_validate(_adherence() | bad)
+    with pytest.raises(ValidationError, match="exceed output_people"):
+        PoseAdherence.model_validate(_adherence(output_people=0))
+    outside = _adherence(output_people=2)
+    outside["matches"][0]["output"] = 3
+    with pytest.raises(ValidationError, match="outside output_people"):
+        PoseAdherence.model_validate(outside)
+    shared = _adherence(output_people=2, comparable=2, matched=2, close=2, distance=0.2, mean_distance=0.15)
+    shared["matches"] = [
+        shared["matches"][0],
+        {"target": 1, "output": 0, "distance": 0.2, "shared_joints": 12, "close": True},
+    ]
+    with pytest.raises(ValidationError, match="same output person"):
+        PoseAdherence.model_validate(shared)
 
 
 def test_mirrored_agrees_with_the_threshold() -> None:
@@ -505,7 +528,8 @@ def test_the_schema_bounds_a_keypoint_score_as_the_validator_does() -> None:
     assert found, "no keypoint triple in the schema"
     for x, y, score in found:
         assert (score.get("minimum"), score.get("maximum")) == (0.0, 1.0)
-        assert "minimum" not in x and "maximum" not in y  # coordinates are pixels, not bounded
+        assert "minimum" not in x and "maximum" not in x
+        assert "minimum" not in y and "maximum" not in y  # coordinates are pixels, not bounded
 
 
 @pytest.mark.parametrize(
@@ -520,3 +544,21 @@ def test_the_schema_states_exactly_one_source_as_the_validator_does(doc: dict) -
         except ValidationError:
             accepted = False
         assert (_one_of_matches(defs[model.__name__], doc) == 1) == accepted
+
+
+def test_people_are_ordered_largest_first() -> None:
+    big, small = _person(primary=True), _person() | {"bbox": [0, 0, 5, 10]}
+    assert len(PoseResult.model_validate(_result(people=[big, small])).people) == 2
+    with pytest.raises(ValidationError, match="largest first"):
+        PoseResult.model_validate(_result(people=[small, big], primary=1))
+
+
+@pytest.mark.parametrize("field", ["comparable_share", "largest_cluster_share"])
+def test_a_ratio_that_contradicts_its_counts_is_refused(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        PoseSetStats.model_validate(_STATS | {field: 0.9})
+
+
+def test_a_bare_major_version_reads_as_its_first_minor() -> None:
+    assert pose_wire._since("2", (2, 0))
+    assert not pose_wire._since("1", (1, 2))

@@ -82,7 +82,7 @@ def setup(service: str, *, version: str | None = None, exporter: Any = None) -> 
 
     *service* becomes ``service.name``; *version* ``service.version``. *exporter* replaces the OTLP exporter (tests,
     or a console exporter while debugging). Needs ``argus-cortex[otel]``. Sets the global tracer provider, so call it
-    once, before the first span; a provider the process set up itself is left alone.
+    once, before the first span. A real provider already set is left alone: this returns ``False`` and starts nothing.
     """
     if exporter is None and not enabled():
         return False
@@ -93,6 +93,10 @@ def setup(service: str, *, version: str | None = None, exporter: Any = None) -> 
         from opentelemetry.sdk.trace.export import BatchSpanProcessor  # noqa: PLC0415
     except ImportError as exc:
         raise RuntimeError("tracing needs: pip install argus-cortex[otel]") from exc
+    # set_tracer_provider keeps the first real provider and only warns. Building
+    # another here would start a batch thread that nothing then shuts down.
+    if isinstance(trace.get_tracer_provider(), TracerProvider):
+        return False
     if exporter is None:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter  # noqa: PLC0415
 
@@ -317,9 +321,11 @@ class TracedCoordinator:
                     raise
                 finally:
                     wait.end()
-                _granted(span, handle, time.monotonic() - started)
+                # Register the exit before anything else can raise (a bad base_url in _granted). Otherwise the
+                # lease is entered and never released.
                 with contextlib.ExitStack() as stack:
                     stack.push(cm)
+                    _granted(span, handle, time.monotonic() - started)
                     yield handle
             except BaseException as exc:
                 _fail(span, exc)
@@ -350,9 +356,9 @@ class TracedCoordinator:
                     raise
                 finally:
                     wait.end()
-                _granted(span, handle, time.monotonic() - started)
                 async with contextlib.AsyncExitStack() as stack:
                     stack.push_async_exit(cm)
+                    _granted(span, handle, time.monotonic() - started)
                     yield handle
             except BaseException as exc:
                 _fail(span, exc)

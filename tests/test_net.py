@@ -635,3 +635,52 @@ def test_a_scheme_entry_in_the_plain_http_key_list(
 
     monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, f"other.test,{entry}")
     assert plaintext_credential_host("http://ollama.lan:11434/api") == refused
+
+
+def test_an_explicit_port_zero_is_not_the_default_port() -> None:
+    from argus_cortex.net import plaintext_credential_host
+
+    assert plaintext_credential_host("http://example.test:0/") == "example.test:0"
+    checked = check_url("http://example.test:0/x", resolve=dns({"example.test": [PUBLIC]}))
+    assert checked.port == 0
+
+
+def test_pinned_keeps_an_ipv6_zone_id_as_the_socket_needs_it() -> None:
+    """httpx hands the literal to the resolver unchanged: ``%25eth0`` would be an interface named ``25eth0``."""
+    checked = check_url(
+        "http://link.lan/x",
+        resolve=dns({"link.lan": ["fe80::1%eth0"]}),
+        allow_hosts=["link.lan"],
+    )
+    pinned = checked.pinned("fe80::1%eth0")
+    assert pinned == "http://[fe80::1%eth0]:80/x"
+    assert httpx.URL(pinned).host == "fe80::1%eth0"
+
+
+def _fetch_encoded(encoding: str, *chunks: bytes) -> bytes:
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": encoding}, content=iter(chunks))})
+    return fetch("https://example.com/", resolve=dns({"example.com": [PUBLIC]}), transport=net.transport).body
+
+
+def test_every_member_of_a_gzip_body_is_decoded() -> None:
+    a, b = gzip.compress(b"one "), gzip.compress(b"two")
+    assert _fetch_encoded("gzip", a + b) == b"one two"
+    assert _fetch_encoded("gzip", a, b) == b"one two"
+
+
+def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
+    a, b, pad = gzip.compress(b"one "), gzip.compress(b"two"), bytes(8)
+    assert _fetch_encoded("gzip", a + pad) == b"one "
+    assert _fetch_encoded("gzip", a, pad[:1], pad) == b"one "
+    assert _fetch_encoded("gzip", a + pad, pad + b) == b"one two"
+    with pytest.raises(UrlRefused, match="could not be decoded"):
+        _fetch_encoded("gzip", a + pad + b"junk")
+
+
+@pytest.mark.parametrize(
+    ("encoding", "raw"),
+    [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
+)
+def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
+    with pytest.raises(UrlRefused, match="could not be decoded"):
+        _fetch_encoded(encoding, raw)

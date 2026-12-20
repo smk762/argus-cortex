@@ -178,10 +178,18 @@ def suite_file_candidates() -> tuple[Path, ...]:
 
 
 def suite_file() -> Path | None:
-    """The suite file that would be read: the first candidate that exists, or ``None``."""
+    """The suite file that would be read: the first candidate that exists, or ``None``.
+
+    One that cannot be checked (a directory this user may not enter) is returned too, as :func:`suite_settings` stops
+    there rather than read a later candidate. Reading it then raises the ``OSError``."""
     for path in suite_file_candidates():
-        if path.exists():
-            return path
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        return path
     return None
 
 
@@ -255,9 +263,11 @@ _MAX_NAMED = 20
 
 def _warn_once(path: Path, message: str) -> None:
     key = (str(path), message)
-    if key not in _warned:
+    with _lock:
+        if key in _warned:
+            return
         _warned.add(key)
-        _log.warning("suite settings file %s: %s", path, message)
+    _log.warning("suite settings file %s: %s", path, message)
 
 
 def _other_entries(path: Path) -> list[str]:
@@ -315,14 +325,16 @@ def suite_settings() -> Mapping[str, str]:
     for path in suite_file_candidates():
         try:
             st = os.stat(path)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):  # the latter: a service account's HOME=/dev/null
             if explicit:
                 _warn_once(path, f"named by {ENV_FILE_VAR} but does not exist")
             continue
         except OSError as exc:
+            # Not "absent": a later candidate must not stand in for a file that exists but cannot be stat'ed.
             _warn_once(path, f"not read ({type(exc).__name__})")
-            continue
-        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_uid)
+            return _NO_SETTINGS
+        # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
+        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
         with _lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
@@ -363,14 +375,20 @@ def get(name: str, default: str | None = None) -> str | None:
     return value or default
 
 
-def get_int(name: str, default: int) -> int:
+def get_int(name: str | Setting, default: int) -> int:
     """The setting *name* as an ``int``, read as :func:`get` reads it; *default* when it is unset or blank.
 
     A value that is not a base-10 integer logs a warning naming the variable (never the value) and gives *default*,
     so a typo is visible in the logs instead of crashing the import that reads it. Bound the result yourself
     (``max(1, get_int(...))``) where zero or a negative number makes no sense.
+
+    *name* may be a declared :class:`Setting`, so a renamed variable's old names are still read. Its own ``default``
+    wins over *default*, which then covers a setting that declares none, or a value that is not an integer.
     """
-    raw = get(name)
+    if isinstance(name, Setting):
+        raw, name = name.get(), name.name
+    else:
+        raw = get(name)
     if raw is None:
         return default
     try:

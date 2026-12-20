@@ -23,6 +23,9 @@ from argus_cortex.limits import (
     open_audio,
     open_image,
     read_body,
+    read_file_capped,
+    read_member,
+    read_response,
     read_upload,
 )
 
@@ -408,3 +411,225 @@ def test_a_real_header_over_hostile_samples_is_refused_or_within_the_caps(tail: 
     except (BadInput, TooLarge):
         return
     assert len(clip.samples) <= 8000
+
+
+# ── read_response ────────────────────────────────────────────────────────────
+
+
+class Answer:
+    """A ``urlopen`` answer that hands over *step* bytes per read and counts what was taken from it."""
+
+    def __init__(self, body: bytes, headers: dict[str, str] | None = None, step: int = 1 << 20) -> None:
+        self.body, self.headers, self.step, self.taken = body, headers or {}, step, 0
+
+    def read1(self, n: int = -1) -> bytes:
+        assert n > 0, "an unbounded read"
+        part = self.body[self.taken : self.taken + min(n, self.step)]
+        self.taken += len(part)
+        return part
+
+
+def test_a_response_is_read_to_the_cap_and_no_further() -> None:
+    assert read_response(Answer(b"x" * 10), 10) == b"x" * 10
+    assert read_response(Answer(b""), 0) == b""
+    big = Answer(b"x" * 10_000, step=7)
+    with pytest.raises(TooLarge, match="peer answer"):
+        read_response(big, 10, what="peer answer")
+    assert big.taken == 11
+
+
+def test_a_declared_length_is_judged_before_reading() -> None:
+    over = Answer(b"x" * 50, {"content-length": "50"})
+    with pytest.raises(TooLarge):
+        read_response(over, 10)
+    assert over.taken == 0
+    with pytest.raises(BadInput):
+        read_response(Answer(b"x", {"content-length": "-1"}), 10)
+    with pytest.raises(TooLarge):  # a length that lies low doesn't lift the cap
+        read_response(Answer(b"x" * 50, {"content-length": "5"}), 10)
+
+
+def test_a_dripping_response_hits_the_deadline(monkeypatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("argus_cortex.limits.time.monotonic", lambda: now[0])
+    drip = Answer(b"x" * 1000, step=1)
+    read1 = drip.read1
+
+    def slow(n: int = -1) -> bytes:
+        now[0] += 1.0
+        return read1(n)
+
+    drip.read1 = slow  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError, match="5s"):
+        read_response(drip, 1000, deadline=5)
+    assert drip.taken == 5
+
+
+def test_a_response_cut_short_of_its_declared_length_is_not_returned_as_whole() -> None:
+    from http.client import HTTPResponse, IncompleteRead
+
+    def answer(raw: bytes, method: str) -> HTTPResponse:
+        resp = HTTPResponse(mock.Mock(makefile=lambda *_a, **_k: io.BytesIO(raw)), method=method)
+        resp.begin()
+        return resp
+
+    raw = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort"
+    with pytest.raises(IncompleteRead) as caught:
+        read_response(answer(raw, "GET"), 100)
+    assert (caught.value.partial, caught.value.expected) == (b"short", 4)
+    assert read_response(answer(raw + b"-all", "GET"), 100) == b"short-all"
+    assert read_response(answer(raw, "HEAD"), 100) == b""  # a HEAD declares a length and sends nothing
+
+
+def test_a_real_urlopen_answer_is_read() -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from urllib.request import urlopen
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()  # no Content-Length: the body ends with the connection
+            self.wfile.write(b"y" * 5000)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        with urlopen(url, timeout=5) as resp:
+            assert read_response(resp, 5000, deadline=5) == b"y" * 5000
+        with urlopen(url, timeout=5) as resp, pytest.raises(TooLarge):
+            read_response(resp, 4999)
+        server.shutdown()
+
+
+# ── read_file_capped & read_member ───────────────────────────────────────────
+
+
+@given(data=st.binary(max_size=2048), limit=st.integers(min_value=0, max_value=2048))
+def test_read_file_capped_matches_length_invariant(data: bytes, limit: int) -> None:
+    if len(data) <= limit:
+        assert read_file_capped(io.BytesIO(data), limit, chunk=64) == data
+    else:
+        with pytest.raises(TooLarge):
+            read_file_capped(io.BytesIO(data), limit, chunk=64)
+
+
+def test_read_file_capped_path_reads_and_refuses_over_cap(tmp_path) -> None:
+    p = tmp_path / "sample.bin"
+    p.write_bytes(b"a" * 100)
+    assert read_file_capped(p, 100) == b"a" * 100
+    assert read_file_capped(p, 100, chunk=13) == b"a" * 100
+    with pytest.raises(TooLarge):
+        read_file_capped(p, 99)
+    with pytest.raises(ValueError, match="non-negative"):
+        read_file_capped(p, -1)
+
+
+@given(data=st.binary(max_size=2048), limit=st.integers(min_value=0, max_value=2048))
+def test_read_member_zip_matches_length_invariant(data: bytes, limit: int) -> None:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("entry.bin", data)
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as z:
+        if len(data) <= limit:
+            assert read_member(z, "entry.bin", limit, chunk=64) == data
+        else:
+            with pytest.raises(TooLarge):
+                read_member(z, "entry.bin", limit, chunk=64)
+
+
+def test_read_member_zip_enforces_lied_headers_and_methods() -> None:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ok.txt", b"x" * 200)
+        z.writestr("stored.txt", b"y" * 50, compress_type=zipfile.ZIP_STORED)
+        z.writestr("bzip.txt", b"z" * 20, compress_type=zipfile.ZIP_BZIP2)
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as z:
+        assert read_member(z, "ok.txt", 200, chunk=37) == b"x" * 200
+        assert read_member(z, z.getinfo("stored.txt"), 50) == b"y" * 50
+        with pytest.raises(TooLarge):
+            read_member(z, "ok.txt", 199)
+        with pytest.raises(BadInput, match="unsupported zip compression"):
+            read_member(z, "bzip.txt", 100)
+        with pytest.raises(BadInput, match="not in the archive"):
+            read_member(z, "missing.txt", 100)
+        # Lied header (file_size claims 10 bytes while stream yields 200): zip-bomb check across Python versions
+        info = z.getinfo("ok.txt")
+        info.file_size = 10
+        with mock.patch.object(z, "open", side_effect=lambda _i: io.BytesIO(b"x" * 200)):
+            with pytest.raises(TooLarge):
+                read_member(z, info, 100, chunk=16)
+            with pytest.raises(BadInput, match="declared size"):
+                read_member(z, info, 500, strict_size=True, chunk=16)
+
+
+def test_read_member_tar_enforces_size_and_rejects_non_regular_files() -> None:
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        payload = b"hello tar" * 10
+        ti = tarfile.TarInfo("data.txt")
+        ti.size = len(payload)
+        tf.addfile(ti, io.BytesIO(payload))
+        sym = tarfile.TarInfo("link.txt")
+        sym.type = tarfile.SYMTYPE
+        sym.linkname = "/etc/passwd"
+        tf.addfile(sym)
+    buf.seek(0)
+    with tarfile.open(fileobj=buf, mode="r:gz") as tf:
+        assert read_member(tf, "data.txt", len(payload), chunk=11) == payload
+        with pytest.raises(TooLarge):
+            read_member(tf, "data.txt", len(payload) - 1)
+        with pytest.raises(BadInput, match="not a regular file"):
+            read_member(tf, "link.txt", 1000)
+        with pytest.raises(BadInput, match="not in the archive"):
+            read_member(tf, "nope.txt", 1000)
+
+
+def test_read_member_rejects_bad_chunk_negative_size_dirs_and_corrupt_streams() -> None:
+    import tarfile
+    import zipfile
+
+    with pytest.raises(ValueError, match="chunk"):
+        read_file_capped(io.BytesIO(b"abc"), 10, chunk=0)
+    with pytest.raises(ValueError, match="chunk"):
+        read_file_capped(io.BytesIO(b"abc"), 10, chunk=-1)
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("dir/", b"")
+        z.writestr("ok.txt", b"hello")
+    zbuf.seek(0)
+    with zipfile.ZipFile(zbuf, "r") as z:
+        with pytest.raises(ValueError, match="chunk"):
+            read_member(z, "ok.txt", 10, chunk=0)
+        with pytest.raises(BadInput, match="not a regular file"):
+            read_member(z, "dir/", 10)
+        neg = z.getinfo("ok.txt")
+        neg.file_size = -1
+        with pytest.raises(BadInput, match="negative size"):
+            read_member(z, neg, 10, strict_size=True)
+
+    # Corrupt .tar.xz stream (beyond open()'s initial buffer) raises BadInput, never raw LZMAError
+    import hashlib
+
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w:xz") as tf:
+        payload = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(6000))
+        ti = tarfile.TarInfo("data.bin")
+        ti.size = len(payload)
+        tf.addfile(ti, io.BytesIO(payload))
+    raw = bytearray(tbuf.getvalue())
+    raw[-40] ^= 0xFF
+    with tarfile.open(fileobj=io.BytesIO(bytes(raw)), mode="r:xz") as tf, pytest.raises(BadInput, match="cannot read"):
+        read_member(tf, "data.bin", len(payload) + 1024)

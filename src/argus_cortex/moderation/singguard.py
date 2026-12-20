@@ -40,7 +40,7 @@ import json
 
 from pydantic import BaseModel, Field
 
-from argus_cortex.moderation._http import CheckFailed, ModerationConfigError, post_json, service_url
+from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError, post_json, service_url
 
 THINKING_MODES = ("fast", "fast-slow", "slow", "cascade")
 # Who wrote the text of a text-only check: the person asking, or a model answering.
@@ -53,7 +53,8 @@ _MIN_EDGE = 256  # below this, give up rather than send SingGuard a postage stam
 _NEEDS_PILLOW = "downscaling images needs: pip install argus-cortex[images] (or pass downscale=False)"
 # Fits a 2048-token slow writeup plus a short cascade preface. 4000
 # cut recorded reasoning mid-sentence on cascade scans.
-_EXPLANATION_MAX = 16384
+EXPLANATION_MAX = 16384
+_EXPLANATION_MAX = EXPLANATION_MAX  # the old name: released curators import it, see moderation._http
 _FIELD_MAX = 200
 
 
@@ -123,7 +124,7 @@ def to_result(payload: object, policy: str = "default") -> GuardResult:
     return GuardResult(
         safe=safe,
         rules=rules,
-        explanation=_clip(payload.get("explanation"), _EXPLANATION_MAX),
+        explanation=_clip(payload.get("explanation"), EXPLANATION_MAX),
         model=_clip(payload.get("model"), _FIELD_MAX),
         policy=policy,
         thinking=_clip(payload.get("thinking"), _FIELD_MAX),
@@ -136,9 +137,11 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
     the first encoding is still too large.
 
     Raises :class:`GuardCheckFailed` for an image Pillow cannot read or shrink
-    under *max_bytes*, and for a multi-frame image (animated GIF/WebP/APNG,
-    multi-page TIFF): SingGuard judges one picture, so a verdict on frame 0
-    would not describe the frames after it. Split the frames and check each.
+    under *max_bytes*, and for any multi-frame image other than an MPO:
+    SingGuard judges one picture, so a verdict on frame 0 would not describe
+    the frames after it. Split the frames and check each. A multi-picture JPEG
+    (MPO: an Ultra HDR gain map, or a camera's embedded preview) is one picture.
+    Only its primary frame is judged, re-encoded.
     """
     try:
         from PIL import Image, ImageOps
@@ -147,11 +150,15 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
     try:
         with Image.open(io.BytesIO(data)) as im:
             frames = getattr(im, "n_frames", 1)
-            if frames > 1:
+            # Extra frames are further pictures, except an MPO's second frame (a gain map or preview).
+            # An allow-list: animated AVIF, HEIF, FLI/FLC, DCX and the rest are not judged on frame 0.
+            if frames > 1 and im.format != "MPO":
                 raise GuardCheckFailed(
                     f"image has {frames} frames; SingGuard judges one, so check each frame separately"
                 )
-            if max(im.size) <= max_edge and len(data) <= max_bytes:
+            if frames > 1:
+                im.seek(0)  # primary frame; the bytes below are that frame alone
+            elif max(im.size) <= max_edge and len(data) <= max_bytes:
                 return data
             # Shrink first, so a JPEG decodes at reduced scale (draft mode);
             # the box is square, so transposing after gives the same size.
@@ -159,7 +166,10 @@ def downscale(data: bytes, max_edge: int = MAX_EDGE, max_bytes: int = MAX_BYTES)
             # Upright, as a viewer would see it: re-encoding drops the EXIF tag.
             out = ImageOps.exif_transpose(im)
             alpha = out.mode in ("RGBA", "LA", "PA") or (out.mode == "P" and "transparency" in out.info)
-            if not alpha:
+            if alpha and out.mode not in ("RGBA", "LA", "P"):
+                # PNG cannot encode PA (a palette plus alpha). RGBA it can.
+                out = out.convert("RGBA")
+            elif not alpha:
                 out = out.convert("RGB")
             edge = max(out.size)
             while True:

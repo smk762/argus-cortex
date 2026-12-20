@@ -28,6 +28,7 @@ safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> str
 is_safe_name(value, *, pattern=SAFE_NAME, max_len=128) -> bool
 safe_basename(filename) -> str
 is_within(root, path) -> bool
+extract_tar(tar, dest, *, drop_escaping_links=False) -> list[str]   # the links left out
 PathRefused(ValueError)
 ```
 
@@ -42,8 +43,10 @@ PathRefused(ValueError)
 | Errors from `resolve()` | `OSError`, `RuntimeError` (symlink loop), `ValueError` become `PathRefused` | One error type, never a 500 |
 | Single segments (ids, slugs) | `safe_name` uses `fullmatch` with an allow-list pattern that must start alphanumeric, so `.` and `..` can't match | `.match` with `$` lets a trailing newline through, which several id checks do today |
 | Upload filenames | `safe_basename` keeps the last component across both `/` and `\`, then applies the `safe_name` rules but allows spaces | `Path(x).name` returns `..` for `..` and keeps control characters |
+| Archives | `extract_tar` unpacks beside `dest`, checks every link again, then moves the tree in | The `data` filter alone let escaping links through on CPython 3.13.5, and `extractall` leaves what it wrote before refusing |
+| Archive errors | Every refusal is a `tarfile.TarError`, and `dest` is left as it was | tarfile raises `KeyError` and `RecursionError` for malformed links |
 
-Not covered: the check-then-use race (a symlink swapped in after the check). Callers that write
+Not covered: the size an archive unpacks to, and the check-then-use race (a symlink swapped in after the check). Callers that write
 into a directory other users can write to need `O_NOFOLLOW`/`openat`, not this helper.
 
 ## 2. `argus_cortex.net`: outbound fetches can't be steered at the inside
@@ -54,6 +57,7 @@ fetch(url, *, method="GET", content=None, headers=None, allow_hosts=(), timeout=
       max_bytes=50 MiB, max_redirects=5, deadline=120) -> Reply   # .status .headers .body .raise_for_status()
 afetch(...)  # the same, async
 is_public_ip(ip) -> bool
+open_peer(request, *, timeout, follow=()) -> HTTPResponse   # urlopen for an operator-configured URL; stdlib only
 UrlRefused(ValueError), FetchFailed(RuntimeError)
 ```
 
@@ -72,8 +76,19 @@ UrlRefused(ValueError), FetchFailed(RuntimeError)
 | Proxies | Ignored (`trust_env=False`) | An environment proxy would reach the inside on our behalf |
 | Errors | `UrlRefused` with a generic message (the reason without the resolved address) | The message reaches clients; it shouldn't map the internal network |
 
-Not covered: protocols other than http(s), and calls to operator-configured services (those
-need timeouts, not an SSRF policy; `timeout=` is required by the `missing-timeout` rule).
+Not covered: protocols other than http(s).
+
+**A URL the operator configured** (a peer, a broker, a model server) is usually private, so the address rule doesn't
+fit. `open_peer` stands in for `urlopen` and for the suite's hand-written openers and redirect handlers
+(ai-code-auditor#771):
+
+| Question | Decision | Why |
+|---|---|---|
+| Redirects | **Refused** unless `follow=` names the target: `SAME_ORIGIN`, or an `allow_hosts` entry | Owner decision. The operator vetted one address, and a redirect lets the peer pick another. The exception is written where the call is |
+| What a refusal looks like | `HTTPError` with the 3xx code, not naming the target | `urlopen` callers already handle it; the target is the peer's text |
+| A redirect that is followed | GET and HEAD only, never https to http; to another origin, only `Accept` and `User-Agent` go along | `urllib` turns a POST into a GET and copies every header, and an API key can sit in any of them |
+| Schemes and proxies | http(s) only; environment proxies ignored | `urlopen` also opens `file:`, `ftp:` and `data:`; a peer call shouldn't leave through a proxy |
+| Body | The caller's, through `limits.read_response` | One cap and one deadline for every `urllib` answer |
 
 ## 3. `argus_cortex.auth`: one token check that fails closed
 
@@ -89,7 +104,7 @@ ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 |---|---|---|
 | Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
 | Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
-| A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is a loopback-only read-only exemption, as `open_without_token` is. A service that can be reached off the box never runs an admin route unauthenticated |
+| A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is meant only for a loopback-bound read-only route, as `open_without_token` is. **The helper can't check that**: `bearer` takes no listen host, so a `True` opens the route wherever the service listens. The caller computes it from its bind (`is_loopback_host`), argus-ci's `admin-fail-open` rule flags a literal `True`, and a dev opt-out goes through `admin_bearer`, which does check the bind per request |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
 | Header format | `Authorization: Bearer <token>`, scheme case-insensitive, surrounding whitespace ignored | RFC 6750; comparing the whole header string rejects valid clients |
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
@@ -138,7 +153,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Which requests need the token | Everything but `GET`, `HEAD`, `OPTIONS`, an unlisted method and a WebSocket included | Fail closed: a method nobody thought of is not a read |
 | Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
 | Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
-| Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes | A network-reachable service never runs open; a local `serve` needs no setup |
+| Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes, as `is_loopback_host(bind)` | `api_token` takes no bind address, so it trusts the flag: pass a computed value, never a literal `True` (argus-ci `admin-fail-open` flags one). A local `serve` needs no setup |
 | Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
 | The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
 | Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |
@@ -148,6 +163,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 ```python
 await read_body(request, max_bytes) -> bytes
 await read_upload(upload, max_bytes) -> bytes
+read_response(resp, max_bytes, *, deadline=None) -> bytes   # urlopen's answer; not async
 decode_base64(data, max_bytes) -> bytes
 open_image(data, *, max_pixels=40_000_000, max_bytes=None, formats=None) -> PIL.Image.Image
 TooLarge(ValueError), BadInput(ValueError)
@@ -158,6 +174,7 @@ TooLarge(ValueError), BadInput(ValueError)
 | `Content-Length` | Over the cap: refused before reading. Absent (chunked): allowed, but counted while streaming | Rejecting chunked uploads breaks real clients; counting is the real guard |
 | Malformed `Content-Length` | Refused | It means a broken or hostile client |
 | Multipart uploads | `read_upload` reads in chunks and stops at the cap | `UploadFile.read()` reads everything; no server caps it today |
+| Another service's answer | `read_response` counts it as it arrives and, with `deadline=`, bounds the whole read | `resp.read()` trusts the peer for the size, and a socket timeout bounds one read, not the exchange |
 | Base64 | The encoded length is checked **before** decoding | Decoding first allocates the whole thing |
 | Images | The pixel count is checked from the header before `load()`. Only JPEG, PNG and WEBP are tried unless the caller passes `formats=`; EPS never | Pillow's global default is a warning threshold, not a limit; every other plugin is parser attack surface, and EPS runs Ghostscript |
 | Status | `TooLarge` → 413, `BadInput` (bad length, invalid base64, not an image) → 400 at the edge | 413 is the standard code, and clients can tell it from a validation error |

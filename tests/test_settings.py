@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -208,6 +209,44 @@ def test_oversized_binary_or_non_file_is_refused(suite: Path, tmp_path: Path) ->
         settings.read_suite_file(tmp_path)
 
 
+def test_a_stat_error_does_not_read_a_later_suite_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EACCES on the first candidate is not 'missing': the system file must not silently replace it."""
+    blocked = tmp_path / "user.env"
+    blocked.write_text("ARGUS_FROM_USER=1\n", encoding="utf-8")
+    later = tmp_path / "system.env"
+    later.write_text("ARGUS_FROM_SYSTEM=1\n", encoding="utf-8")
+    later.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    monkeypatch.setattr(settings, "suite_file_candidates", lambda: (blocked, later))
+    real_stat = os.stat
+
+    def stat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        if Path(str(path)) == blocked:
+            raise PermissionError(13, "denied", str(path))
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(settings.os, "stat", stat)
+    monkeypatch.setattr(settings, "_cache", None)
+    assert settings.suite_settings() == {}
+    assert settings.suite_file() == blocked  # what the diagnostics name is what was tried
+    assert settings.read_suite_file(later) == {"ARGUS_FROM_SYSTEM": "1"}
+
+
+def test_a_home_that_is_not_a_directory_does_not_hide_the_next_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A service account's ``HOME=/dev/null``: nothing can exist under it, so the system file is still read."""
+    not_a_dir = tmp_path / "null"
+    not_a_dir.write_text("", encoding="utf-8")
+    system = tmp_path / "system.env"
+    system.write_text("ARGUS_FROM_SYSTEM=1\n", encoding="utf-8")
+    system.chmod(0o600)
+    monkeypatch.delenv(settings.ENV_FILE_VAR, raising=False)
+    monkeypatch.setattr(settings, "suite_file_candidates", lambda: (not_a_dir / "argus" / "suite.env", system))
+    monkeypatch.setattr(settings, "_cache", None)
+    assert settings.suite_settings() == {"ARGUS_FROM_SYSTEM": "1"}
+
+
 def test_suite_settings_never_raises_on_an_unexpected_read_failure(
     suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -230,6 +269,16 @@ def test_a_bad_line_is_reported_by_number_never_by_content(suite: Path, caplog: 
     assert (
         any(re.search(r"lines that are not NAME=value: 2$", m) for m in caplog.messages) and SECRET not in caplog.text
     )
+
+
+def test_a_same_size_in_place_rewrite_with_its_old_mtime_is_re_read(suite: Path) -> None:
+    suite.write_text("ARGUS_T_KEY=one\n", encoding="utf-8")
+    before = os.stat(suite)
+    assert settings.get("ARGUS_T_KEY") == "one"
+    time.sleep(0.02)  # a coarse clock still moves ctime on the rewrite below
+    suite.write_text("ARGUS_T_KEY=two\n", encoding="utf-8")  # same size, same inode: an editor writing in place
+    os.utime(suite, ns=(before.st_atime_ns, before.st_mtime_ns))  # the mtime is put back, so only ctime can show it
+    assert settings.get("ARGUS_T_KEY") == "two"
 
 
 def test_a_changed_file_is_re_read(suite: Path) -> None:
@@ -261,7 +310,8 @@ def test_apply_given_one_name_as_a_string_sets_that_name_alone(suite: Path, monk
     """A str is a Collection[str] too: "ARGUS_HOME" must not match ARGUS or HOME as substrings."""
     suite.write_text("ARGUS_HOME=/srv/argus\nARGUS=x\nHOME=/tmp/elsewhere\nUS_H=y\n", encoding="utf-8")
     for name in ("ARGUS_HOME", "ARGUS", "US_H"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "x")  # records that it was unset (delenv alone does not), so apply() is undone
+        monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", "")  # blank, so apply() would fill it if it matched
     assert settings.apply("ARGUS_HOME") == ["ARGUS_HOME"]
     assert "ARGUS" not in os.environ and "US_H" not in os.environ and os.environ["HOME"] == ""
@@ -282,7 +332,7 @@ def test_cortex_reads_its_own_settings_from_the_file(suite: Path, monkeypatch: p
     assert StoreConfig.from_env().qdrant_url == "http://q.test:6333"
     assert env_flag("ARGUS_T_READ_ONLY")
     monkeypatch.setenv("ARGUS_GPU_COORDINATOR", "none")  # one service opts out of the suite's broker
-    assert type(coordinator_from_env()).__name__ != "BrokerCoordinator"
+    assert type(coordinator_from_env()).__name__ == "NullCoordinator"
 
 
 def test_show_names_variables_and_never_a_value(suite: Path, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -364,6 +414,16 @@ def test_as_checks_the_system_or_named_path_not_a_lone_host_user_candidate(
 
 
 @posix_only
+def test_container_steps_print_for_a_user_with_no_home(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")  # no candidates, so the default path is shown
+    monkeypatch.setattr(os.path, "expanduser", lambda path: path)  # what it answers when no home is known
+    assert main(["--container"]) == 0
+    assert "~/.config/argus/suite.env" in capsys.readouterr().out
+
+
+@posix_only
 def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFixture[str]) -> None:
     suite.write_text(f"ARGUS_T_TOKEN={SECRET}\n", encoding="utf-8")
     assert main(["--container"]) == 0
@@ -378,6 +438,21 @@ def test_container_steps_and_the_as_check(suite: Path, capsys: pytest.CaptureFix
     err = capsys.readouterr().err
     assert "would NOT read" in err and "--container" in err and SECRET not in err
     assert main(["--as", "appuser"]) == 2
+
+
+@posix_only
+def test_container_steps_print_an_expanded_home_path_when_no_candidate_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no suite file of the user's, the copy-paste steps must name a real path, not a literal ``~``."""
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")  # no candidates: the fallback path is printed
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert main(["--container"]) == 0
+    steps = capsys.readouterr().out
+    mine = tmp_path / ".config" / settings.SUITE_DIR / settings.SUITE_FILE
+    assert f"install -o root -g {settings.SUITE_GROUP} -m 640 {mine} " in steps
+    assert "~" not in steps
 
 
 @posix_only
@@ -557,7 +632,8 @@ def test_a_hidden_temporary_or_backup_entry_counts_too(mounted: Path, caplog: py
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         settings.suite_settings()
     [warning] = _neighbour_warnings(caplog)
-    assert ".suite.env.tmp1a2b" in warning and "old" in warning and "bad\\nname" in warning
+    named = warning.split("also holds ", 1)[1].split(":", 1)[0]
+    assert ".suite.env.tmp1a2b" in named.split(", ") and "old" in named.split(", ") and "bad\\nname" in warning
     assert "\n" not in warning and SECRET not in caplog.text
 
 
@@ -567,7 +643,7 @@ def test_only_the_suite_file_in_the_mounted_directory_is_silent(
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MOUNTED") == SECRET
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == "argus_cortex.settings"]
 
 
 @posix_only
@@ -582,7 +658,7 @@ def test_a_directory_that_cannot_be_listed_still_gives_the_settings_and_no_warni
     monkeypatch.setattr(settings.os, "scandir", denied)
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MOUNTED") == SECRET
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == "argus_cortex.settings"]
 
 
 @posix_only
@@ -591,9 +667,10 @@ def test_a_suite_file_outside_the_mounted_directory_is_not_scanned(
 ) -> None:
     """A host user's own directory is mounted into no container, so what else it holds is not the loader's business."""
     suite.write_text("ARGUS_T_MINE=1\n", encoding="utf-8")
-    (suite.parent / "notes.txt").write_text("", encoding="utf-8")
+    (suite.parent / "notes.txt").write_text("ARGUS_T_NEIGHBOUR=2\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="argus_cortex.settings"):
         assert settings.get("ARGUS_T_MINE") == "1"
+        assert settings.get("ARGUS_T_NEIGHBOUR") is None
     assert not _neighbour_warnings(caplog)
 
 
