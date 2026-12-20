@@ -108,6 +108,8 @@ def check(consumer: str, checkout: Path, base: Path, head: Path, work: Path) -> 
     try:
         before = run_tests(checkout, base, spec, work / "base")
     except NoRun as exc:
+        # An annotation, so a green job that tested nothing shows on the PR and not only in the job's summary.
+        print(f"::warning title=No signal from {consumer}::Its tests do not run on cortex before this change: {exc}")
         return 0, f"### {consumer}: no signal\n\nIts tests do not run on cortex before this change: {exc}.\n"
     try:
         after = run_tests(checkout, head, spec, work / "head")
