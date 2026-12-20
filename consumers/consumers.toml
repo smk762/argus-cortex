@@ -5,7 +5,7 @@
 #   apt       system packages its tests need
 
 [consumers]
-argus-atlas = { extras = "dev,server,cli", apt = "gdal-bin python3-gdal" }
+argus-atlas = { extras = "dev,server,cli,tiles", apt = "gdal-bin python3-gdal" }
 argus-curator = { extras = "dev,server,cli" }
 argus-darkroom = { extras = "dev" }
 argus-echo = { extras = "dev" }
@@ -14,7 +14,7 @@ argus-herald = { extras = "dev,claude" }
 argus-iris = { extras = "dev" }
 argus-lens = { extras = "dev,server,cli,lineage,postgres,supabase" }
 argus-mask = { extras = "dev,server,cli" }
-argus-mint = { extras = "dev,server,cli,frames" }
+argus-mint = { extras = "dev,server,cli,frames,chain" }
 argus-proof = { extras = "dev,server,cli" }
 argus-puppet = { extras = "dev,server,cli,cpu" }
 argus-quarry = { extras = "dev,cli" }

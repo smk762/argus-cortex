@@ -63,14 +63,16 @@ def outcomes(junit: Path) -> dict[str, str]:
 
 
 def newly_broken(base: dict[str, str], head: dict[str, str]) -> list[str]:
-    """Tests that passed on *base* and on *head* fail, or are gone because their module no longer imports."""
+    """Tests that fail on *head* and did not on *base*, or that passed on *base* and on *head* are skipped or gone."""
     failed = sorted(name for name, result in head.items() if result == "failed" and base.get(name) != "failed")
-    gone = sorted(name for name, result in base.items() if result == "passed" and name not in head)
-    return failed + [f"{name} (not collected)" for name in gone]
+    passed = sorted(name for name, result in base.items() if result == "passed")
+    skipped = [f"{name} (now skipped)" for name in passed if head.get(name) == "skipped"]
+    return failed + skipped + [f"{name} (not collected)" for name in passed if name not in head]
 
 
 def run_tests(checkout: Path, wheel: Path, spec: dict[str, str], work: Path) -> dict[str, str]:
     """Install the consumer at *checkout* with cortex from *wheel*, and run its tests."""
+    work = work.resolve()  # pytest runs from the checkout, where a relative path would point elsewhere
     work.mkdir(parents=True, exist_ok=True)
     venv, override, junit = work / "venv", work / "override.txt", work / "junit.xml"
     extras = ",".join(cortex_extras((checkout / "pyproject.toml").read_text(encoding="utf-8")))
@@ -87,6 +89,8 @@ def run_tests(checkout: Path, wheel: Path, spec: dict[str, str], work: Path) -> 
             raise NoRun(f"`{' '.join(command[:3])}` failed")
     junit.unlink(missing_ok=True)
     command = [str(venv / "bin" / "python"), "-m", "pytest", "-q", "--tb=short", f"--junitxml={junit}"]
+    # Without it one module that can't be imported stops every other test, so a break elsewhere goes unseen.
+    command.append("--continue-on-collection-errors")
     try:
         subprocess.run(command, cwd=checkout, env=env, check=False, timeout=TEST_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:

@@ -36,7 +36,8 @@ so a changed signature, default or exception is found repo by repo.
 - `.github/workflows/consumers.yml` runs on a PR that changes cortex's code. For each repo in
   `consumers/consumers.toml` it checks out `dev`, installs it with the pinned cortex overridden, and runs its tests on
   cortex at the PR's base and with the PR merged (`consumers/check.py`).
-- A test that passed before and fails after fails that consumer's job. One that already failed is only counted.
+- A test that passed before and fails, is skipped or is gone after fails that consumer's job. One that already
+  failed is only counted.
 - A PR into `dev` compares with `dev`. The release PR compares with `main`, so it lists everything broken since the
   last release.
 - This is the one CI step that reads another repo's checkout, as an exception to ADR-0002's "never by reading another

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -41,10 +42,45 @@ def test_a_pytest_report_is_read_per_test(tmp_path: Path) -> None:
 
 
 def test_only_what_the_change_broke_counts() -> None:
-    before = {"a": "passed", "b": "failed", "c": "passed", "d": "skipped", "e": "passed"}
-    after = {"a": "failed", "b": "failed", "d": "skipped", "e": "passed", "mod": "failed"}
-    assert check.newly_broken(before, after) == ["a", "mod", "c (not collected)"]
+    before = {
+        "m::a": "passed",
+        "m::b": "failed",
+        "m::c": "passed",
+        "m::d": "skipped",
+        "m::e": "passed",
+        "m::f": "passed",
+    }
+    after = {
+        "m::a": "failed",
+        "m::b": "failed",
+        "m::d": "skipped",
+        "m::e": "passed",
+        "m::f": "skipped",
+        "mod": "failed",
+    }
+    assert check.newly_broken(before, after) == ["m::a", "mod", "m::f (now skipped)", "m::c (not collected)"]
     assert check.newly_broken(before, before) == []
+
+
+def test_one_unimportable_module_does_not_stop_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real pytest run, from a relative --work like the default; only the two uv calls are faked."""
+    checkout = tmp_path / "consumer"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n[tool.pytest.ini_options]\n", encoding="utf-8")
+    (checkout / "test_a.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
+    (checkout / "test_b.py").write_text("import no_such_module\n", encoding="utf-8")
+    run = subprocess.run
+
+    def fake(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[0] == "uv":
+            return subprocess.CompletedProcess(command, 0)
+        assert Path(command[0]).is_absolute()
+        return run([sys.executable, *command[1:]], **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(check.subprocess, "run", fake)
+    monkeypatch.chdir(tmp_path)
+    got = check.run_tests(Path("consumer"), Path("x.whl"), {}, Path("work"))
+    assert got == {"test_a::test_ok": "passed", "test_b": "failed"}
 
 
 def test_the_extras_a_consumer_asks_for_survive_the_override() -> None:
