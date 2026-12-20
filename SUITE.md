@@ -130,7 +130,7 @@ stay `proposed` until a person accepts. An accepted ADR is never edited: superse
 
 ## Local checkouts
 
-The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, with two exceptions:
+The maintainer's siblings live under `~/`, at `../argus-<name>`, with two exceptions:
 - cortex is `../argus-core`, the path the import block below reads. A clone named after the repo, `argus-cortex`,
   needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
