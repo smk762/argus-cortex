@@ -547,7 +547,7 @@ def test_a_lease_won_after_its_loop_closed_is_given_back(tmp_path: Path) -> None
     """
     import asyncio
     import gc
-    import time
+    import threading
 
     lock = str(tmp_path / "locks" / "gpu.lock")
     holder = _lease(tmp_path).lease(caller="holder", min_vram_mb=0)
@@ -557,14 +557,16 @@ def test_a_lease_won_after_its_loop_closed_is_given_back(tmp_path: Path) -> None
         async with _lease(tmp_path).alease(caller="waiter", min_vram_mb=0):
             pytest.fail("the holder still has the lock")
 
+    before = set(threading.enumerate())
     gc.disable()  # the leak must not depend on a garbage collection happening to close the generator
     try:
         with pytest.raises(TimeoutError):
             asyncio.run(asyncio.wait_for(wait(), 0.1))
+        (waiter,) = [t for t in threading.enumerate() if t.name == "gpu-lease" and t not in before]
         holder.__exit__(None, None, None)
-        deadline = time.monotonic() + 3
-        while not _lock_is_free(lock) and time.monotonic() < deadline:
-            time.sleep(0.02)
+        # Join, don't poll the lock: it is also free in the moment before the waiter takes it.
+        waiter.join(3)
+        assert not waiter.is_alive()
         assert _lock_is_free(lock)
     finally:
         gc.enable()
