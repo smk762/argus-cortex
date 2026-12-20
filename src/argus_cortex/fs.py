@@ -314,40 +314,74 @@ def _move(src: Path, dst: Path) -> None:
         _copy_onto(src, dst)
 
 
+def _same_dirent(src: Path, dst: Path) -> bool:
+    """True when *src* and *dst* name the same directory entry. Links are compared as links."""
+    try:
+        left, right = os.lstat(src), os.lstat(dst)
+    except OSError:
+        return False
+    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+
+def _discard(path: Path) -> None:
+    """Remove *path* if it is still there. A directory is removed with its contents."""
+    if not os.path.lexists(path):
+        return
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
 def _copy_onto(src: Path, dst: Path) -> None:
     """Copy *src* onto *dst* with ``rename`` semantics, then remove *src*. Links stay links.
 
     ``shutil.move`` would put *src* inside *dst* when *dst* is an existing directory, so the same
     extract would land at a different path depending on whether the two sides share a filesystem.
+
+    The copy is written beside *dst* and then swapped into place, so a failed copy leaves *dst*
+    as it was.
     """
-    if os.path.lexists(src) and os.path.lexists(dst):
-        try:
-            if os.path.samefile(src, dst):
-                return  # rename onto itself is a no-op
-        except OSError:
-            pass
+    if os.path.lexists(src) and os.path.lexists(dst) and _same_dirent(src, dst):
+        return  # rename onto itself, or onto another hard link of the same inode, is a no-op
     src_dir = src.is_dir() and not src.is_symlink()
     if src_dir:
         src_res = Path(os.path.realpath(src))
         dst_res = Path(os.path.realpath(dst))
         if dst_res == src_res or dst_res.is_relative_to(src_res):
             raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), str(dst))
-    if os.path.lexists(dst):
-        dst_dir = dst.is_dir() and not dst.is_symlink()
+    dst_exists = os.path.lexists(dst)
+    dst_dir = dst_exists and dst.is_dir() and not dst.is_symlink()
+    if dst_exists:
         if src_dir and dst_dir:
             if any(dst.iterdir()):
                 raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(dst))
-            dst.rmdir()
         elif src_dir or dst_dir:
             raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(dst))
+    tmp = dst.parent / f".{dst.name}.{secrets.token_hex(8)}.copy"
+    try:
+        if src.is_symlink() or not src.is_dir():
+            shutil.copy2(src, tmp, follow_symlinks=False)
         else:
-            dst.unlink()
+            shutil.copytree(src, tmp, symlinks=True)
+        if dst_dir:
+            held = dst.parent / f".{dst.name}.{secrets.token_hex(8)}.held"
+            dst.rename(held)
+            try:
+                os.replace(tmp, dst)
+            except OSError:
+                held.rename(dst)
+                raise
+            held.rmdir()
+        else:
+            os.replace(tmp, dst)
+    except BaseException:
+        _discard(tmp)
+        raise
     if src.is_symlink() or not src.is_dir():
-        shutil.copy2(src, dst, follow_symlinks=False)
         src.unlink()
-        return
-    shutil.copytree(src, dst, symlinks=True)
-    shutil.rmtree(src)
+    else:
+        shutil.rmtree(src)
 
 
 def _remove_escaping_links(tree: Path) -> list[str]:
