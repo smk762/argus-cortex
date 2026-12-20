@@ -604,7 +604,7 @@ def test_threads_racing_for_the_first_call_share_one_client(monkeypatch: pytest.
 
 def test_port_zero_is_not_the_default_port() -> None:
     from argus_cortex.backends import _origin
-    from argus_cortex.moderation._http import _origin as moderation_origin
+    from argus_cortex.moderation.transport import _origin as moderation_origin
 
     for origin in (_origin, moderation_origin):
         assert origin("http://host:0/")[2] == 0

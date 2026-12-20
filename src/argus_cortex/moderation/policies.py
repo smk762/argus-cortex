@@ -20,8 +20,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from argus_cortex.moderation._http import ModerationConfigError
 from argus_cortex.moderation.singguard import rule_letter
+from argus_cortex.moderation.transport import ModerationConfigError
 
 PolicyName = Literal["default", "adult", "adult-granular", "adult-cautious", "adult-cinematic"]
 Mode = Literal["sfw", "nsfw"]

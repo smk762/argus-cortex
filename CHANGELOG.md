@@ -21,6 +21,12 @@ and `fs.fsync_dir` with `fs.write_atomic`.
 
 ### Added
 
+- **`argus_cortex.moderation.transport`** is the HTTP path the moderation clients share, now public so a service with
+  its own detector client imports it instead of reaching into `moderation._http` (argus-curator does, in four modules):
+  `service_url`, `sibling_url`, `multipart_image`, `post_json`, `get_json`, `request_json`, `is_number`, and
+  `unreachable(url, timeout)`, new: why a server can't be used, or `None` when it answers anything below 500.
+  `moderation.singguard.EXPLANATION_MAX`, the length a guard's explanation is cut to, is public too. The old private
+  names still work for released curators.
 - **`server.BodyCap(app, max_bytes=None, path_caps=, methods=, error_key=, what=)`** caps the size of a request body
   without buffering it (ai-code-auditor#771). A declared `Content-Length` over the cap is a `413` before anything is
   read, a malformed or conflicting one is a `400`, and a chunked body is counted as it arrives. `path_caps` sets a
@@ -94,6 +100,8 @@ and `fs.fsync_dir` with `fs.write_atomic`.
 
 ### Changed
 
+- `request_json` refuses a header with a line break as a `ModerationConfigError`, as `post_json` already did. Before,
+  it reached `http.client`, whose `ValueError` read as "a body that is not JSON".
 - **Python 3.12 is the floor** (`requires-python = ">=3.12"`, was `>=3.11`). CI tests 3.12 and 3.13, and the
   release install check covers both. **Migration:** a virtualenv on 3.11 has to be made again. Ship this as a
   minor release: a package that caps cortex below the next minor keeps the old floor until it raises its own

@@ -21,7 +21,7 @@ import unicodedata
 from pydantic import BaseModel, Field
 
 from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
-from argus_cortex.moderation._http import (
+from argus_cortex.moderation.transport import (
     CheckFailed,
     ModerationConfigError,
     get_json,

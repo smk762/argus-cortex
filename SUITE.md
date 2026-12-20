@@ -54,6 +54,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 |---|---|---|
 | Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly, or drive your own backend for new work. |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | suite rule agpl-import; no own nudity or policy definitions. |
+| Call a detector server of your own | `argus_cortex.moderation.transport` | Your own HTTP client. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | suite rule agpl-import |
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
@@ -136,8 +137,8 @@ The maintainer's siblings live under `~/`, so the paths are `../argus-<name>`, w
 
 `argus-<repo>-<topic>` directories are worktrees of `<repo>`.
 
-These paths are for reading a sibling's docs and for working in it. They are never a dependency: no code, test, build or
-CI step reads another repo's checkout, except cortex's consumer check (ADR-0017). `@` imports exempt `sibling-checkout-read`.
+Read a sibling's docs there, or work in it. No code, test,
+build or CI step but cortex's consumer check (ADR-0017) reads them. `@` imports exempt `sibling-checkout-read`.
 
 ## The import block (every repo's CLAUDE.md)
 
