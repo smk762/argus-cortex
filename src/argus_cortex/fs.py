@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -252,7 +253,6 @@ def extract_tar(tar: tarfile.TarFile, dest: str | os.PathLike[str], *, drop_esca
         return kept
 
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
-        # A name the archive can't know: a link to "../<stage>/x" would pass every check here, then lead out of dest.
         stage = Path(tmp) / f"stage-{secrets.token_hex(16)}"
         try:
             tar.extractall(stage, filter=keep)
@@ -384,8 +384,27 @@ def _copy_onto(src: Path, dst: Path) -> None:
         shutil.rmtree(src)
 
 
+def _stored_target_leaves_tree(tree: Path, link: Path) -> bool:
+    """True when *link*'s stored target leaves the tree once this directory is renamed.
+
+    ``realpath`` follows the link where it sits now. ``../<this directory's name>/x`` resolves
+    back inside the staging tree, then points outside after the rename onto the destination.
+    The stored target is what remains, so it is judged on its own, not through that name.
+    """
+    target = os.readlink(link)
+    if os.name == "nt":  # the host will treat ``\`` as a separator; POSIX stores it literally
+        target = target.replace("\\", "/")
+        if len(target) >= 2 and target[1] == ":":
+            return True
+    parent = link.relative_to(tree).parent.as_posix()
+    if posixpath.isabs(target):
+        return True
+    resolved = posixpath.normpath(posixpath.join(parent, target))
+    return resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved)
+
+
 def _remove_escaping_links(tree: Path) -> list[str]:
-    """Remove every symlink under *tree* that resolves outside it; their paths, relative to *tree*. A directory
+    """Remove every symlink under *tree* that leads out of it; their paths, relative to *tree*. A directory
     that can't be listed raises ``ExtractError`` rather than being passed over."""
     root = Path(os.path.realpath(tree))
     out: list[str] = []
@@ -397,8 +416,11 @@ def _remove_escaping_links(tree: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
         for name in dirnames + filenames:
             p = Path(dirpath) / name
-            # realpath, not resolve(): before 3.13 resolve() raises on a looping link
-            if p.is_symlink() and not Path(os.path.realpath(p)).is_relative_to(root):
+            # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
+            # checked as well: following it can walk back into this directory through its own name.
+            if p.is_symlink() and (
+                _stored_target_leaves_tree(tree, p) or not Path(os.path.realpath(p)).is_relative_to(root)
+            ):
                 p.unlink()
                 out.append(str(p.relative_to(tree)))
     return out

@@ -61,7 +61,7 @@ REFUSED = [
     ("symlink", "up", "../../etc/passwd"),
     ("symlink", "abs", "/etc/passwd"),
     ("symlink", "a/", ".."),
-    ("symlink", "back", "../stage/x"),  # out and back in by the temporary tree's old fixed name
+    ("symlink", "back", "../stage/x"),
     ("hardlink", "gone", "no-such-member"),
     ("hardlink", ".", "."),
     ("fifo", "pipe", ""),
@@ -120,6 +120,30 @@ def test_escaping_links_can_be_left_out_but_escaping_files_never(dest: Path) -> 
     assert (dest / "ok.txt").is_file() and not os.path.lexists(dest / "up")
     with archive(("file", "../evil", "")) as tar, pytest.raises(tarfile.TarError):
         extract_tar(tar, dest, drop_escaping_links=True)
+
+
+def test_a_link_out_and_back_through_the_staging_name_is_refused(dest: Path, monkeypatch) -> None:
+    """``../<staging name>/x`` resolves inside the staging tree, then leads out of dest after the rename.
+
+    Hiding the staging directory's name is not the check: the filter is told to allow the member, and the
+    name is fixed, so only the stored target can refuse it.
+    """
+    monkeypatch.setattr(tarfile, "data_filter", lambda member, path: member)
+    monkeypatch.setattr("argus_cortex.fs.secrets.token_hex", lambda n: "ab" * n)
+    stage = "stage-" + "ab" * 16
+    members = [("file", "x", ""), ("symlink", "back", f"../{stage}/x")]
+    with archive(*members) as tar, pytest.raises(tarfile.ExtractError, match="back"):
+        extract_tar(tar, dest)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"]
+    with archive(*members) as tar:
+        assert extract_tar(tar, dest, drop_escaping_links=True) == ["back"]
+    assert (dest / "x").read_bytes() == b"x" and not os.path.lexists(dest / "back")
+
+
+def test_a_link_that_walks_up_and_stays_in_the_tree_is_kept(dest: Path) -> None:
+    with archive(("file", "a/b.txt", ""), ("symlink", "a/c", "../a/b.txt")) as tar:
+        assert extract_tar(tar, dest) == []
+    assert (dest / "a" / "c").is_symlink() and (dest / "a" / "c").read_bytes() == b"x"
 
 
 def test_a_link_the_data_filter_lets_through_is_still_refused(dest: Path, monkeypatch) -> None:
