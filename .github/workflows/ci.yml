@@ -23,6 +23,7 @@ jobs:
       cov-fail-under: 95
       ruff-version: "0.15.16"
       test-extras: "dev"
+      lint-paths: "src/ tests/ consumers/"
       # mypy on src/ ([tool.mypy] in pyproject.toml); files in .typecheck-baseline.txt may only leave it.
       typecheck: true
 

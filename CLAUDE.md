@@ -52,6 +52,11 @@ banned import or API) belongs in argus-ci's `suite-rules/` catalogue rather than
 
 ## CI / release
 
+A PR that changes `src/` also runs every consumer's tests on cortex before and after it
+(`.github/workflows/consumers.yml`, [ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)). A red
+consumer job is a break you caused: fix it, or, when it is deliberate, put the migration in the changelog and leave the
+merge to a person. To run one locally, build both wheels and see `consumers/check.py`'s docstring.
+
 CI runs via the shared [`argus-ci`](https://github.com/smk762/argus-ci) reusable workflow (ruff + pytest with the `dev`
 extra, which installs the real psycopg/qdrant/minio/starlette clients so each store's live driver path is exercised,
 not just fakes). Release publishes to PyPI (OIDC trusted publishing) on `v*` tags: **no container image, this is a
