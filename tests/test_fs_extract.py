@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import shutil
 import tarfile
 import tempfile
 from pathlib import Path
@@ -229,6 +230,71 @@ def test_a_cross_filesystem_move_into_its_own_subtree_is_refused(tmp_path: Path,
     assert caught.value.errno == errno.EINVAL
     assert (src / "f.txt").read_text() == "x"
     assert not (src / "b").exists()
+
+
+def test_a_failed_cross_filesystem_copy_keeps_the_destination(tmp_path: Path, monkeypatch) -> None:
+    """``rename`` replaces *dst* atomically; a failed copy must not unlink the previous destination."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "src.txt"
+    dst = tmp_path / "dst.txt"
+    src.write_text("new")
+    dst.write_text("old")
+
+    def boom(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", boom)
+    with pytest.raises(OSError) as caught:
+        _move(src, dst)
+    assert caught.value.errno == errno.ENOSPC
+    assert dst.read_text() == "old"
+    assert src.read_text() == "new"
+
+
+def test_a_failed_cross_filesystem_directory_copy_keeps_the_empty_destination(tmp_path: Path, monkeypatch) -> None:
+    """An empty destination directory stays in place when the copy that would replace it fails."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    (src / "a.txt").write_text("new")
+    dst.mkdir()
+
+    def boom(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copytree", boom)
+    with pytest.raises(OSError) as caught:
+        _move(src, dst)
+    assert caught.value.errno == errno.ENOSPC
+    assert dst.is_dir() and list(dst.iterdir()) == []
+    assert (src / "a.txt").read_text() == "new"
+
+
+def test_a_cross_filesystem_move_replaces_a_symlink_that_points_at_the_source(tmp_path: Path, monkeypatch) -> None:
+    """``rename`` replaces the destination link itself; following it would treat the move as a no-op."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "payload.txt"
+    dst = tmp_path / "link"
+    src.write_text("payload")
+    dst.symlink_to(src)
+    _move(src, dst)
+    assert dst.is_file() and not dst.is_symlink()
+    assert dst.read_text() == "payload"
+    assert not os.path.lexists(src)
+
+
+def test_a_cross_filesystem_move_replaces_the_target_of_a_source_symlink(tmp_path: Path, monkeypatch) -> None:
+    """``rename`` moves the source link onto *dst*; following it would leave both paths unchanged."""
+    _exdev_rename(monkeypatch)
+    src = tmp_path / "link"
+    dst = tmp_path / "dst.txt"
+    dst.write_text("old")
+    src.symlink_to(dst)
+    _move(src, dst)
+    assert dst.is_symlink()
+    assert os.readlink(dst) == str(dst)
+    assert not os.path.lexists(src)
 
 
 NAMES = st.lists(st.sampled_from(["a", "b", ".", "..", "", "c.txt"]), min_size=1, max_size=4).map("/".join)
