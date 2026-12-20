@@ -113,10 +113,13 @@ def _check() -> tuple[int, str]:
     return check.check("argus-lens", here, here, here, here)
 
 
-def test_a_consumer_already_broken_does_not_fail_the_change(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_consumer_already_broken_warns_and_does_not_fail_the_change(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     _runs(monkeypatch, check.NoRun("pytest wrote no report"))
     code, report = _check()
     assert code == 0 and "no signal" in report
+    assert capsys.readouterr().out.startswith("::warning title=No signal from argus-lens::")
 
 
 def test_a_change_that_stops_the_tests_running_is_a_break(monkeypatch: pytest.MonkeyPatch) -> None:
