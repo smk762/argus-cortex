@@ -21,6 +21,9 @@ and `fs.fsync_dir` with `fs.write_atomic`.
 
 ### Added
 
+- **`server.env_flag` and `settings.get_int` take a declared `Setting`**, as `api_token` and `bearer` already do, so
+  a service renaming a flag or a number to `ARGUS_<SERVICE>_<NAME>` still reads the old name (argus-cortex#409).
+  Without this, a protection flag left under its old name would have read as off.
 - **`argus_cortex.moderation.transport`** is the HTTP path the moderation clients share, now public so a service with
   its own detector client imports it instead of reaching into `moderation._http` (argus-curator does, in four modules):
   `service_url`, `sibling_url`, `multipart_image`, `post_json`, `get_json`, `request_json`, `is_number`, and

@@ -375,14 +375,20 @@ def get(name: str, default: str | None = None) -> str | None:
     return value or default
 
 
-def get_int(name: str, default: int) -> int:
+def get_int(name: str | Setting, default: int) -> int:
     """The setting *name* as an ``int``, read as :func:`get` reads it; *default* when it is unset or blank.
 
     A value that is not a base-10 integer logs a warning naming the variable (never the value) and gives *default*,
     so a typo is visible in the logs instead of crashing the import that reads it. Bound the result yourself
     (``max(1, get_int(...))``) where zero or a negative number makes no sense.
+
+    *name* may be a declared :class:`Setting`, so a renamed variable's old names are still read. Its own ``default``
+    wins over *default*, which then covers a setting that declares none, or a value that is not an integer.
     """
-    raw = get(name)
+    if isinstance(name, Setting):
+        raw, name = name.get(), name.name
+    else:
+        raw = get(name)
     if raw is None:
         return default
     try:
