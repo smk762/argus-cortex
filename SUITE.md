@@ -53,29 +53,29 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Need | Use | Don't |
 |---|---|---|
 | Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly, or drive your own backend for new work. |
-| Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | suite rule agpl-import; no own nudity or policy definitions. |
+| Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | Define nudity or policy yourself. |
 | Call a detector server of your own | `argus_cortex.moderation.transport` | Your own HTTP client. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
-| Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | suite rule agpl-import |
+| Detect watermarks, or a second nudity opinion (EraX) | **retina** `argus-retina-watermark`, `argus-retina-erax` `POST /infer` | Import the detector. |
 | Score whether an image looks generated | **retina** `argus-retina-synthetic` `POST /synthetic` | Treat the score as a verdict. |
 | Read a C2PA Content Credentials manifest | **retina** `argus-retina-c2pa` `POST /c2pa` | Treat a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Run your own detector, or send `realtime` for bulk work. |
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy or lease helpers, or call a GPU-backed Ollama unleased. |
 | Let iris unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
-| Report health and version, or be found by the suite | `argus_cortex.service.install_health` | suite rules handrolled-health, service-peer-label |
+| Report health and version, or be found by the suite | `argus_cortex.service.install_health` | Hand-roll it. |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
-| The URL of another service | `argus_cortex.peers.peer_url` | suite rule peer-url-fallback |
+| The URL of another service | `argus_cortex.peers.peer_url` | Read its URL variable yourself. |
 | Bind a service, or gate its write routes with a token | `argus_cortex.server` `DEFAULT_BIND`, `api_token`; callers send `argus_cortex.peers.peer_auth_headers` | Bind `0.0.0.0` by default, or hand-roll a token check. |
-| Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | suite rule model-call-bypass |
+| Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | Call a model API directly. |
 | Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
 | Guard writes, Host, body, or read-only | `argus_cortex.server` `WriteGuard`, `HostGuard`, `BodyCap` | `BaseHTTPMiddleware` (buffers streams). |
-| Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | suite rule request-path-to-fs |
+| Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | Join paths by hand. |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
-| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | suite rule request-url-outbound |
-| Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | suite rules token-compare, admin-fail-open |
+| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | Call it with your own client. |
+| Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | Compare tokens yourself. |
 | Read body, upload, archive, file, base64, image, audio or `urllib` | `argus_cortex.limits` `read_body`, `read_member`, `read_file_capped`, `read_response`, `open_audio` | Uncapped read or trust header length. |
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
@@ -108,30 +108,28 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 ## Shared rules
 
-Suite-level checks are argus-ci's `suite-rules.yml` rules. A rule that can't be a lint says which tests hold it
-(argus-ci#19).
+Lint rules are argus-ci's `suite-rules.yml`. **UNENFORCED** ones are open in argus-ci#19.
 
 | Rule | Enforced by |
 |---|---|
-| Shared code lives in cortex: import it, don't copy it. | suite rule `cortex-copy`: no local `safe_join`, `safe_name`, `env_flag`, `WriteGuard` or `DEFAULT_EXPOSED_LABELS`; `cortex-fs-copy`: no hand-written containment helper |
-| Provenance first: what the suite serves or trains on carries source and licence; unlicensed input is refused. | Per repo (quarry, curator, mask); not a lint (argus-ci#19) |
-| Optional heavy dependencies are lazy imports behind extras. | Cortex only (`test_rules::test_top_level_import_loads_no_optional_extra`); **UNENFORCED** suite-wide; per-repo base-deps import test (argus-ci#19) |
-| A missing service config fails open to a no-op, never a crash. | Cortex only (the `open_*_store` tests); **UNENFORCED** suite-wide; per-repo tests (argus-ci#19) |
+| Shared code lives in cortex: import it, don't copy it. | suite rules `cortex-copy`, `cortex-fs-copy` |
+| Provenance first: what the suite serves or trains on carries source and licence; unlicensed input is refused. | Per repo (quarry, curator, mask); **UNENFORCED** |
+| Optional heavy dependencies are lazy imports behind extras. | Cortex tests only; **UNENFORCED** suite-wide |
+| A missing service config fails open to a no-op, never a crash. | Cortex tests only; **UNENFORCED** suite-wide |
 | A path built from a request or from data joins its root through `argus_cortex.fs` (`safe_join`, `is_within`). | suite rules `request-path-to-fs`, `data-path-join` |
 | Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files. | suite rule `sibling-checkout-read` |
-| Never import NudeNet (AGPL-3.0); call a server over HTTP. | suite rule `agpl-import` (nudenet, ultralytics, `importlib` too); cortex also bans it with ruff `TID251` |
+| Never import NudeNet (AGPL-3.0); call a server over HTTP. | suite rule `agpl-import` |
 
 ## ADRs
 
-Decisions are MADR files in the repo's `docs/adr/` (suite-wide ones in cortex's `docs/adr/`, format ADR-0001). **Check
-`docs/adr/` before changing something that looks deliberate.** argus-ci's suite-check (`adr/decisions.py`) fails a PR
-that needs an ADR, a citation or a `no-adr:` reason, naming the triggers hit. Agents may draft ADRs; they
-stay `proposed` until a person accepts. An accepted ADR is never edited: supersede it with a new one.
+Decisions are in each repo's `docs/adr/` (suite-wide ones in cortex's, format ADR-0001). **Check there before changing
+something that looks deliberate.** Agents may draft ADRs; they stay `proposed` until a person accepts. Supersede an
+accepted ADR, never edit it.
 
 ## Local checkouts
 
 The maintainer's siblings live under `~/`, at `../argus-<name>`, with two exceptions:
-- cortex is `../argus-core`, the path the import block below reads. A clone named after the repo, `argus-cortex`,
+- cortex is `../argus-core`, the path the import block reads. A clone named after the repo, `argus-cortex`,
   needs a link beside it (`ln -s argus-cortex ../argus-core`); without one, the import falls back to the URL;
 - studio is `../argus-vision-demo`.
 
@@ -142,14 +140,4 @@ build or CI step but cortex's consumer check (ADR-0017) reads them. `@` imports 
 
 ## The import block (every repo's CLAUDE.md)
 
-```markdown
-## Argus suite
-<!-- argus-suite: keep this block; argus-ci checks for it -->
-This repo is part of the Argus suite. The suite map below lists every sibling and what it owns; check it before
-building something a sibling may already do. **On every release, update this repo's row and capabilities in
-argus-cortex's SUITE.md** (a PR to argus-cortex in the same release).
-
-@../argus-core/SUITE.md
-
-Not checked out? Read https://github.com/smk762/argus-cortex/blob/dev/SUITE.md
-```
+Copy it from [suite-import-block.md](https://github.com/smk762/argus-cortex/blob/dev/docs/suite-import-block.md).
