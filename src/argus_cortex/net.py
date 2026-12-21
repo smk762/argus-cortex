@@ -507,16 +507,20 @@ class _Body:
             raise UrlRefused(f"the fetch took longer than {self._deadline:g}s")
 
     def _inflate(self, chunk: bytes) -> None:
+        decoder = self._z
+        if decoder is None:
+            return
         while chunk:
-            if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
+            if decoder.eof:  # gzip may carry several members (RFC 1952); anything else is junk
                 if not self._gzip:
                     raise UrlRefused("the response body could not be decoded (data after its end)")
                 chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
                 if not chunk:
                     break
-                self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
-            self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
-            chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
+                decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
+                self._z = decoder
+            self._add(decoder.decompress(chunk, self._max + 1 - len(self.data)))
+            chunk = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
             if time.monotonic() > self._end:
                 break  # many tiny members in one chunk: refused below
 

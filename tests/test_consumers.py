@@ -95,6 +95,7 @@ dev = ["argus-cortex>=0.22"]
     assert check.cortex_extras(pyproject) == ["gpu", "remote", "server"]
     assert check.cortex_extras("[project]\nname = 'x'\n") == []
 
+
 def test_cortex_extras_match_regardless_of_requirement_case() -> None:
     """PEP 503 names are case-insensitive: Argus-Cortex[gpu] is the same requirement as argus-cortex[gpu]."""
     mixed = "[project]\ndependencies = ['Argus-Cortex[gpu]>=0.22']\n"
