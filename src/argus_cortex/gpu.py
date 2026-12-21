@@ -201,16 +201,31 @@ async def _sync_lease_in_thread(cm: contextlib.AbstractContextManager[GpuLease])
     closed by then too (``asyncio.run`` around a timed-out wait): the thread
     releases it.
     """
-    entering = _in_own_thread(cm.__enter__, on_orphan=lambda _handle: cm.__exit__(None, None, None))
+    released = False
+    release_lock = threading.Lock()
+
+    def _release_once(_handle: object = None) -> None:
+        nonlocal released
+        with release_lock:
+            if released:
+                return
+            released = True
+        cm.__exit__(None, None, None)
+
+    entering = _in_own_thread(cm.__enter__, on_orphan=_release_once)
     try:
         handle = await asyncio.shield(entering)
     except asyncio.CancelledError:
 
         def _undo(fut: asyncio.Future[GpuLease]) -> None:
             if not fut.cancelled() and fut.exception() is None:
-                threading.Thread(target=cm.__exit__, args=(None, None, None), daemon=True).start()
+                threading.Thread(target=_release_once, daemon=True).start()
 
         entering.add_done_callback(_undo)
+        # Done callbacks run via call_soon. If the lease is already in and the loop closes before
+        # that callback, release here so the flock is not left to garbage collection.
+        if entering.done() and not entering.cancelled() and entering.exception() is None:
+            threading.Thread(target=_release_once, daemon=True).start()
         raise
     try:
         yield handle

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import logging
@@ -705,6 +706,42 @@ async def test_async_reattach_cut_short_by_the_end_of_the_lease_is_released() ->
             await asyncio.sleep(0.005)
     assert handle.lease_id == "L2"  # the broker made it, so the client learned it
     assert "L2" in broker.releases and broker.releases["L2"]["outcome"] == "ok"
+
+
+async def test_async_release_after_a_second_cancel_during_reattach_releases_the_new_id() -> None:
+    """``_reap`` re-raises a second cancel; the release must still learn the id the re-attach made."""
+    broker = SlowReattach()
+    hold = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if broker.is_reattach(request):
+            broker.reattaching.set()
+            await hold.wait()
+            return broker.reattached(request)
+        return FakeBroker.__call__(broker, request)
+
+    coordinator = BrokerCoordinator(
+        "http://iris:8120/", tenant="argus-darkroom", ttl_s=0.06, async_transport=httpx.MockTransport(handler)
+    )
+
+    async def body() -> None:
+        async with coordinator.alease(caller="x", min_vram_mb=1):
+            while not broker.reattaching.is_set():
+                await asyncio.sleep(0.005)
+
+    task = asyncio.create_task(body())
+    while not broker.reattaching.is_set():
+        await asyncio.sleep(0.005)
+    task.cancel()
+    await asyncio.sleep(0.02)
+    task.cancel()
+    hold.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    deadline = asyncio.get_running_loop().time() + 2
+    while "L2" not in broker.releases and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
+    assert "L2" in broker.releases
 
 
 def test_heartbeat_failure_does_not_stop_the_body() -> None:

@@ -461,6 +461,9 @@ class _Body:
     def __init__(self, encoding: str, max_bytes: int, end: float, deadline: float) -> None:
         enc = encoding.strip().lower()
         self._gzip = enc in ("gzip", "x-gzip")
+        self._deflate = enc == "deflate"
+        self._raw_deflate = False
+        self._encoded = bytearray()  # kept until zlib-wrapped deflate succeeds, so a raw stream can be retried
         if enc in ("", "identity"):
             self._z = None
         elif enc in ("gzip", "x-gzip", "deflate"):
@@ -481,30 +484,57 @@ class _Body:
         if self._z is None:
             self._add(chunk)
         else:
+            if self._deflate and not self._raw_deflate:
+                self._encoded += chunk
             try:
-                while chunk:
-                    if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
-                        if not self._gzip:
-                            raise UrlRefused("the response body could not be decoded (data after its end)")
-                        chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
-                        if not chunk:
-                            break
-                        self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
-                    self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
-                    chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
-                    if time.monotonic() > self._end:
-                        break  # many tiny members in one chunk: refused below
+                self._inflate(chunk)
             except zlib.error as exc:
-                raise UrlRefused("the response body could not be decoded") from exc
+                # Some servers send Content-Encoding: deflate as raw RFC 1951, with no zlib wrapper.
+                if self._deflate and not self._raw_deflate and not self.data:
+                    self._raw_deflate = True
+                    self._z = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        self._inflate(bytes(self._encoded))
+                    except zlib.error as raw_exc:
+                        raise UrlRefused("the response body could not be decoded") from raw_exc
+                    self._encoded.clear()
+                else:
+                    raise UrlRefused("the response body could not be decoded") from exc
+            else:
+                if self._deflate and self.data:
+                    self._encoded.clear()
         if time.monotonic() > self._end:
             raise UrlRefused(f"the fetch took longer than {self._deadline:g}s")
+
+    def _inflate(self, chunk: bytes) -> None:
+        while chunk:
+            if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
+                if not self._gzip:
+                    raise UrlRefused("the response body could not be decoded (data after its end)")
+                chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
+                if not chunk:
+                    break
+                self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
+            self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
+            chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
+            if time.monotonic() > self._end:
+                break  # many tiny members in one chunk: refused below
 
     def done(self) -> bytes:
         if self._z is not None:
             try:
                 self._add(self._z.flush())
             except zlib.error as exc:
-                raise UrlRefused("the response body could not be decoded") from exc
+                if self._deflate and not self._raw_deflate and not self.data and self._encoded:
+                    self._raw_deflate = True
+                    self._z = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        self._inflate(bytes(self._encoded))
+                        self._add(self._z.flush())
+                    except zlib.error as raw_exc:
+                        raise UrlRefused("the response body could not be decoded") from raw_exc
+                else:
+                    raise UrlRefused("the response body could not be decoded") from exc
             if self._fed and not self._z.eof:  # flush() doesn't raise on a stream cut short: no trailer, no CRC check
                 raise UrlRefused("the response body could not be decoded (truncated)")
         return bytes(self.data)

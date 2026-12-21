@@ -140,6 +140,28 @@ def test_a_link_out_and_back_through_the_staging_name_is_refused(dest: Path, mon
     assert (dest / "x").read_bytes() == b"x" and not os.path.lexists(dest / "back")
 
 
+def test_a_dotdot_after_an_in_tree_symlink_is_refused(dest: Path, monkeypatch) -> None:
+    """``sub -> .`` then ``sub/../<stage>/x``: normpath cancels ``sub/..``, the OS follows ``sub`` first.
+
+    After the staging directory is renamed onto dest, that stored target leads out of dest.
+    """
+    monkeypatch.setattr(tarfile, "data_filter", lambda member, path: member)
+    monkeypatch.setattr("argus_cortex.fs.secrets.token_hex", lambda n: "ab" * n)
+    stage = "stage-" + "ab" * 16
+    members = [
+        ("file", "x", ""),
+        ("symlink", "sub", "."),
+        ("symlink", "link", f"sub/../{stage}/x"),
+    ]
+    with archive(*members) as tar, pytest.raises(tarfile.ExtractError, match="link"):
+        extract_tar(tar, dest)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"]
+    with archive(*members) as tar:
+        dropped = extract_tar(tar, dest, drop_escaping_links=True)
+    assert "link" in dropped
+    assert (dest / "x").read_bytes() == b"x" and not os.path.lexists(dest / "link")
+
+
 def test_a_link_that_walks_up_and_stays_in_the_tree_is_kept(dest: Path) -> None:
     with archive(("file", "a/b.txt", ""), ("symlink", "a/c", "../a/b.txt")) as tar:
         assert extract_tar(tar, dest) == []

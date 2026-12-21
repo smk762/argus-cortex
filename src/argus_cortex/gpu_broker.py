@@ -244,6 +244,19 @@ class _Ending:
         self.released: tuple[ReleaseOutcome, int | None, str | None] | None = None
 
 
+class _AEnding:
+    """How an async lease ended, shared with its heartbeat task.
+
+    Same handoff as :class:`_Ending`: a re-attach that lands after the release sees *released* and gives the new
+    id back. *reattach* is the in-flight ``POST /leases`` so a second cancel during ``_reap`` can still learn it.
+    """
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.released: tuple[ReleaseOutcome, int | None, str | None] | None = None
+        self.reattach: asyncio.Future[Any] | None = None
+
+
 class BrokerCoordinator:
     """Leases from the GPU broker at *url*, falling back to *fallback* when it cannot be reached.
 
@@ -898,7 +911,10 @@ class BrokerCoordinator:
                 return
 
             handle = self._handle(status)
-            beat = asyncio.create_task(self._aheartbeat_loop(client, req, handle, status.ttl_s), name="gpu-heartbeat")
+            ending = _AEnding()
+            beat = asyncio.create_task(
+                self._aheartbeat_loop(client, req, handle, status.ttl_s, ending), name="gpu-heartbeat"
+            )
             outcome: ReleaseOutcome = "ok"
             detail: str | None = None
             try:
@@ -907,12 +923,37 @@ class BrokerCoordinator:
                 outcome, detail = _outcome(exc)
                 raise
             finally:
-                try:
-                    await _reap(beat)
-                except Exception:  # noqa: BLE001 - a dead heartbeat must not skip the release or replace the result
-                    _log.warning("GPU broker heartbeat for %s ended with an error", handle.lease_id, exc_info=True)
-                finally:
-                    await self._arelease_to_the_end(client, handle.lease_id, outcome, handle.peak_vram_mb, detail)
+                # Wait until the heartbeat has finished, even if this task is cancelled again: _reap
+                # re-raises that second cancel, and a re-attach still in flight would then set a new
+                # id nobody releases.
+                cancelled_while_waiting = False
+                beat.cancel()
+                while not beat.done():
+                    try:
+                        await asyncio.wait({beat})
+                    except asyncio.CancelledError:
+                        cancelled_while_waiting = True
+                if beat.done() and not beat.cancelled():
+                    beat_exc = beat.exception()
+                    if beat_exc is not None:
+                        _log.warning(
+                            "GPU broker heartbeat for %s ended with an error", handle.lease_id, exc_info=beat_exc
+                        )
+                pending = ending.reattach
+                if pending is not None:
+                    while not pending.done():
+                        try:
+                            await asyncio.wait({pending})
+                        except asyncio.CancelledError:
+                            cancelled_while_waiting = True
+                    if pending.done() and not pending.cancelled() and pending.exception() is None:
+                        handle.lease_id = pending.result().lease_id
+                async with ending.lock:
+                    ending.released = (outcome, handle.peak_vram_mb, detail)
+                    lease_id = handle.lease_id
+                await self._arelease_to_the_end(client, lease_id, outcome, handle.peak_vram_mb, detail)
+                if cancelled_while_waiting:
+                    raise asyncio.CancelledError
 
     async def _asend(self, call: Any, *args: Any, **kwargs: Any) -> Any:
         self._refuse_plaintext()
@@ -1027,7 +1068,7 @@ class BrokerCoordinator:
             raise
         return self._granted_or_raise(status)
 
-    async def _abeat(self, client: Any, req: LeaseRequest, handle: GpuLease) -> HeartbeatReply | None:
+    async def _abeat(self, client: Any, req: LeaseRequest, handle: GpuLease, ending: _AEnding) -> HeartbeatReply | None:
         body = _heartbeat_body(handle)
         response = await self._asend(
             client.post, f"/leases/{handle.lease_id}/heartbeat", json=body, timeout=self.request_timeout_s
@@ -1038,27 +1079,39 @@ class BrokerCoordinator:
             await self._aregister(client)
             resume = req.model_copy(update={"resume": handle.lease_id, "wait_s": 0.0})
             reattach = asyncio.ensure_future(self._apost_lease(client, resume))
+            ending.reattach = reattach
             try:
                 status = await asyncio.shield(reattach)
             except asyncio.CancelledError:
                 # The lease ended mid re-attach. The broker may already hold the new lease, so learn its id
                 # before going: alease() releases handle.lease_id once this task is done.
                 with contextlib.suppress(Exception):
-                    handle.lease_id = (await reattach).lease_id
+                    status = await reattach
+                    await self._note_reattach(client, handle, ending, status)
                 raise
             _log.info(
                 "GPU broker forgot lease %s; re-attached as %s (%s)", handle.lease_id, status.lease_id, status.state
             )
-            handle.lease_id = status.lease_id
+            await self._note_reattach(client, handle, ending, status)
         return reply
 
-    async def _aheartbeat_loop(self, client: Any, req: LeaseRequest, handle: GpuLease, ttl_s: float) -> None:
+    async def _note_reattach(self, client: Any, handle: GpuLease, ending: _AEnding, status: Any) -> None:
+        async with ending.lock:
+            released = ending.released
+            if released is None:
+                handle.lease_id = status.lease_id
+        if released is not None:
+            await self._arelease_to_the_end(client, status.lease_id, *released)
+
+    async def _aheartbeat_loop(
+        self, client: Any, req: LeaseRequest, handle: GpuLease, ttl_s: float, ending: _AEnding
+    ) -> None:
         lost = [False]
         interval = _beat_interval(ttl_s)
         while True:
             await asyncio.sleep(interval)
             try:
-                interval = self._after_beat(await self._abeat(client, req, handle), handle, lost)
+                interval = self._after_beat(await self._abeat(client, req, handle, ending), handle, lost)
             except (_Unreachable, BrokerError) as exc:
                 _log.debug("GPU broker heartbeat for %s failed: %s", handle.lease_id, exc)
             except Exception:  # noqa: BLE001 - one odd reply must not end the heartbeat for the rest of the lease
