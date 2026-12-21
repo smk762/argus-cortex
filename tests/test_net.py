@@ -547,6 +547,18 @@ def test_compressed_bodies_within_the_cap_are_decoded(encoding: str) -> None:
     assert r.body == data
 
 
+def test_a_raw_deflate_body_is_decoded() -> None:
+    """Some servers send Content-Encoding: deflate as RFC 1951 with no zlib wrapper."""
+    data = b"hello " * 100
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    raw = compressor.compress(data) + compressor.flush()
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=iter([raw]))})
+    r = fetch(
+        "https://example.com/", max_bytes=len(data), resolve=dns({"example.com": [PUBLIC]}), transport=net.transport
+    )
+    assert r.body == data
+
+
 def test_an_unknown_content_encoding_is_refused() -> None:
     net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "br"}, content=iter([b"x"]))})
     with pytest.raises(UrlRefused, match="encoding"):

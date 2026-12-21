@@ -13,6 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tests on cortex before and after it, and fails on what it newly breaks
   ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)).
 
+### Fixed
+
+- `moderation.transport.service_url` matches whole path segments, so a base of `/recheck` with path `/check` becomes
+  `/recheck/check`. `multipart_image` sanitizes the field name the same way as the filename. `request_json` refuses a
+  JSON body larger than `JSON_MAX_BYTES` (1 MiB) instead of reading without a cap.
+- `fs.extract_tar` refuses a stored symlink target whose `..` follows an in-tree symlink (`sub -> .` then
+  `sub/../…`), which `posixpath.normpath` treated as staying inside the tree.
+- `net` accepts `Content-Encoding: deflate` as a raw RFC 1951 stream as well as a zlib wrapper.
+- An async GPU broker lease that re-attaches under a new id while the caller is cancelled twice still releases the
+  new id. A cancelled `alease` waiter releases the lock even if the event loop closes before the done callback.
+- The consumer check matches cortex extras case-insensitively (PEP 503) and bounds `uv venv` / `uv pip install`.
+- CI checks the branch rules: a PR into `main` must come from `dev`, and `main`'s tree must match its merge base
+  with `dev` (`scripts/check_branch_rules.py`, `.github/workflows/branch-rules.yml`).
+
 ## [0.23.0] - 2026-12-20
 
 **Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now

@@ -10,15 +10,15 @@ install:  ## Create venv and install with test extras
 	$(UV) pip install -e ".[dev]"
 
 lint:  ## Ruff check + format check
-	$(UV)x ruff@0.15.16 check src/ tests/ consumers/
-	$(UV)x ruff@0.15.16 format --check src/ tests/ consumers/
+	$(UV)x ruff@0.15.16 check src/ tests/ consumers/ scripts/
+	$(UV)x ruff@0.15.16 format --check src/ tests/ consumers/ scripts/
 
 imports:  ## Import contracts (.importlinter)
 	PYTHONPATH=src $(UV)x --from 'import-linter==2.17' lint-imports --no-cache
 
 format:  ## Ruff autoformat + autofix
-	$(UV)x ruff@0.15.16 format src/ tests/ consumers/
-	$(UV)x ruff@0.15.16 check --fix src/ tests/ consumers/
+	$(UV)x ruff@0.15.16 format src/ tests/ consumers/ scripts/
+	$(UV)x ruff@0.15.16 check --fix src/ tests/ consumers/ scripts/
 
 test:  ## Run the test suite
 	$(UV) run --no-sync pytest --tb=short -q
