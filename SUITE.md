@@ -15,7 +15,7 @@ compose stack, so run one at a time or remap the host port.
 |---|---|---|---|
 | **argus-cortex** | library | n/a | Shared foundation every Python service imports: contracts, schemas, guards, GPU leasing, moderation clients, settings, paved-road helpers and brand. |
 | **argus-quarry** | service | 8102 | Acquire public-domain and CC0 images with licence and provenance into a category-sorted raw pool. |
-| **argus-curator** | service | 8101 | Decide which images or speech clips belong in a training set, and export them ranked and split. |
+| **argus-curator** | service | 8101 | Decide which images or speech clips (STT CER) belong in a training set, and export them ranked and split. |
 | **argus-lens** | service | 8100 (8080 standalone) | Structured, category-bucketed captions (tags + prose, LLM-refined, prose claims checked against tags, OCR and pose), `.txt` sidecars and XMP keywords for images. |
 | **argus-forge** | service | 8103 | Turn a curated, captioned export into runnable LoRA training configs, and run training on a trusted host. |
 | **argus-proof** | service | 8104 | Evaluate a trained LoRA or voice fine-tune against its dataset with sample grids, scores and a pass/fail verdict. |
