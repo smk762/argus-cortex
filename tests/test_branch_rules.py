@@ -122,7 +122,7 @@ def test_unknown_or_option_like_ref_is_a_usage_error(repo: Path) -> None:
 def test_the_workflow_runs_devs_checker_not_the_pull_requests_copy() -> None:
     """A PR that edits scripts/check_branch_rules.py must not be judged by its own edit: every checkout in the
     workflow is of `dev`, so the script that runs is the one already reviewed there."""
-    import yaml
+    yaml = pytest.importorskip("yaml")
 
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text(encoding="utf-8"))
     checkouts = [
