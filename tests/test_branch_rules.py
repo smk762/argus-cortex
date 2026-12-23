@@ -117,3 +117,20 @@ def test_feature_branch_merged_into_main_fails(repo: Path) -> None:
 def test_unknown_or_option_like_ref_is_a_usage_error(repo: Path) -> None:
     assert rules.main(["main-tree", "--repo", str(repo), "--dev", "dev", "--main", "nope"]) == 2
     assert rules.main(["main-tree", "--repo", str(repo), "--dev=--output=x", "--main", "main"]) == 2
+
+
+def test_the_workflow_runs_devs_checker_not_the_pull_requests_copy() -> None:
+    """A PR that edits scripts/check_branch_rules.py must not be judged by its own edit: every checkout in the
+    workflow is of `dev`, so the script that runs is the one already reviewed there."""
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text(encoding="utf-8"))
+    checkouts = [
+        (job, step)
+        for job, body in workflow["jobs"].items()
+        for step in body["steps"]
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert checkouts, "the workflow checks nothing out"
+    for job, step in checkouts:
+        assert step.get("with", {}).get("ref") == "dev", f"{job} checks out the PR's own tree, and runs its script"
