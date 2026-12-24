@@ -138,12 +138,22 @@ def test_public_means_global(ip) -> None:
         ("http://example.com@127.0.0.1/", "credentials"),
         ("http:///nohost", "no host"),
         ("http://example.com:99999/", "invalid port"),
+        ("http://[::1/", "malformed"),
+        ("http://[::1]extra/", "malformed"),
         ("", "no URL"),
     ],
 )
 def test_malformed_urls_are_refused(url: str, why: str) -> None:
     with pytest.raises(UrlRefused, match=why):
         check_url(url, resolve=dns({"example.com": [PUBLIC]}))
+
+
+def test_is_loopback_host_strips_trailing_dot_outside_brackets() -> None:
+    from argus_cortex.net import is_loopback_host
+
+    assert is_loopback_host("[::1].") is True
+    assert is_loopback_host("[localhost].") is True
+    assert is_loopback_host("[::].") is False
 
 
 @pytest.mark.parametrize(

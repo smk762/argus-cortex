@@ -87,7 +87,11 @@ class Peer:
     source: str
 
     def __repr__(self) -> str:  # the URL may carry credentials
-        return f"Peer(name={self.name!r}, host={urlsplit(self.url).hostname!r}, source={self.source!r})"
+        try:
+            host: str | None = urlsplit(self.url).hostname
+        except ValueError:
+            host = "<invalid>"
+        return f"Peer(name={self.name!r}, host={host!r}, source={self.source!r})"
 
 
 def peer_env(name: str) -> str:
@@ -260,12 +264,13 @@ def _discover(name: str, transport: Any) -> Peer | None:
         return peer
     try:
         httpx = _httpx()
-        with httpx.Client(transport=transport, **_client_kwargs(where[1])) as client:
-            reply = client.get(f"{where[0]}{path}")
-        peer, why = _from_reply(name, reply.status_code, reply.json)
     except ImportError:
         _say_once(("httpx", ""), "peer discovery is off: httpx is not installed (argus-cortex[remote])")
         return None
+    try:
+        with httpx.Client(transport=transport, **_client_kwargs(where[1])) as client:
+            reply = client.get(f"{where[0]}{path}")
+        peer, why = _from_reply(name, reply.status_code, reply.json)
     except Exception as exc:  # noqa: BLE001 - an unreachable directory is "could not ask", never an error here
         peer, why = None, f"the directory could not be asked ({type(exc).__name__})"
     return _settle(key, name, peer, why)
@@ -282,12 +287,13 @@ async def _adiscover(name: str, transport: Any) -> Peer | None:
         return peer
     try:
         httpx = _httpx()
-        async with httpx.AsyncClient(transport=transport, **_client_kwargs(where[1])) as client:
-            reply = await client.get(f"{where[0]}{path}")
-        peer, why = _from_reply(name, reply.status_code, reply.json)
     except ImportError:
         _say_once(("httpx", ""), "peer discovery is off: httpx is not installed (argus-cortex[remote])")
         return None
+    try:
+        async with httpx.AsyncClient(transport=transport, **_client_kwargs(where[1])) as client:
+            reply = await client.get(f"{where[0]}{path}")
+        peer, why = _from_reply(name, reply.status_code, reply.json)
     except Exception as exc:  # noqa: BLE001
         peer, why = None, f"the directory could not be asked ({type(exc).__name__})"
     return _settle(key, name, peer, why)

@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The branch-rules workflow checks out `dev` and runs its copy of `scripts/check_branch_rules.py`, so a PR that edits
   the script is still judged by dev's. A PR can still edit the workflow file itself (on a `pull_request` event it
   comes from the PR's merge commit), so the jobs must also be required status checks in the branch ruleset.
+- `limits.open_audio` refuses a non-finite or overflowing `max_seconds` with `ValueError`.
+- `net.fetch` refuses a malformed URL (`http://[::1/`) with `UrlRefused` instead of a bare `ValueError`, and
+  `is_loopback_host` accepts a trailing dot after a bracketed address (`[::1].`).
+- `peers`: an `ImportError` raised while reading a directory's reply is no longer reported as httpx being missing, and
+  `repr(Peer)` no longer raises on a malformed URL.
+- `gpu.Footprint` stores `kind` stripped, as it was already validated.
 - `moderation.transport.service_url` matches whole path segments, so a base of `/recheck` with path `/check` becomes
   `/recheck/check`. `multipart_image` sanitizes the field name the same way as the filename. `request_json` refuses a
   JSON body larger than `JSON_MAX_BYTES` (1 MiB) instead of reading without a cap.

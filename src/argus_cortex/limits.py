@@ -38,6 +38,7 @@ import base64
 import binascii
 import contextlib
 import io
+import math
 import os
 import stat
 import tarfile
@@ -433,8 +434,17 @@ def open_audio(
         raise ImportError("open_audio requires soundfile and numpy: pip install argus-cortex[audio]") from exc
 
     rates = allowed_rates or DEFAULT_SAMPLE_RATES
-    if max_seconds <= 0 or max_channels < 1:
+    if (
+        isinstance(max_seconds, bool)
+        or not isinstance(max_seconds, (int, float))
+        or not math.isfinite(max_seconds)
+        or max_seconds <= 0
+        or isinstance(max_channels, bool)
+        or max_channels < 1
+    ):
         raise ValueError("open_audio: max_seconds must be positive and max_channels at least 1")
+    if not math.isfinite(max_seconds * max(rates)):
+        raise ValueError("open_audio: max_seconds is too large")
     if max_bytes is not None and len(data) > max_bytes:
         raise TooLarge("audio", max_bytes)
     fmt = _audio_format(data)

@@ -259,7 +259,7 @@ def is_loopback_host(host: str) -> bool:
     A server asks it of its bind address (:mod:`argus_cortex.server`); :func:`plaintext_credential_host` of a URL's
     host. ``0.0.0.0`` and ``::`` listen everywhere, so they are not loopback.
     """
-    host = host.strip().lower()
+    host = host.strip().lower().rstrip(".")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     return _is_loopback(host.rstrip("."))
@@ -288,13 +288,17 @@ def plaintext_credential_host(url: str) -> str | None:
 def _parse(url: str) -> tuple[str, str, int]:
     if not isinstance(url, str) or not url.strip():
         raise UrlRefused("no URL")
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise UrlRefused("the URL is malformed") from exc
     scheme = parts.scheme.lower()
     if scheme not in _PORTS:
         raise UrlRefused(f"only http(s) URLs are fetched, not {scheme or 'a URL without a scheme'}")
     if "@" in parts.netloc:
         raise UrlRefused("URLs with credentials are not fetched")
-    host = (parts.hostname or "").lower().rstrip(".")
+    host = (hostname or "").lower().rstrip(".")
     if not host:
         raise UrlRefused("the URL has no host")
     if not host.isascii():  # an IDN: the Host header and SNI need its ASCII (punycode) form
