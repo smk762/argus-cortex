@@ -699,9 +699,10 @@ def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
         _fetch_encoded("gzip", a + pad + b"junk")
 
 
+# mtime=0: the bytes are in the test's name, and a timestamp there gives each pytest-xdist worker a different one.
 @pytest.mark.parametrize(
     ("encoding", "raw"),
-    [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
+    [("gzip", gzip.compress(b"one", mtime=0) + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
 )
 def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
     with pytest.raises(UrlRefused, match="could not be decoded"):
