@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI checks the branch rules: a PR into `main` must come from `dev`, and `main`'s tree must match its merge base
   with `dev` (`scripts/check_branch_rules.py`, `.github/workflows/branch-rules.yml`).
 
+### Changed
+
+- CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
+
 ## [0.23.0] - 2026-12-20
 
 **Upgrading, in short:** Python 3.12 or newer is required. The new helpers are opt-in, but four existing calls now
