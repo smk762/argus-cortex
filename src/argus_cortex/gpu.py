@@ -768,7 +768,7 @@ def _non_negative_mb(name: str, value: object) -> None:
 class Footprint:
     """The VRAM one kind of GPU work declares.
 
-    *kind* names the work (``bake``, ``generate``, ``score``) and must be non-empty after stripping.
+    *kind* names the work (``bake``, ``generate``, ``score``), is stripped, and must be non-empty.
     *target* is where it runs (``comfyui``, ``in-process``, ``ollama:<model>``); ``None`` when the caller
     has no target, which is how darkroom constructs one. *vram_mb* is the whole footprint (weights plus
     working set). *model_mb* is the part that stays loaded after the lease. *preemptible* is whether the
@@ -788,6 +788,7 @@ class Footprint:
     def __post_init__(self) -> None:
         if not isinstance(self.kind, str) or not self.kind.strip():
             raise ValueError("kind must be a non-empty string")
+        object.__setattr__(self, "kind", self.kind.strip())
         _non_negative_mb("vram_mb", self.vram_mb)
         _non_negative_mb("model_mb", self.model_mb)
         if self.model_mb > self.vram_mb:

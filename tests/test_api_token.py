@@ -155,6 +155,8 @@ def test_a_websocket_needs_the_token(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws"):
         pass
     monkeypatch.setenv(VAR, SECRET)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws"):
+        pass
     with client.websocket_connect("/ws", headers=auth()) as socket:
         assert socket.receive_text() == "hi"
 
@@ -204,6 +206,8 @@ def test_the_token_is_never_logged_or_echoed(monkeypatch: pytest.MonkeyPatch, ca
         (" 127.0.0.1 ", True),
         ("::1", True),
         ("[::1]", True),
+        ("[::1].", True),
+        ("[localhost].", True),
         ("::ffff:127.0.0.1", True),
         ("0.0.0.0", False),
         ("::", False),
