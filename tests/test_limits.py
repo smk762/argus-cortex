@@ -387,6 +387,13 @@ def test_caller_limits_must_make_sense() -> None:
         open_audio(wav(0.1), max_channels=0)
 
 
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), 1e308])
+def test_open_audio_rejects_non_finite_max_seconds(bad: float) -> None:
+    with pytest.raises(ValueError, match="max_seconds") as exc_info:
+        open_audio(wav(0.1), max_seconds=bad)
+    assert not isinstance(exc_info.value, (BadInput, TooLarge))
+
+
 @given(
     st.sampled_from([b"", b"RIFF\x24\x00\x00\x00WAVE", b"fLaC"]),
     st.binary(max_size=600),

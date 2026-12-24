@@ -28,14 +28,13 @@ def test_durability_helpers_are_public() -> None:
 def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import argus_cortex.fs as fs_mod
 
-    opened: dict[str, object] = {}
+    opened: list[tuple[object, int]] = []
     closed: list[int] = []
     fsynced: list[int] = []
     real_open, real_close, real_fsync = os.open, os.close, os.fsync
 
     def record_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
-        opened["path"] = path
-        opened["flags"] = flags
+        opened.append((path, flags))
         return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(fs_mod.os, "open", record_open)
@@ -45,10 +44,9 @@ def test_fsync_dir_opens_a_directory_read_only_and_closes_it(tmp_path: Path, mon
     fsync_dir(tmp_path)
     fsync_dir(str(tmp_path))
 
-    assert opened["flags"] == _DIR_FLAGS
-    assert opened["path"] == str(tmp_path)
+    assert opened == [(tmp_path, _DIR_FLAGS), (str(tmp_path), _DIR_FLAGS)]
     assert fsynced == closed
-    assert closed  # the descriptor is fsynced and then closed
+    assert len(closed) == 2  # each descriptor is fsynced and then closed
 
 
 def test_fsync_dir_is_a_no_op_when_directory_fsync_is_unsupported(
