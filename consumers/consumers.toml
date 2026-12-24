@@ -26,6 +26,7 @@ argus-survey = { extras = "dev,server" }
 # A service in SUITE.md left out on purpose, with the reason.
 [excluded]
 argus-squire = "a scaffold: it does not import cortex yet"
+argus-tally = "private repository: consumers.yml runs without a cross-repo token"
 
 # agent-composer and ai-code-auditor import cortex but are not in SUITE.md, so this checker does not
 # run them. agent-composer has no single pyproject the install step can use (rag-chat / rag-ingest
