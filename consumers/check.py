@@ -96,6 +96,9 @@ def run_tests(checkout: Path, wheel: Path, spec: dict[str, str], work: Path) -> 
     command = [str(venv / "bin" / "python"), "-m", "pytest", "-q", "--tb=short", f"--junitxml={junit}"]
     # Without it one module that can't be imported stops every other test, so a break elsewhere goes unseen.
     command.append("--continue-on-collection-errors")
+    # In parallel for a consumer whose own extras bring pytest-xdist: its suite is known to pass that way.
+    if any(venv.glob("lib/python*/site-packages/xdist")):
+        command += ["-n", str(os.cpu_count() or 1)]
     try:
         subprocess.run(command, cwd=checkout, env=env, check=False, timeout=TEST_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
