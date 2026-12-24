@@ -31,6 +31,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-echo** | service (images) | 8140–8142 and 8145 TTS, 8144 STT (Wyoming 10240–10244) | The suite's speech services: text to speech, voice cloning and speech to text, one image per engine. |
 | **argus-scout** | service | 8400 | Advisory homelab intelligence: briefings and recommendations from telemetry and status events; it never acts. |
 | **argus-squire** | service | unassigned | The suite's acting agent (scaffold): every action goes through a separate broker holding policy, caps, credentials and the audit log. |
+| **argus-tally** | service + CLI | 8410 | Normalise AI usage, quotas, plan windows and provider billing into a local SQLite store, and serve read/sync routes over HTTP. |
 | **argus-herald** | CLI + UI | 8787 | Release broadcaster: drafts announcements per platform and publishes only what a person approves. |
 | **argus-studio** | UI + compose | 3000 | The suite web UI, and the compose stack that runs the services from images. |
 | **argus-safelight** | UI | 3097 | Demo UI for darkroom. |
@@ -99,6 +100,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | A face that speaks, or a splat head from a portrait | **mask** `POST /speak`, guided builder `/guided.html` | Animate a face yourself, or call LAM from another service. |
 | On-chain provenance, IPFS, game-asset cards, reviewed teasers | **mint** `argus-mint serve` | Send free text to a model. |
 | Homelab briefings, spoken status updates, which services are down | **scout** (send it a status event) | Act on a recommendation without a person. |
+| Provider billing, live API usage, agent quotas, credit balances or plan-window burn rates | **tally** `GET /v1/google/usage`, `GET /v1/windows`, `GET /v1/credits`, `GET /v1/totals` (`ARGUS_TALLY_URL`) | Query Cloud Billing exports, Cloud Monitoring, provider billing APIs or `agy usage` inside another service. |
 | Run the whole stack locally | **studio** `compose.yaml` | |
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |

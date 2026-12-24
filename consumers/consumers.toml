@@ -22,6 +22,7 @@ argus-realms = { extras = "dev,server" }
 argus-retina = { extras = "dev" }
 argus-scout = { extras = "dev" }
 argus-survey = { extras = "dev,server" }
+argus-tally = { extras = "dev" }
 
 # A service in SUITE.md left out on purpose, with the reason.
 [excluded]
