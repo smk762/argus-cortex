@@ -60,11 +60,10 @@ import socket
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
-from argus_cortex import settings
 from argus_cortex.auth import _token, bearer
 from argus_cortex.limits import TooLarge
 from argus_cortex.net import is_loopback_host
-from argus_cortex.settings import Setting
+from argus_cortex.settings import FALSY, TRUTHY, Setting, env_flag
 
 try:
     from starlette.datastructures import Headers
@@ -103,34 +102,7 @@ UNSAFE_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # (TRACE, a WebDAV verb) and a WebSocket too: the token check fails closed where the write guard need not.
 READ_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Recognised env-flag spellings. A *set* value in neither set is a
-# misconfiguration (a typo like ``...=enabled``), surfaced by :func:`env_flag`.
-TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
-FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
-
 _log = logging.getLogger(__name__)
-
-
-def env_flag(name: str | Setting) -> bool:
-    """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
-
-    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
-    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
-    off would leave a protection flag disabled.
-
-    *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
-    on. The error then names the variable that holds the value.
-    """
-    if isinstance(name, Setting):
-        raw = (name.get() or "").lower()
-        name = (name.source() or "").partition(":")[2] or name.name
-    else:
-        raw = settings.get(name, "").lower()
-    if raw in TRUTHY:
-        return True
-    if raw in FALSY:
-        return False
-    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
 
 
 # A refusal predicate: given the scope + headers of an *unsafe* request, return a

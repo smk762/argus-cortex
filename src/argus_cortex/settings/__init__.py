@@ -53,12 +53,15 @@ from typing import overload
 __all__ = [
     "ENV_FILE_VAR",
     "EnvExampleSync",
+    "FALSY",
     "MAX_FILE_BYTES",
     "SUITE_GID",
     "SUITE_GROUP",
     "Setting",
     "SettingsRefused",
+    "TRUTHY",
     "apply",
+    "env_flag",
     "environ",
     "get",
     "get_int",
@@ -477,3 +480,30 @@ from argus_cortex.settings.declared import (  # noqa: E402
     service_env,
     sync_env_example,
 )
+
+# Recognised env-flag spellings. A *set* value in neither set is a
+# misconfiguration (a typo like ``...=enabled``), surfaced by :func:`env_flag`.
+TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
+
+
+def env_flag(name: str | Setting) -> bool:
+    """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
+
+    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
+    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
+    off would leave a protection flag disabled.
+
+    *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
+    on. The error then names the variable that holds the value.
+    """
+    if isinstance(name, Setting):
+        raw = (name.get() or "").lower()
+        name = (name.source() or "").partition(":")[2] or name.name
+    else:
+        raw = get(name, "").lower()
+    if raw in TRUTHY:
+        return True
+    if raw in FALSY:
+        return False
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
