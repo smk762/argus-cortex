@@ -224,7 +224,11 @@ def _say_neighbours(path: Path) -> None:
     """Warn about other files beside the suite file: a container mounts the directory, so it can read them all."""
     try:
         others = _other_entries(path)
-    except OSError:
+    except OSError as exc:
+        print(
+            f"could not list {path.parent} ({type(exc).__name__}); other files beside {path.name} were not checked",
+            file=sys.stderr,
+        )
         return
     if others:
         print(
