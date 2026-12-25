@@ -119,18 +119,35 @@ def test_unknown_or_option_like_ref_is_a_usage_error(repo: Path) -> None:
     assert rules.main(["main-tree", "--repo", str(repo), "--dev=--output=x", "--main", "main"]) == 2
 
 
+def _checkout_steps(workflow: dict) -> list[tuple[str, dict]]:
+    """Checkout steps in *workflow*. A job that calls a reusable workflow has no ``steps`` key."""
+    return [
+        (job, step)
+        for job, body in workflow["jobs"].items()
+        for step in body.get("steps", [])
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+
+
 def test_the_workflow_runs_devs_checker_not_the_pull_requests_copy() -> None:
     """A PR that edits scripts/check_branch_rules.py must not be judged by its own edit: every checkout in the
     workflow is of `dev`, so the script that runs is the one already reviewed there."""
     yaml = pytest.importorskip("yaml")
 
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "branch-rules.yml").read_text(encoding="utf-8"))
-    checkouts = [
-        (job, step)
-        for job, body in workflow["jobs"].items()
-        for step in body["steps"]
-        if str(step.get("uses", "")).startswith("actions/checkout@")
-    ]
+    checkouts = _checkout_steps(workflow)
     assert checkouts, "the workflow checks nothing out"
     for job, step in checkouts:
         assert step.get("with", {}).get("ref") == "dev", f"{job} checks out the PR's own tree, and runs its script"
+
+
+def test_a_job_without_steps_does_not_crash_the_checkout_guard() -> None:
+    """A job-level ``uses:`` (a reusable workflow) has no ``steps``. The guard skips it and still reads the others."""
+    checkout = {"uses": "actions/checkout@abc", "with": {"ref": "dev"}}
+    workflow = {
+        "jobs": {
+            "reuse": {"uses": "smk762/argus-ci/.github/workflows/python-ci.yml@deadbeef"},
+            "local": {"steps": [checkout]},
+        }
+    }
+    assert _checkout_steps(workflow) == [("local", checkout)]
