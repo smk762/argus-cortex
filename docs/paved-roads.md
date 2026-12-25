@@ -12,9 +12,11 @@ Rules for all four:
 
 - **Fail closed.** When the helper can't tell whether something is safe (a path it can't
   resolve, a host that won't resolve, a token that isn't configured), it refuses.
-- **Raise one error type per helper**, a subclass of `ValueError` (or `PermissionError` for
-  auth), and never a framework exception. Servers turn it into a 400/403/413 at their edge. The
-  message never echoes a secret or a full URL with credentials.
+- **Raise each helper's own small error family**, subclassing `ValueError` for refused input
+  (`PathRefused`, `UrlRefused`, and `limits`'s `TooLarge` / `BadInput` split so servers can tell
+  413 from 400) and `RuntimeError` for upstream fetch failures (`net.FetchFailed`); `auth`
+  dependencies raise Starlette's `HTTPException` (401/503) at the route edge. Messages never
+  echo a secret or a full URL with credentials.
 - **Stdlib first.** `fs` needs nothing; `net` needs `httpx` (the `[remote]` extra); `auth` and
   `limits` need Starlette (the `[server]` extra). The top-level `import argus_cortex` stays
   pydantic-only.
@@ -95,7 +97,7 @@ fit. `open_peer` stands in for `urlopen` and for the suite's hand-written opener
 ```python
 bearer(env_var="ARGUS_ADMIN_TOKEN", *, open_when_unset=False)  # a FastAPI/Starlette dependency
 check_bearer(header, token) -> bool                           # the constant-time core
-admin_bearer(env_var="ARGUS_ADMIN_TOKEN", *, listen_host)     # bearer + the suite's one dev opt-out
+admin_bearer(env_var="ARGUS_ADMIN_TOKEN", *, listen_host: str | Callable[[], str | None] | None)  # bearer + the suite's one dev opt-out
 admin_insecure_refusal(listen_host) -> str | None             # why the opt-out is off now (None: it applies)
 ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 ```
@@ -110,7 +112,7 @@ ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 | Wrong or missing token | 401 with `WWW-Authenticate: Bearer` | What clients expect for bearer auth |
 | Shape | A per-route dependency, not middleware | Admin routes are a handful per server; read routes stay open |
 | Renamed variable | `env_var` may be a declared `Setting`; its aliases are read after the name | A token renamed to `ARGUS_<SERVICE>_<NAME>` (ADR-0010) keeps working under its old name |
-| A dev opt-out for admin routes | `admin_bearer`, never a hand-written one: open only while the token is unset **and** `ARGUS_ADMIN_INSECURE` is exactly `1` **and** `listen_host` is loopback **and** `ARGUS_PUBLISHED_BIND` is set and loopback, all read per request | Six repos wrote this by hand (ai-code-auditor#771) with two flag names, three ways of parsing the flag and bind checks in two of them; the reference is at least as strict as each (`tests/test_auth_admin_oracle.py`) |
+| A dev opt-out for admin routes | `admin_bearer`, never a hand-written one: open only while the token is unset **and** `ARGUS_ADMIN_INSECURE` is exactly `1` **and** `listen_host` is loopback **and** `ARGUS_PUBLISHED_BIND` is set and loopback, all read per request (`listen_host` is a host string, `None`, or a zero-argument callable evaluated per request) | Six repos wrote this by hand (ai-code-auditor#771) with two flag names, three ways of parsing the flag and bind checks in two of them; the reference is at least as strict as each (`tests/test_auth_admin_oracle.py`) |
 | The opt-out's name | `ARGUS_ADMIN_INSECURE`, the name with more uses across the suite (97 lines in 3 repos against 68 in 2 for `ARGUS_ADMIN_OPEN`, 2026-12-12). `ARGUS_ADMIN_OPEN` was read, with a warning, in 0.21.x only, and is ignored from 0.22.0 | One name, so one suite rule can find every use; the old name had a release of warnings, and ignoring it now fails closed |
 | The opt-out's value | Exactly `1` (whitespace stripped). `true`, `yes` and any typo stay closed and the 503 says so | The strictest parse among the copies; a value nobody meant as "open" never opens |
 | A container | The opt-out never applies when the server listens on `0.0.0.0` | Every container on its network reaches it, whatever compose publishes, so in compose the token is required |
@@ -150,7 +152,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Question | Decision | Why |
 |---|---|---|
 | Bind address | `DEFAULT_BIND` unless told otherwise; an image binds `0.0.0.0` inside, compose publishes on `${<SVC>_BIND:-127.0.0.1}` | Exposure is a deliberate act (forge ADR-0010, curator ADR-0013); loopback is unreachable through a published port |
-| Which requests need the token | Everything but `GET`, `HEAD`, `OPTIONS`, an unlisted method and a WebSocket included | Fail closed: a method nobody thought of is not a read |
+| Which requests need the token | Everything except `GET`, `HEAD`, and `OPTIONS` — unlisted HTTP methods and WebSocket upgrades require the token | Fail closed: a method nobody thought of is not a read |
 | Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
 | Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
 | Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes, as `is_loopback_host(bind)` | `api_token` takes no bind address, so it trusts the flag: pass a computed value, never a literal `True` (argus-ci `admin-fail-open` flags one). A local `serve` needs no setup |
