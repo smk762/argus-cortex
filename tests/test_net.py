@@ -157,6 +157,66 @@ def test_is_loopback_host_strips_trailing_dot_outside_brackets() -> None:
 
 
 @pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        # Curator guard_judge oracle cases:
+        ("127.0.0.1", True),
+        ("127.1", True),  # inet_aton shorthand for loopback
+        ("10.1", True),  # shorthand for 10.0.0.1
+        ("0x7f.0.0.1", True),
+        ("0177.0.0.1", True),
+        ("192.168.1.39", True),
+        ("100.64.0.7", True),  # CGNAT (Tailscale)
+        ("169.254.1.1", True),  # link-local
+        ("ollama", True),  # a compose service (bare name)
+        ("ollama.", True),
+        ("gpu.lan", True),
+        ("box.local", True),
+        ("svc.internal", True),
+        ("router.home.arpa", True),
+        ("localhost", True),
+        ("LOCALHOST.", True),
+        ("api.example.com", False),
+        ("8.8.8.8", False),
+        ("1.2.3", False),  # inet_aton -> 1.2.0.3, a public address
+        ("", False),
+        ("   ", False),
+        (".", False),
+        # IPv6 & bracketed forms:
+        ("::1", True),
+        ("[::1]", True),
+        ("[::1].", True),
+        ("fe80::1", True),
+        ("fc00::1", True),
+        ("fd00::1", True),
+        ("::ffff:127.0.0.1", True),
+        ("[::ffff:10.0.0.1]", True),
+        ("::ffff:8.8.8.8", False),
+        # Unspecified (accepted, matching curator's `not address.is_global`):
+        ("0.0.0.0", True),
+        ("::", True),
+        ("[::]", True),
+        # Multicast & NAT64 / IPv4-compatible (refused, matching curator's `not address.is_global`):
+        ("224.0.0.1", False),
+        ("239.255.255.255", False),
+        ("ff02::1", False),
+        ("64:ff9b::a00:1", False),
+        ("64:ff9b::808:808", False),
+        ("::10.0.0.1", False),
+        # Malformed hosts must not pass as bare names:
+        ("[::1", False),
+        ("127.0.0.1:11434", False),
+        ("http://localhost", False),
+        ("999.999.999.999", False),
+    ],
+)
+def test_is_self_hosted_host(host: str, expected: bool) -> None:
+    from argus_cortex.net import is_self_hosted_host
+
+    assert is_self_hosted_host(host) is expected
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "http://127.0.0.1/",
