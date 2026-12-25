@@ -20,7 +20,7 @@ given, then ``ARGUS_<PEER>_URL``, then *default*.
 * **None means not configured.** Whether that is acceptable is the caller's rule: a moderation check that is
   required must refuse, not pass.
 
-* **Discovery is opt-in.** ``peer_url(..., discover=True)`` asks the suite's directory (argus-iris,
+* **Discovery is opt-in.** ``peer_url(..., discover=True)`` asks the suite's directory (vramstoker,
   ``GET /directory/<peer>``) after the variables and before the default. It needs ``ARGUS_GPU_BROKER_URL`` and
   ``ARGUS_GPU_BROKER_TOKEN``, and httpx (``[remote]``). See :func:`resolve_peer`; on an event loop use
   :func:`apeer_url` / :func:`aresolve_peer`.
@@ -137,7 +137,7 @@ def _default(name: str, default: str | None) -> Peer | None:
     return Peer(name, _checked(default, f"the default for peer {name!r}"), "default") if default else None
 
 
-# ── discovery: ask the suite's directory (argus-iris) ────────────────────────────────────────────────────────────
+# ── discovery: ask the suite's directory (vramstoker) ────────────────────────────────────────────────────────────
 
 BROKER_SOURCE = "broker"
 DISCOVERY_TTL_S = 60.0
@@ -307,7 +307,7 @@ def resolve_peer(
 
     Raises :class:`PeerRefused` when the first variable set is not a usable URL.
 
-    **Discovery** asks argus-iris, at ``ARGUS_GPU_BROKER_URL``, for ``GET /directory/<name>``: where a container
+    **Discovery** asks vramstoker, at ``ARGUS_GPU_BROKER_URL``, for ``GET /directory/<name>``: where a container
     labelled ``argus.peer: <name>`` is published. It is used only when ``ARGUS_GPU_BROKER_TOKEN`` is set, since the
     answer decides where work is sent. The answer is cached (:data:`DISCOVERY_TTL_S`), and this call blocks for at
     most :data:`DISCOVERY_TIMEOUT_S` when it has to ask: on an event loop use :func:`aresolve_peer`. A directory

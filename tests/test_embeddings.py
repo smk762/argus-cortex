@@ -75,6 +75,20 @@ def test_comparable_only_within_one_space() -> None:
         comparable("openai-clip-vit-l-14", "openai/clip-vit-large-patch14")
 
 
+def test_unit_vector_and_cosine_distance() -> None:
+    from argus_cortex.embeddings import cosine_distance, unit_vector
+
+    assert unit_vector([0.0, 0.0]) == [0.0, 0.0]
+    u = unit_vector([3.0, 4.0])
+    assert abs(u[0] - 0.6) < 1e-12 and abs(u[1] - 0.8) < 1e-12
+    assert cosine_distance([3.0, 4.0], [6.0, 8.0]) == 0.0
+    assert cosine_distance([1.0, 0.0], [0.0, 1.0]) == 1.0
+    assert cosine_distance([1.0, 0.0], [-1.0, 0.0]) == 2.0
+    assert cosine_distance([0.0, 0.0], [1.0, 0.0]) == 1.0
+    with pytest.raises(ValueError, match="different lengths"):
+        cosine_distance([1.0, 0.0], [1.0, 0.0, 0.0])
+
+
 def _unit(dim: int) -> list[float]:
     return [1.0 / math.sqrt(dim)] * dim
 

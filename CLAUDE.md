@@ -29,7 +29,7 @@ banned import or API) belongs in argus-ci's `suite-rules/` catalogue rather than
 
 ## Facts the code doesn't make obvious
 
-- **Contracts owned elsewhere.** argus-mask owns the meaning of `provenance` and `consent` fields, and argus-iris serves
+- **Contracts owned elsewhere.** argus-mask owns the meaning of `provenance` and `consent` fields, and vramstoker serves
   `gpu_wire` and the directory models in `service` (`PeerLookup`, `DirectoryEntry`, `EntryHealth`): change them only in
   step with that repo. `gpu_wire` stays additive within a major. Replies ignore unknown
   fields, but manifests forbid them, so a new manifest field needs the schema regenerated and iris bumped. argus-puppet

@@ -7,8 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo
+  moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
+  `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
+  the broker). `suite_links` and `brand/packages/iris` still say iris until vramstoker has a PyPI release and the site
+  has moved.
+
 ### Added
 
+- **`argus_cortex.worker.SerialWorker`** runs a service's jobs one at a time on one thread that retires when idle, and
+  says which job ids are still live, so a record a restart left at "running" can be told apart. argus-mint has three
+  copies of it.
+- **`parse_iso`** (`argus_cortex.timestamps`) reads an ISO timestamp, a `datetime` or a `date` as an aware UTC
+  `datetime`, a value without an offset as UTC, and answers `None` for anything that is no timestamp.
+- **`argus_cortex.jsonl`**: `read_jsonl(path)` and `jsonl_rows(lines)` read a JSON Lines log, skipping a line that is
+  cut short, malformed or not an object. A missing file has no rows; any other `OSError` is raised.
 - **Consumer check** (CI only, nothing in the package changes): a PR that changes cortex runs every consumer's own
   tests on cortex before and after it, and fails on what it newly breaks
   ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)).

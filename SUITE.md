@@ -26,7 +26,7 @@ compose stack, so run one at a time or remap the host port.
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
 | **argus-mask** | service | 8109 (a2f 8112) | A talking face in the browser, driven by audio or text, with consent-checked faces and echo voices. |
 | **argus-puppet** | service | 8220 | Body pose for LoRA sets: keypoints, pose diversity, pose copying, and ControlNet pose images. |
-| **argus-iris** | service | 8120 (agent 9110) | GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
+| **vramstoker** | service | 8120 (agent 9110) | Was argus-iris. GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
 | **argus-retina** | service (images) | 8130–8137 | Shared stateless detector servers (nudity, watermark, OCR, synthetic, C2PA, guard, faces); AGPL, reached only over HTTP. |
 | **argus-echo** | service (images) | 8140–8142 and 8145 TTS, 8144 STT (Wyoming 10240–10244) | The suite's speech services: text to speech, voice cloning and speech to text, one image per engine. |
 | **argus-scout** | service | 8400 | Advisory homelab intelligence: briefings and recommendations from telemetry and status events; it never acts. |
@@ -63,7 +63,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Run your own detector, or send `realtime` for bulk work. |
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy or lease helpers, or call a GPU-backed Ollama unleased. |
-| Let iris unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
+| Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer vramstoker can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | Hand-roll it. |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
@@ -81,6 +81,9 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
+| Read a timestamp back | `argus_cortex.parse_iso` (aware UTC, or `None`) | Write another `_parse_ts`. |
+| Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | Use `splitlines()`, or read an unreadable file as empty. |
+| Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another thread, queue and "live" set. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
