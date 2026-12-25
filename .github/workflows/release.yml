@@ -150,6 +150,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: publish-pypi
     if: "!cancelled() && needs.publish-pypi.result == 'success'"
+    # Holds SUITE_DISPATCH_TOKEN, and admits only v* tags.
+    environment: suite-dispatch
     steps:
       - name: Wait until pip can resolve the new version
         # The upload is accepted before the simple index serves it; a stage
@@ -169,7 +171,8 @@ jobs:
         # A pre-release is skipped: no stage range admits one, so the rebuild
         # would reinstall the cortex already there.
         # SUITE_DISPATCH_TOKEN: a fine-grained PAT with Contents: read & write
-        # on the repos below (GITHUB_TOKEN cannot reach another repo).
+        # on the repos below (GITHUB_TOKEN cannot reach another repo),
+        # kept in the suite-dispatch environment.
         env:
           GH_TOKEN: ${{ secrets.SUITE_DISPATCH_TOKEN }}
         run: |
