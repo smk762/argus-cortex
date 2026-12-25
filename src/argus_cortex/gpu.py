@@ -470,7 +470,8 @@ class LeaseCoordinator:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode):
                     raise RuntimeError(f"GPU lock path {self.lock_path} is not a regular file")
-                if st.st_nlink != 1:
+                # 0 links is a path unlinked since the open: the check after the flock reopens it.
+                if st.st_nlink > 1:
                     raise RuntimeError(f"GPU lock path {self.lock_path} has other hard links; refusing to write it")
                 # 0o660, never 0o666: services in different containers run as
                 # different users but share group argus, which the setgid LOCK_DIR
