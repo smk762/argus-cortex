@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo
+  moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
+  `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
+  the broker). `suite_links` and `brand/packages/iris` still say iris until vramstoker has a PyPI release and the site
+  has moved.
+
 ### Added
 
 - **Consumer check** (CI only, nothing in the package changes): a PR that changes cortex runs every consumer's own

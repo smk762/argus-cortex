@@ -11,7 +11,6 @@ argus-darkroom = { extras = "dev" }
 argus-echo = { extras = "dev" }
 argus-forge = { extras = "dev,server,cli" }
 argus-herald = { extras = "dev,claude" }
-argus-iris = { extras = "dev" }
 argus-lens = { extras = "dev,server,cli,lineage,postgres,supabase" }
 argus-mask = { extras = "dev,server,cli" }
 argus-mint = { extras = "dev,server,cli,frames,chain" }
@@ -22,6 +21,7 @@ argus-realms = { extras = "dev,server" }
 argus-retina = { extras = "dev" }
 argus-scout = { extras = "dev" }
 argus-survey = { extras = "dev,server" }
+vramstoker = { extras = "dev" }  # argus-iris until its ADR-0033
 
 # A service in SUITE.md left out on purpose, with the reason.
 [excluded]

@@ -259,7 +259,7 @@
       "type": "object"
     },
     "PeerLookup": {
-      "description": "``GET /directory/{peer}`` on argus-iris: where callers reach *peer*, best first.\n\nUnknown fields are ignored and ``directory_version`` defaults to 1.0, so a reader accepts a later 1.x and a\ndirectory that does not send the version yet.",
+      "description": "``GET /directory/{peer}`` on vramstoker: where callers reach *peer*, best first.\n\nUnknown fields are ignored and ``directory_version`` defaults to 1.0, so a reader accepts a later 1.x and a\ndirectory that does not send the version yet.",
       "properties": {
         "directory_version": {
           "default": "1.0",

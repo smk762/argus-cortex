@@ -16,7 +16,7 @@ and an Ollama-backed SingGuard) takes the same lease.
   is what accounts for tenants that never take the lock (ComfyUI, Ollama), since
   NVML reports free memory across every process on the card.
 * :class:`~argus_cortex.gpu_broker.BrokerCoordinator`: asks the suite's GPU broker
-  (argus-iris) over HTTP, which places the lease on a node, queues it by priority
+  (vramstoker) over HTTP, which places the lease on a node, queues it by priority
   and evicts idle models to make room. Behind ``[remote]``; when the broker cannot
   be reached it falls back to another coordinator rather than failing.
 * :func:`coordinator_from_env`: ``ARGUS_GPU_COORDINATOR`` (``none``/``lease``/``broker``),
