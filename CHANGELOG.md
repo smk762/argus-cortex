@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`argus_cortex.worker.SerialWorker`** runs a service's jobs one at a time on one thread that retires when idle, and
+  says which job ids are still live, so a record a restart left at "running" can be told apart. argus-mint has three
+  copies of it.
 - **`parse_iso`** (`argus_cortex.timestamps`) reads an ISO timestamp, a `datetime` or a `date` as an aware UTC
   `datetime`, a value without an offset as UTC, and answers `None` for anything that is no timestamp.
 - **`argus_cortex.jsonl`**: `read_jsonl(path)` and `jsonl_rows(lines)` read a JSON Lines log, skipping a line that is
