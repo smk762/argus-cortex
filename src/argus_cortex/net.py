@@ -82,7 +82,7 @@ MAX_REDIRECTS = 5
 _PORTS = {"http": 80, "https": 443}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
-_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
+_SELF_HOSTED_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
 # Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
 # A DNS name cannot match: every label is digits or ``0x`` hex.
 _NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
@@ -258,7 +258,7 @@ def _is_loopback(host: str) -> bool:
     return ip.is_loopback
 
 
-def _literal_address(host: str) -> IP | None:
+def _parse_literal_ip(host: str) -> IP | None:
     """*host* as an IP address, including libc ``inet_aton`` shorthand, or ``None`` when it is a name."""
     try:
         return ipaddress.ip_address(host)
@@ -290,11 +290,11 @@ def is_self_hosted_host(host: str) -> bool:
         host = host[1:-1].rstrip(".")
     if not host:
         return False
-    address = _literal_address(host)
+    address = _parse_literal_ip(host)
     if address is None:
         if any(c in host for c in "[]:/\\ \t"):
             return False
-        return host == "localhost" or "." not in host or host.endswith(_LOCAL_SUFFIXES)
+        return host == "localhost" or "." not in host or host.endswith(_SELF_HOSTED_SUFFIXES)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
     return not address.is_global

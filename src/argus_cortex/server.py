@@ -60,7 +60,7 @@ from urllib.parse import urlsplit
 from argus_cortex import settings
 from argus_cortex.auth import _token, bearer
 from argus_cortex.limits import TooLarge
-from argus_cortex.net import _literal_address, is_loopback_host
+from argus_cortex.net import _parse_literal_ip, is_loopback_host
 from argus_cortex.settings import Setting
 
 try:
@@ -366,12 +366,12 @@ def _rebind_proof(host: str) -> bool:
     """
     # A bare address is checked before a port is looked for, so an IPv6 literal whose
     # brackets a caller already stripped (``HostGuard`` does) still counts as one.
-    if _literal_address(host.strip()) is not None:
+    if _parse_literal_ip(host.strip()) is not None:
         return True
     name = _host_name(host) or host.strip().lower().rstrip(".")
     if name == "localhost":
         return True
-    return _literal_address(name) is not None
+    return _parse_literal_ip(name) is not None
 
 
 def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[str] = ()) -> Refuse:
