@@ -490,6 +490,10 @@ class _Body:
         else:
             if self._deflate and not self._raw_deflate:
                 self._encoded += chunk
+                if len(self._encoded) > self._max:
+                    # Kept only for the raw-deflate retry, and cleared once output appears: a stream that stays
+                    # this long without producing any is empty blocks, which the output cap never sees.
+                    raise UrlRefused(f"the response is larger than {self._max} bytes")
             try:
                 self._inflate(chunk)
             except zlib.error as exc:

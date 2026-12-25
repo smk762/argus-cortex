@@ -569,6 +569,25 @@ def test_a_raw_deflate_body_is_decoded() -> None:
     assert r.body == data
 
 
+def test_deflate_that_never_produces_output_is_cut_off_at_the_cap() -> None:
+    """A zlib header then endless empty stored blocks inflates to nothing, so the output cap never fires; the
+    encoded bytes kept for the raw-deflate retry must be capped too, or they grow with whatever the server sends."""
+    empty_block = b"\x00\x00\x00\xff\xff"  # a non-final stored block of length 0
+    sent = 0
+
+    def body():
+        nonlocal sent
+        yield b"\x78\x9c"  # a zlib header
+        for _ in range(2000):
+            sent += 1
+            yield empty_block * 200  # 1000 bytes
+
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=body())})
+    with pytest.raises(UrlRefused, match="larger than 4096 bytes"):
+        fetch("https://example.com/", max_bytes=4096, resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
+    assert sent < 10  # refused as it crossed the cap, not after reading the whole stream
+
+
 def test_an_unknown_content_encoding_is_refused() -> None:
     net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "br"}, content=iter([b"x"]))})
     with pytest.raises(UrlRefused, match="encoding"):

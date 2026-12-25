@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `net.fetch` caps the encoded bytes it keeps for a `Content-Encoding: deflate` body at `max_bytes`, as it caps the
+  decoded ones: a zlib header followed by endless empty blocks produced no output, so nothing refused it and the
+  buffer grew with whatever the server sent.
+- The branch-rules workflow checks out `dev` and runs its copy of `scripts/check_branch_rules.py`, so a PR that edits
+  the script is still judged by dev's. A PR can still edit the workflow file itself (on a `pull_request` event it
+  comes from the PR's merge commit), so the jobs must also be required status checks in the branch ruleset.
 - `limits.open_audio` refuses a non-finite or overflowing `max_seconds` with `ValueError`.
 - `net.fetch` refuses a malformed URL (`http://[::1/`) with `UrlRefused` instead of a bare `ValueError`, and
   `is_loopback_host` accepts a trailing dot after a bracketed address (`[::1].`).
