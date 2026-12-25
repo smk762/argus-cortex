@@ -684,6 +684,13 @@ class PoseSetComparison(_Versioned):
             raise ValueError(f"baseline_eligible {self.baseline_eligible} exceeds reference_count")
         if (self.baseline_close_share is None) != (self.close_excess is None):
             raise ValueError("close_excess is set exactly when baseline_close_share is")
+        if self.baseline_close_share is not None and self.close_excess is not None:
+            expected_excess = max(0.0, self.close_share - self.baseline_close_share)
+            if not math.isclose(self.close_excess, expected_excess, rel_tol=1e-9, abs_tol=1e-12):
+                raise ValueError(
+                    f"close_excess {self.close_excess} disagrees with max(0, close_share - baseline_close_share) "
+                    f"({expected_excess})"
+                )
         if (self.output_nn_distance is None) != (self.close_eligible == 0):
             raise ValueError("output_nn_distance is null exactly when no output is eligible (close_eligible 0)")
         if (self.reference_nn_distance is None) != (self.baseline_close_share is None):
