@@ -433,7 +433,7 @@ def _remove_escaping_links(tree: Path) -> list[str]:
 
     for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
         for name in dirnames + filenames:
-            p = Path(dirpath) / name
+            p = Path(dirpath) / name  # nosemgrep: inter-path-join os.walk's names; this checks for links out
             # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
             # checked as well: following it can walk back into this directory through its own name.
             if p.is_symlink() and (
