@@ -49,6 +49,7 @@ from argus_cortex.embeddings import (
     embedding_space,
 )
 from argus_cortex.hashing import CACHE_MAX, clear_cache, sha256_cached, sha256_file, sha256_hex
+from argus_cortex.jsonl import jsonl_rows, read_jsonl
 from argus_cortex.moderation import (
     CheckFailed,
     GuardResult,
@@ -93,7 +94,7 @@ from argus_cortex.store import (
     open_vector_store,
 )
 from argus_cortex.taxonomy import TargetCategory, TargetProfile, TargetStyle, taxonomy_schema
-from argus_cortex.timestamps import utc_now, utc_now_iso
+from argus_cortex.timestamps import parse_iso, utc_now, utc_now_iso
 from argus_cortex.wire import (
     SchemaSync,
     VersionError,
@@ -227,7 +228,11 @@ __all__ = [
     "sha256_hex",
     # numeric
     "clamp01",
+    # json lines
+    "jsonl_rows",
+    "read_jsonl",
     # timestamps
+    "parse_iso",
     "utc_now",
     "utc_now_iso",
 ]

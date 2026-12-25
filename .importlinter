@@ -28,6 +28,7 @@ source_modules =
     argus_cortex.gpu_lease
     argus_cortex.gpu_wire
     argus_cortex.hashing
+    argus_cortex.jsonl
     argus_cortex.limits
     argus_cortex.moderation
     argus_cortex.net
