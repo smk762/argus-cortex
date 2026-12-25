@@ -1,4 +1,4 @@
-"""The client side of the suite's GPU broker (argus-iris): :class:`BrokerCoordinator`.
+"""The client side of the suite's GPU broker (vramstoker): :class:`BrokerCoordinator`.
 
 A :class:`~argus_cortex.gpu.GpuCoordinator` like the others, so a stage switches to the broker by environment alone
 (``ARGUS_GPU_COORDINATOR=broker``, see :func:`~argus_cortex.gpu.coordinator_from_env`). A lease:

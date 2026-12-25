@@ -37,7 +37,7 @@ TEMPLATE = """\
 # Containers cannot read it from here: run `python -m argus_cortex.settings --container`.
 # A variable set in a service's own environment wins over this file. NAME=value, no interpolation.
 
-# GPU broker (argus-iris). A URL and a token are all a GPU service needs.
+# GPU broker (vramstoker). A URL and a token are all a GPU service needs.
 # ARGUS_GPU_BROKER_URL=http://iris-host:8120
 # ARGUS_GPU_BROKER_TOKEN=
 
