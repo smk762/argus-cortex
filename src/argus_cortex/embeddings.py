@@ -143,3 +143,25 @@ def comparable(a: str, b: str) -> bool:
     unregistered string can't be trusted to match anything.
     """
     return embedding_space(a) is embedding_space(b)
+
+
+def unit_vector(vector: Iterable[float]) -> list[float]:
+    """Scale *vector* to unit L2 length (a zero vector stays all zeros)."""
+    values = [float(v) for v in vector]
+    norm = math.sqrt(math.fsum(v * v for v in values))
+    if norm <= 0.0:
+        return [0.0] * len(values)
+    return [v / norm for v in values]
+
+
+def cosine_distance(a: Iterable[float], b: Iterable[float]) -> float:
+    """Cosine distance ``1 - cos(a, b)`` in ``[0.0, 2.0]``, rounded to 4 decimal places.
+
+    Neither vector needs to be unit length. Raises :class:`ValueError` when the vectors have different lengths.
+    """
+    va = unit_vector(a)
+    vb = unit_vector(b)
+    if len(va) != len(vb):
+        raise ValueError(f"vectors have different lengths ({len(va)} vs {len(vb)})")
+    dot = math.fsum(x * y for x, y in zip(va, vb, strict=True))
+    return round(min(2.0, max(0.0, 1.0 - dot)), 4)
