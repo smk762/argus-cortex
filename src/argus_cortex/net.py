@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import time
 import urllib.error
@@ -69,6 +70,7 @@ __all__ = [
     "fetch",
     "is_loopback_host",
     "is_public_ip",
+    "is_self_hosted_host",
     "open_peer",
     "plaintext_credential_host",
 ]
@@ -80,6 +82,10 @@ MAX_REDIRECTS = 5
 _PORTS = {"http": 80, "https": 443}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
+# A DNS name cannot match: every label is digits or ``0x`` hex.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
 _FOLLOW = {"GET", "HEAD"}
 _CREDENTIALS = ("authorization", "cookie", "proxy-authorization")
 
@@ -250,6 +256,48 @@ def _is_loopback(host: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     return ip.is_loopback
+
+
+def _literal_address(host: str) -> IP | None:
+    """*host* as an IP address, including libc ``inet_aton`` shorthand, or ``None`` when it is a name."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    if _NUMERIC_HOST.fullmatch(host) is None:
+        return None
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except OSError:
+        return None
+
+
+def is_self_hosted_host(host: str) -> bool:
+    """Whether *host*, as written, names a self-hosted destination: a non-global IP literal or a local name.
+
+    Accepts private, loopback, link-local, CGNAT, and unspecified (``0.0.0.0``, ``::``) literal addresses
+    (bracketed or not, any case, trailing dot ignored), including ``inet_aton`` shorthand (``127.1``, ``10.1``,
+    ``0x7f.0.0.1``) classified as the IPv4 address it denotes, and IPv4-mapped IPv6 addresses. Refuses multicast
+    and NAT64 / IPv4-compatible embedded addresses, unlike the inverse of :func:`is_public_ip`, matching
+    Python's ``not ip.is_global``.
+
+    Names accepted without resolution: ``localhost``, bare single-label names (such as a compose service), and
+    names ending in ``.local``, ``.lan``, ``.internal``, or ``.home.arpa``. Empty strings, malformed hosts,
+    public addresses, and other DNS names return ``False``.
+    """
+    host = host.strip().lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1].rstrip(".")
+    if not host:
+        return False
+    address = _literal_address(host)
+    if address is None:
+        if any(c in host for c in "[]:/\\ \t"):
+            return False
+        return host == "localhost" or "." not in host or host.endswith(_LOCAL_SUFFIXES)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return not address.is_global
 
 
 def is_loopback_host(host: str) -> bool:
