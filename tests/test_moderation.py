@@ -709,17 +709,6 @@ def test_unreachable_names_the_reason_and_never_the_url() -> None:
     assert transport.unreachable("file:///etc/passwd", 2) == "is not an http(s) URL"
 
 
-def test_the_old_private_module_still_serves_released_curators() -> None:
-    """Released curators import these from ``moderation._http``; it goes once curator's dev does not."""
-    from argus_cortex.moderation import _http
-
-    assert _http._request_json is transport.request_json
-    assert singguard._EXPLANATION_MAX == singguard.EXPLANATION_MAX
-    assert _http._OPENER is transport._OPENER and _http._split_credentials is transport._split_credentials
-    for name in ("CheckFailed", "is_number", "multipart_image", "post_json", "service_url", "sibling_url"):
-        assert getattr(_http, name) is getattr(transport, name)
-
-
 def test_ocr_transcript_keeps_reading_order_and_filters_by_score(ocr_server) -> None:
     _fake, url = ocr_server
     diploma = OcrClient(url, timeout=5).read(_png(40))
@@ -849,12 +838,10 @@ def test_ocr_url() -> None:
 def test_url_credentials_never_cross_plain_http_to_a_host_nobody_allowed(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
     with caplog.at_level("WARNING"):
         for _ in range(2):  # a host no other test uses, so the warn-once state is fresh
-            assert _http._split_credentials("http://u:hunter2@203.0.113.77:8080/infer") == (
+            assert transport._split_credentials("http://u:hunter2@203.0.113.77:8080/infer") == (
                 "http://203.0.113.77:8080/infer",
                 {},
             )
@@ -862,40 +849,32 @@ def test_url_credentials_never_cross_plain_http_to_a_host_nobody_allowed(
 
 
 def test_url_credentials_still_go_over_https_loopback_and_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "other.test")
     basic = {"Authorization": "Basic dTpw"}
-    assert _http._split_credentials("https://u:p@203.0.113.9/infer")[1] == basic
-    assert _http._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
+    assert transport._split_credentials("https://u:p@203.0.113.9/infer")[1] == basic
+    assert transport._split_credentials("http://u:p@127.0.0.1:8080/infer")[1] == basic
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "203.0.113.9:8080")
-    assert _http._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic
+    assert transport._split_credentials("http://u:p@203.0.113.9:8080/infer")[1] == basic
 
 
 @pytest.mark.parametrize("userinfo", ["@", ":@"])
 def test_an_empty_userinfo_sends_no_authorization_header(userinfo: str) -> None:
     """``http://@host/`` names no credential: sending Basic of ":" would be an empty login, not none."""
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
     url = f"https://{userinfo}203.0.113.9/infer"
-    assert _http._split_credentials(url) == ("https://203.0.113.9/infer", {})
+    assert transport._split_credentials(url) == ("https://203.0.113.9/infer", {})
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://203.0.113.9/infer", "data:,{}"])
 def test_request_helpers_refuse_a_url_that_is_not_http(url: str) -> None:
-    from argus_cortex.moderation import _http  # noqa: PLC0415 - the private helpers under test
-
     with pytest.raises(ModerationConfigError, match="http"):
-        _http.get_json(url, 5, "OCR", OcrCheckFailed)
+        transport.get_json(url, 5, "OCR", OcrCheckFailed)
     with pytest.raises(ModerationConfigError, match="http"):
-        _http.post_json(url, b"", "text/plain", 5, "OCR", OcrCheckFailed)
+        transport.post_json(url, b"", "text/plain", 5, "OCR", OcrCheckFailed)
 
 
 def test_the_opener_has_no_handler_for_another_scheme() -> None:
     """A redirect to ftp: or file: finds no handler, so it fails instead of being followed."""
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
-    assert set(_http._OPENER.handle_open) <= {"http", "https"}
+    assert set(transport._OPENER.handle_open) <= {"http", "https"}
 
 
 class _Redirecting(_Fake):
@@ -936,17 +915,15 @@ def redirect_pair() -> Iterator[tuple[type[_Fake], str, type[_Fake], str]]:
 def test_a_redirect_to_another_origin_carries_no_credentials(redirect_pair) -> None:
     """urllib copies Authorization (the URL's user:password) and a caller's headers onto a redirected request,
     wherever it goes. Another origin gets none of them."""
-    from argus_cortex.moderation import _http  # noqa: PLC0415 - the private helpers under test
-
     first, url, landing, other = redirect_pair
     first.target = f"{other}/elsewhere"
     with_credentials = url.replace("http://", "http://user:pw@")
 
-    assert _http.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
+    assert transport.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
     assert "authorization" in first.seen[-1]  # the configured server did get them
     assert "authorization" not in landing.seen[-1]
 
-    answer = _http.post_json(
+    answer = transport.post_json(
         f"{with_credentials}/infer", b"{}", "application/json", 5, "OCR", OcrCheckFailed, headers={"X-Api-Key": "k"}
     )
     assert answer == {"ok": True} and first.seen[-1]["x-api-key"] == "k"
@@ -954,8 +931,6 @@ def test_a_redirect_to_another_origin_carries_no_credentials(redirect_pair) -> N
 
 
 def test_a_redirect_within_the_origin_keeps_the_credentials(redirect_pair) -> None:
-    from argus_cortex.moderation import _http  # noqa: PLC0415
-
     first, url, _landing, _other = redirect_pair
     hops: list[dict] = []
 
@@ -969,7 +944,7 @@ def test_a_redirect_within_the_origin_keeps_the_credentials(redirect_pair) -> No
     first.do_GET = then_answer
     first.target = f"{url}/moved"
     with_credentials = url.replace("http://", "http://user:pw@")
-    assert _http.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
+    assert transport.get_json(f"{with_credentials}/health", 5, "OCR", OcrCheckFailed) == {"ok": True}
     assert hops[0]["authorization"].startswith("Basic ")
 
 

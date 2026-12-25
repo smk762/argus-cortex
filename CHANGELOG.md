@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`argus_cortex.moderation._http`**, the old private name of `moderation.transport`, and `singguard._EXPLANATION_MAX`,
+  the old name of `EXPLANATION_MAX` (argus-cortex#415). They stayed for curator releases before 0.28.0, all of which
+  pin cortex below this version. **Migration:** import the same names from `moderation.transport`; `_request_json` is
+  `request_json` there.
+
 ### Fixed
 
 - **GPU lease:** a lock file unlinked just as a waiter opened it was refused as having "other hard links". The
