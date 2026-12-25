@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-07-01
 deciders: [smk762]
 supersedes: []
-superseded-by: []
+superseded-by: [18]
 tags: [ci, argus-ci, release]
 ---
 
