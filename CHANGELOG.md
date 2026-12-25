@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **GPU lease:** a lock file unlinked just as a waiter opened it was refused as having "other hard links". The
+  waiter now reopens the path, as it does when the file is replaced later in the wait.
+
 ### Changed
 
 - **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo

@@ -324,6 +324,30 @@ def test_lease_retries_when_the_lock_path_is_replaced_while_waiting(tmp_path: Pa
         monkeypatch.undo()
 
 
+def test_lease_retries_when_the_lock_path_is_unlinked_just_after_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unlink between open and fstat leaves 0 links, which is a replaced path and not a planted hard link."""
+    path = tmp_path / "gpu.lock"
+    real_open = os.open
+    opened: list[int] = []
+
+    def open_then_unlink(name: object, flags: int, *args: object, **kwargs: object) -> int:
+        fd = real_open(name, flags, *args, **kwargs)
+        if os.fspath(name) == str(path):
+            opened.append(fd)
+            if len(opened) == 1:
+                os.unlink(path)
+        return fd
+
+    monkeypatch.setattr(gpu.os, "open", open_then_unlink)
+    with gpu.LeaseCoordinator(lock_path=str(path), timeout_s=2, poll_s=0.01, probe=lambda device: None).lease(
+        caller="a", min_vram_mb=0
+    ):
+        assert path.exists()
+    assert len(opened) == 2
+
+
 def test_lease_released_when_the_body_raises(tmp_path: Path) -> None:
     with (
         pytest.raises(RuntimeError, match="boom"),
