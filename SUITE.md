@@ -83,6 +83,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
 | Read a timestamp back | `argus_cortex.parse_iso` (aware UTC, or `None`) | Write another `_parse_ts`. |
 | Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | Use `splitlines()`, or read an unreadable file as empty. |
+| Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another thread, queue and "live" set. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
