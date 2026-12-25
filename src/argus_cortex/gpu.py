@@ -16,7 +16,7 @@ and an Ollama-backed SingGuard) takes the same lease.
   is what accounts for tenants that never take the lock (ComfyUI, Ollama), since
   NVML reports free memory across every process on the card.
 * :class:`~argus_cortex.gpu_broker.BrokerCoordinator`: asks the suite's GPU broker
-  (argus-iris) over HTTP, which places the lease on a node, queues it by priority
+  (vramstoker) over HTTP, which places the lease on a node, queues it by priority
   and evicts idle models to make room. Behind ``[remote]``; when the broker cannot
   be reached it falls back to another coordinator rather than failing.
 * :func:`coordinator_from_env`: ``ARGUS_GPU_COORDINATOR`` (``none``/``lease``/``broker``),
@@ -201,16 +201,31 @@ async def _sync_lease_in_thread(cm: contextlib.AbstractContextManager[GpuLease])
     closed by then too (``asyncio.run`` around a timed-out wait): the thread
     releases it.
     """
-    entering = _in_own_thread(cm.__enter__, on_orphan=lambda _handle: cm.__exit__(None, None, None))
+    released = False
+    release_lock = threading.Lock()
+
+    def _release_once(_handle: object = None) -> None:
+        nonlocal released
+        with release_lock:
+            if released:
+                return
+            released = True
+        cm.__exit__(None, None, None)
+
+    entering = _in_own_thread(cm.__enter__, on_orphan=_release_once)
     try:
         handle = await asyncio.shield(entering)
     except asyncio.CancelledError:
 
         def _undo(fut: asyncio.Future[GpuLease]) -> None:
             if not fut.cancelled() and fut.exception() is None:
-                threading.Thread(target=cm.__exit__, args=(None, None, None), daemon=True).start()
+                threading.Thread(target=_release_once, daemon=True).start()
 
         entering.add_done_callback(_undo)
+        # Done callbacks run via call_soon. If the lease is already in and the loop closes before
+        # that callback, release here so the flock is not left to garbage collection.
+        if entering.done() and not entering.cancelled() and entering.exception() is None:
+            threading.Thread(target=_release_once, daemon=True).start()
         raise
     try:
         yield handle
@@ -753,7 +768,7 @@ def _non_negative_mb(name: str, value: object) -> None:
 class Footprint:
     """The VRAM one kind of GPU work declares.
 
-    *kind* names the work (``bake``, ``generate``, ``score``) and must be non-empty after stripping.
+    *kind* names the work (``bake``, ``generate``, ``score``), is stripped, and must be non-empty.
     *target* is where it runs (``comfyui``, ``in-process``, ``ollama:<model>``); ``None`` when the caller
     has no target, which is how darkroom constructs one. *vram_mb* is the whole footprint (weights plus
     working set). *model_mb* is the part that stays loaded after the lease. *preemptible* is whether the
@@ -773,6 +788,7 @@ class Footprint:
     def __post_init__(self) -> None:
         if not isinstance(self.kind, str) or not self.kind.strip():
             raise ValueError("kind must be a non-empty string")
+        object.__setattr__(self, "kind", self.kind.strip())
         _non_negative_mb("vram_mb", self.vram_mb)
         _non_negative_mb("model_mb", self.model_mb)
         if self.model_mb > self.vram_mb:

@@ -138,12 +138,22 @@ def test_public_means_global(ip) -> None:
         ("http://example.com@127.0.0.1/", "credentials"),
         ("http:///nohost", "no host"),
         ("http://example.com:99999/", "invalid port"),
+        ("http://[::1/", "malformed"),
+        ("http://[::1]extra/", "malformed"),
         ("", "no URL"),
     ],
 )
 def test_malformed_urls_are_refused(url: str, why: str) -> None:
     with pytest.raises(UrlRefused, match=why):
         check_url(url, resolve=dns({"example.com": [PUBLIC]}))
+
+
+def test_is_loopback_host_strips_trailing_dot_outside_brackets() -> None:
+    from argus_cortex.net import is_loopback_host
+
+    assert is_loopback_host("[::1].") is True
+    assert is_loopback_host("[localhost].") is True
+    assert is_loopback_host("[::].") is False
 
 
 @pytest.mark.parametrize(
@@ -547,6 +557,37 @@ def test_compressed_bodies_within_the_cap_are_decoded(encoding: str) -> None:
     assert r.body == data
 
 
+def test_a_raw_deflate_body_is_decoded() -> None:
+    """Some servers send Content-Encoding: deflate as RFC 1951 with no zlib wrapper."""
+    data = b"hello " * 100
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    raw = compressor.compress(data) + compressor.flush()
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=iter([raw]))})
+    r = fetch(
+        "https://example.com/", max_bytes=len(data), resolve=dns({"example.com": [PUBLIC]}), transport=net.transport
+    )
+    assert r.body == data
+
+
+def test_deflate_that_never_produces_output_is_cut_off_at_the_cap() -> None:
+    """A zlib header then endless empty stored blocks inflates to nothing, so the output cap never fires; the
+    encoded bytes kept for the raw-deflate retry must be capped too, or they grow with whatever the server sends."""
+    empty_block = b"\x00\x00\x00\xff\xff"  # a non-final stored block of length 0
+    sent = 0
+
+    def body():
+        nonlocal sent
+        yield b"\x78\x9c"  # a zlib header
+        for _ in range(2000):
+            sent += 1
+            yield empty_block * 200  # 1000 bytes
+
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=body())})
+    with pytest.raises(UrlRefused, match="larger than 4096 bytes"):
+        fetch("https://example.com/", max_bytes=4096, resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
+    assert sent < 10  # refused as it crossed the cap, not after reading the whole stream
+
+
 def test_an_unknown_content_encoding_is_refused() -> None:
     net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "br"}, content=iter([b"x"]))})
     with pytest.raises(UrlRefused, match="encoding"):
@@ -677,9 +718,10 @@ def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
         _fetch_encoded("gzip", a + pad + b"junk")
 
 
+# mtime=0: the bytes are in the test's name, and a timestamp there gives each pytest-xdist worker a different one.
 @pytest.mark.parametrize(
     ("encoding", "raw"),
-    [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
+    [("gzip", gzip.compress(b"one", mtime=0) + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
 )
 def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
     with pytest.raises(UrlRefused, match="could not be decoded"):

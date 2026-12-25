@@ -26,11 +26,12 @@ compose stack, so run one at a time or remap the host port.
 | **argus-mint** | service | 8108 | Provenance tokens for game assets: reviewed templates rendered, approved by people, pinned and minted on-chain. Teasers can be posed with puppet keypoints. |
 | **argus-mask** | service | 8109 (a2f 8112) | A talking face in the browser, driven by audio or text, with consent-checked faces and echo voices. |
 | **argus-puppet** | service | 8220 | Body pose for LoRA sets: keypoints, pose diversity, pose copying, and ControlNet pose images. |
-| **argus-iris** | service | 8120 (agent 9110) | GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
+| **vramstoker** | service | 8120 (agent 9110) | Was argus-iris. GPU lease broker for a fleet of nodes: decides whether, where and when a GPU job may run. |
 | **argus-retina** | service (images) | 8130–8137 | Shared stateless detector servers (nudity, watermark, OCR, synthetic, C2PA, guard, faces); AGPL, reached only over HTTP. |
 | **argus-echo** | service (images) | 8140–8142 and 8145 TTS, 8144 STT (Wyoming 10240–10244) | The suite's speech services: text to speech, voice cloning and speech to text, one image per engine. |
 | **argus-scout** | service | 8400 | Advisory homelab intelligence: briefings and recommendations from telemetry and status events; it never acts. |
 | **argus-squire** | service | unassigned | The suite's acting agent (scaffold): every action goes through a separate broker holding policy, caps, credentials and the audit log. |
+| **argus-tally** | service + CLI | 8410 | Normalise AI usage, quotas, plan windows and provider billing into a local SQLite store, and serve read/sync routes over HTTP. |
 | **argus-herald** | CLI + UI | 8787 | Release broadcaster: drafts announcements per platform and publishes only what a person approves. |
 | **argus-studio** | UI + compose | 3000 | The suite web UI, and the compose stack that runs the services from images. |
 | **argus-safelight** | UI | 3097 | Demo UI for darkroom. |
@@ -62,7 +63,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace into your stage. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Run your own detector, or send `realtime` for bulk work. |
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy or lease helpers, or call a GPU-backed Ollama unleased. |
-| Let iris unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer iris can't see. |
+| Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer vramstoker can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | Hand-roll it. |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
@@ -80,6 +81,8 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
+| Read a timestamp back | `argus_cortex.parse_iso` (aware UTC, or `None`) | Write another `_parse_ts`. |
+| Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | Use `splitlines()`, or read an unreadable file as empty. |
 | Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
@@ -99,10 +102,11 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | A face that speaks, or a splat head from a portrait | **mask** `POST /speak`, guided builder `/guided.html` | Animate a face yourself, or call LAM from another service. |
 | On-chain provenance, IPFS, game-asset cards, reviewed teasers | **mint** `argus-mint serve` | Send free text to a model. |
 | Homelab briefings, spoken status updates, which services are down | **scout** (send it a status event) | Act on a recommendation without a person. |
+| Provider billing, live API usage, agent quotas, credit balances or plan-window burn rates | **tally** `GET /v1/google/usage`, `GET /v1/windows`, `GET /v1/credits`, `GET /v1/totals` (`ARGUS_TALLY_URL`) | Query Cloud Billing exports, Cloud Monitoring, provider billing APIs or `agy usage` inside another service. |
 | Run the whole stack locally | **studio** `compose.yaml` | |
 | Announce a release, or post about the suite | **herald** `argus-herald poll` | Post without review. |
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
-| Host a demo or static site | **argus-ci** `actions/pages-deploy@v1` | Deploy production from every `dev` commit. |
+| Host a demo or static site | **argus-ci** `actions/pages-deploy`, pinned to a release's commit SHA (ADR-0018) | Deploy production from every `dev` commit. |
 | Verify a pinned CI action | **argus-ci** git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
@@ -115,7 +119,7 @@ Lint rules are argus-ci's `suite-rules.yml`. **UNENFORCED** ones are open in arg
 | Shared code lives in cortex: import it, don't copy it. | suite rules `cortex-copy`, `cortex-fs-copy` |
 | Provenance first: what the suite serves or trains on carries source and licence; unlicensed input is refused. | Per repo (quarry, curator, mask); **UNENFORCED** |
 | Optional heavy dependencies are lazy imports behind extras. | Cortex tests only; **UNENFORCED** suite-wide |
-| A missing service config fails open to a no-op, never a crash. | Cortex tests only; **UNENFORCED** suite-wide |
+| A missing optional-service config fails open to a no-op, never a crash. Guards, consent checks, admin auth and GPU leases fail closed. | Cortex tests only; **UNENFORCED** suite-wide |
 | A path built from a request or from data joins its root through `argus_cortex.fs` (`safe_join`, `is_within`). | suite rules `request-path-to-fs`, `data-path-join` |
 | Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files. | suite rule `sibling-checkout-read` |
 | Never import NudeNet (AGPL-3.0); call a server over HTTP. | suite rule `agpl-import` |

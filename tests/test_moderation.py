@@ -984,3 +984,43 @@ def test_a_redirect_from_https_down_to_http_is_refused() -> None:
     upgraded = handler.redirect_request(req, None, 302, "Found", {}, "https://guard.test:443/v2/infer")
     assert upgraded.headers == {"Authorization": "Basic x"}  # the default port is the same origin
     assert handler.redirect_request(req, None, 302, "Found", {}, "https://other.test/infer").headers == {}
+
+
+def test_service_url_appends_a_path_that_is_only_a_string_suffix() -> None:
+    """Without a leading slash, ``/recheck``.endswith(``check``) is true and the path was left unappended."""
+    assert transport.service_url("https://host/recheck", "check", "SingGuard") == "https://host/recheck/check"
+    assert transport.service_url("https://host/recheck", "/check", "SingGuard") == "https://host/recheck/check"
+    assert transport.service_url("https://host/infer", "/infer", "OCR") == "https://host/infer"
+    assert transport.service_url("https://host/v1/infer", "/infer", "OCR") == "https://host/v1/infer"
+
+
+def test_multipart_image_sanitizes_the_field_name() -> None:
+    body, _ctype = transport.multipart_image(b"img", "a.png", field='f1"\r\nX-Evil: 1')
+    header = body.split(b"\r\n\r\n", 1)[0]
+    assert b"\r\nX-Evil" not in header
+    assert b'name="f1___X-Evil__1"' in header
+    assert b'"\r\n' not in header.split(b"name=", 1)[1][:20]
+
+
+def test_request_json_refuses_a_body_over_the_cap() -> None:
+    payload = b'{"x":"' + b"a" * (1024 * 1024) + b'"}'
+
+    class Huge(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Huge)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(OcrCheckFailed, match="larger than"):
+            transport.get_json(f"http://127.0.0.1:{server.server_port}/", 5, "OCR", OcrCheckFailed)
+    finally:
+        server.shutdown()
+        server.server_close()

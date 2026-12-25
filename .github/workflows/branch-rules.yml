@@ -1,0 +1,52 @@
+name: Branch rules
+
+# CLAUDE.md "Branches": dev is the base of every PR; only the release PR from dev targets main;
+# main is never ahead of dev. Logic lives in scripts/check_branch_rules.py (tests/test_branch_rules.py).
+#
+# Every job checks out `dev`, not the PR's merge commit, so the checker that runs is dev's copy: a PR that edits
+# the script (or the tests) is still judged by dev's. The checker needs only the refs, never the PR's tree.
+# Limit: on a pull_request event this workflow file itself comes from the PR's merge commit, so a PR can also edit
+# the workflow. Only branch protection closes that: keep these jobs required status checks on dev and main.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: a PR retargeted to main is re-checked
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-base:
+    name: PR into main only from dev
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev # dev's checker, never the PR's copy
+      - name: Check the PR's base and head
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          head="$HEAD_REF"
+          # a fork's "dev" is not this repo's dev
+          if [ "$HEAD_REPO" != "$REPO" ]; then head="$HEAD_REPO:$HEAD_REF"; fi
+          python3 scripts/check_branch_rules.py pr-base --base "$BASE_REF" --head "$head"
+
+  main-tree:
+    name: main not ahead of dev
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev # dev's checker, never the PR's copy
+          fetch-depth: 0
+      - name: Fetch dev and main
+        run: git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev +refs/heads/main:refs/remotes/origin/main
+      - name: Diff main against its merge base with dev (must be empty)
+        run: python3 scripts/check_branch_rules.py main-tree --dev origin/dev --main origin/main

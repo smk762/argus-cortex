@@ -27,6 +27,7 @@ from pathlib import Path
 CONFIG = Path(__file__).with_name("consumers.toml")
 PYTHON = "3.12"
 TEST_TIMEOUT_S = 1500
+INSTALL_TIMEOUT_S = 600
 
 
 class NoRun(Exception):
@@ -44,7 +45,7 @@ def cortex_extras(pyproject: str) -> list[str]:
     wanted = [*project.get("dependencies", [])]
     for group in project.get("optional-dependencies", {}).values():
         wanted += group
-    found = (re.match(r"argus[-_]cortex\s*\[([^\]]*)\]", requirement.strip()) for requirement in wanted)
+    found = (re.match(r"argus[-_]cortex\s*\[([^\]]*)\]", requirement.strip(), re.IGNORECASE) for requirement in wanted)
     return sorted({extra.strip() for match in found if match for extra in match[1].split(",") if extra.strip()})
 
 
@@ -85,12 +86,19 @@ def run_tests(checkout: Path, wheel: Path, spec: dict[str, str], work: Path) -> 
         ["uv", "venv", "--quiet", "--clear", "--python", PYTHON, str(venv)],
         ["uv", "pip", "install", "--quiet", "--override", str(override), "-e", target],
     ):
-        if subprocess.run(command, env=env, check=False).returncode:
+        try:
+            ran = subprocess.run(command, env=env, check=False, timeout=INSTALL_TIMEOUT_S)
+        except subprocess.TimeoutExpired as exc:
+            raise NoRun(f"`{' '.join(command[:3])}` ran past {INSTALL_TIMEOUT_S}s") from exc
+        if ran.returncode:
             raise NoRun(f"`{' '.join(command[:3])}` failed")
     junit.unlink(missing_ok=True)
     command = [str(venv / "bin" / "python"), "-m", "pytest", "-q", "--tb=short", f"--junitxml={junit}"]
     # Without it one module that can't be imported stops every other test, so a break elsewhere goes unseen.
     command.append("--continue-on-collection-errors")
+    # In parallel for a consumer whose own extras bring pytest-xdist: its suite is known to pass that way.
+    if any(venv.glob("lib/python*/site-packages/xdist")):
+        command += ["-n", str(os.cpu_count() or 1)]
     try:
         subprocess.run(command, cwd=checkout, env=env, check=False, timeout=TEST_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:

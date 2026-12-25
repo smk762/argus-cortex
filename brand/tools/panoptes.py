@@ -378,7 +378,7 @@ def social():
             f'<g transform="translate({x0:.1f} {320 - 13 * k:.1f}) scale({k:.3f})">'
             f'<g transform="translate(0 1)">{icon}</g><g transform="translate(32 0)">{body}</g></g></svg>\n'
         )
-        (dst / f"argus-{name}-social.svg").write_text(svg)
+        (dst / f"argus-{name}-social.svg").write_text(svg)  # nosemgrep: inter-path-join name is "suite" or a PKG key
 
 
 THEMES = {"light": ("#1c1f22", "light"), "dark": ("#e6e8ea", "dark"), "mono": ("currentColor", None)}

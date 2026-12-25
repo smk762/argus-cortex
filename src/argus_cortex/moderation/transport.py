@@ -24,6 +24,7 @@ from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 __all__ = [
     "CheckFailed",
     "ModerationConfigError",
+    "JSON_MAX_BYTES",
     "get_json",
     "is_number",
     "multipart_image",
@@ -35,6 +36,8 @@ __all__ = [
 ]
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# A detector's JSON answer is small; a body past this is refused before it is decoded.
+JSON_MAX_BYTES = 1024 * 1024
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
@@ -101,6 +104,9 @@ def service_url(base: str, path: str, service: str) -> str:
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         raise ModerationConfigError(f"the {service} URL must be an http(s) URL")
     base_path = parts.path.rstrip("/")
+    if path and not path.startswith("/"):
+        path = "/" + path
+    # Whole segments: a path without its leading slash must not treat ``/recheck`` as already ``check``.
     if not base_path.endswith(path):
         base_path += path
     return urlunsplit((parts.scheme, parts.netloc, base_path, parts.query, ""))
@@ -128,8 +134,9 @@ def is_number(value: object) -> TypeGuard[int | float]:
 
 def multipart_image(data: bytes, filename: str, field: str = "f1") -> tuple[bytes, str]:
     """One image as a ``multipart/form-data`` body in *field*, and its content type."""
-    # The name lands in a header: keep it to characters that cannot break it.
+    # The name and the field land in a header: keep them to characters that cannot break it.
     filename = re.sub(r"[^A-Za-z0-9._-]", "_", filename)[-100:] or "image"
+    field = re.sub(r"[^A-Za-z0-9._-]", "_", field)[-100:] or "f1"
     boundary = uuid.uuid4().hex
     head = (
         f"--{boundary}\r\n"
@@ -223,7 +230,10 @@ def request_json(
     req = urllib.request.Request(url, data=body, headers={**headers, **auth}, method=method)
     try:
         with _OPENER.open(req, timeout=timeout) as resp:  # noqa: S310 - caller-configured URL
-            return json.loads(resp.read())
+            raw = resp.read(JSON_MAX_BYTES + 1)
+            if len(raw) > JSON_MAX_BYTES:
+                raise failed(f"{service} returned a body larger than {JSON_MAX_BYTES} bytes")
+            return json.loads(raw)
     except urllib.error.HTTPError as exc:
         exc.close()  # the exception outlives the request as __cause__; its socket need not
         if missing_ok and exc.code == 404:

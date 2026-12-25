@@ -105,6 +105,12 @@ def test_credentials_are_kept_in_the_url_and_out_of_the_repr(monkeypatch: pytest
     assert SECRET not in repr(peer) and "retina.test" in repr(peer)
 
 
+def test_peer_repr_handles_malformed_url_without_leaking_credentials() -> None:
+    peer = Peer("nudenet", f"http://user:{SECRET}@[::1/", "env:ARGUS_NUDENET_URL")
+    rendered = repr(peer)
+    assert "<invalid>" in rendered and SECRET not in rendered
+
+
 # ── discovery through the directory (argus-iris) ─────────────────────────────────────────────────────────────────
 
 TOKEN = "caller-token-for-tests"
@@ -331,6 +337,36 @@ def test_discovery_without_httpx_is_off_not_a_crash(broker: None, monkeypatch, c
     with caplog.at_level("WARNING"):
         assert peer_url("nudenet", discover=True, default="http://d:1") == "http://d:1"
     assert "httpx is not installed" in caplog.text
+
+
+def test_import_error_in_reply_parsing_is_not_reported_as_missing_httpx_and_is_cached(
+    broker: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def no_pydantic(*_args: object) -> None:
+        raise ImportError("no pydantic")
+
+    monkeypatch.setattr(peers, "_from_reply", no_pydantic)
+    directory = Directory(entry())
+    with caplog.at_level("WARNING"):
+        assert resolve_peer("nudenet", discover=True, transport=directory.transport) is None
+        assert resolve_peer("nudenet", discover=True, transport=directory.transport) is None
+    assert "httpx is not installed" not in caplog.text
+    assert len(directory.requests) == 1
+
+
+async def test_async_import_error_in_reply_parsing_is_not_reported_as_missing_httpx_and_is_cached(
+    broker: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def no_pydantic(*_args: object) -> None:
+        raise ImportError("no pydantic")
+
+    monkeypatch.setattr(peers, "_from_reply", no_pydantic)
+    directory = Directory(entry())
+    with caplog.at_level("WARNING"):
+        assert await aresolve_peer("ocr", discover=True, transport=directory.transport) is None
+        assert await aresolve_peer("ocr", discover=True, transport=directory.transport) is None
+    assert "httpx is not installed" not in caplog.text
+    assert len(directory.requests) == 1
 
 
 async def test_the_async_form_finds_the_same_peer_and_shares_the_cache(broker: None) -> None:

@@ -396,10 +396,28 @@ def _stored_target_leaves_tree(tree: Path, link: Path) -> bool:
         target = target.replace("\\", "/")
         if len(target) >= 2 and target[1] == ":":
             return True
-    parent = link.relative_to(tree).parent.as_posix()
     if posixpath.isabs(target):
         return True
-    resolved = posixpath.normpath(posixpath.join(parent, target))
+    # Walk component by component. ``posixpath.normpath`` cancels ``sub/..`` as text, but the OS
+    # follows ``sub`` first: if it is a symlink, ``..`` leaves the directory ``sub`` points at, which
+    # after the rename can be outside the destination.
+    rel_parent = link.relative_to(tree).parent
+    walked: list[str] = [] if rel_parent == Path(".") else list(rel_parent.parts)
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            here = tree
+            for name in walked:
+                here = here / name
+                if here.is_symlink():
+                    return True
+            if not walked:
+                return True
+            walked.pop()
+            continue
+        walked.append(part)
+    resolved = "/".join(walked) if walked else "."
     return resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved)
 
 
@@ -415,7 +433,7 @@ def _remove_escaping_links(tree: Path) -> list[str]:
 
     for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
         for name in dirnames + filenames:
-            p = Path(dirpath) / name
+            p = Path(dirpath) / name  # nosemgrep: inter-path-join os.walk's names; this checks for links out
             # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
             # checked as well: following it can walk back into this directory through its own name.
             if p.is_symlink() and (

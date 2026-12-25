@@ -15,7 +15,7 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0003](0003-paved-roads-for-dangerous-operations.md) | One cortex helper per dangerous operation: `fs`, `net`, `auth`, `limits` | accepted | 2026-11-16 |
 | [0004](0004-share-the-gpu-through-one-lease-contract.md) | Share the GPU through one lease contract in cortex | accepted | 2026-10-30 |
 | [0005](0005-dev-is-the-default-branch-main-only-takes-releases.md) | `dev` is the default branch; `main` only takes releases | accepted | 2026-11-13 |
-| [0006](0006-ci-through-argus-ci-reusable-workflows-pinned-at-v1.md) | CI through argus-ci's reusable workflows, pinned at `@v1` | accepted | 2026-07-01 |
+| [0006](0006-ci-through-argus-ci-reusable-workflows-pinned-at-v1.md) | CI through argus-ci's reusable workflows, pinned at `@v1` | superseded by [0018](0018-ci-through-argus-ci-pinned-to-a-release-commit.md) | 2026-07-01 |
 | [0007](0007-suite-rules-catalogue-with-a-shrinking-baseline.md) | Suite-wide lint rules in argus-ci, with a per-repo baseline that only shrinks | accepted | 2026-11-16 |
 | [0008](0008-dragonhound-dev-is-the-only-public-copy-of-the-docs.md) | dragonhound.dev is the only public copy of the generated docs | accepted | 2026-11-14 |
 | [0009](0009-containers-read-a-root-owned-group-readable-suite-file.md) | Containers read the suite file as a root-owned, group-readable file from a directory mount | superseded by [0011](0011-refuse-a-suite-file-other-users-can-read-root-owned-too.md) | 2026-11-29 |
@@ -27,5 +27,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0015](0015-a-signed-user-token-beside-the-consumer-token-verified-in-cortex.md) | A signed user token beside the consumer token, verified by `argus_cortex.auth` | proposed | 2026-12-11 |
 | [0016](0016-refuse-a-dns-rebound-host-on-every-http-request.md) | Refuse a DNS-rebound Host on every HTTP request | proposed | 2026-12-19 |
 | [0017](0017-run-every-consumers-tests-on-a-cortex-change.md) | Run every consumer's tests on a cortex change | accepted | 2026-12-20 |
+| [0018](0018-ci-through-argus-ci-pinned-to-a-release-commit.md) | CI through argus-ci's reusable workflows, pinned to a release's commit | proposed | 2026-12-24 |
 
 `0000-template.md` is the template, not a decision.

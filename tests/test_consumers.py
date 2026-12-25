@@ -96,6 +96,28 @@ dev = ["argus-cortex>=0.22"]
     assert check.cortex_extras("[project]\nname = 'x'\n") == []
 
 
+def test_cortex_extras_match_regardless_of_requirement_case() -> None:
+    """PEP 503 names are case-insensitive: Argus-Cortex[gpu] is the same requirement as argus-cortex[gpu]."""
+    mixed = "[project]\ndependencies = ['Argus-Cortex[gpu]>=0.22']\n"
+    assert check.cortex_extras(mixed) == ["gpu"]
+
+
+def test_uv_install_calls_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout = tmp_path / "consumer"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    seen: list[object] = []
+
+    def fake(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(check.subprocess, "run", fake)
+    with pytest.raises(check.NoRun, match="failed"):
+        check.run_tests(checkout, tmp_path / "x.whl", {}, tmp_path / "work")
+    assert seen and all(isinstance(t, (int, float)) and t > 0 for t in seen)
+
+
 def _runs(monkeypatch: pytest.MonkeyPatch, *results: dict[str, str] | Exception) -> None:
     left = list(results)
 
