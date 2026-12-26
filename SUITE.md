@@ -65,26 +65,27 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy or lease helpers, or call a GPU-backed Ollama unleased. |
 | Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer vramstoker can't see. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | Hand-roll it. |
-| A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int` for a number) | Copy the value into each repo's `.env`. |
+| A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int`, `env_flag`) | Copy the value into each repo's `.env`. |
 | A service's own variable, or its `.env.example` | `argus_cortex.settings.Setting` | Rename a variable without an alias, or hand-edit `.env.example`. |
 | The URL of another service | `argus_cortex.peers.peer_url` | Read its URL variable yourself. |
 | Bind a service, or gate its write routes with a token | `argus_cortex.server` `DEFAULT_BIND`, `api_token`; callers send `argus_cortex.peers.peer_auth_headers` | Bind `0.0.0.0` by default, or hand-roll a token check. |
 | Call a local or hosted model | `argus_cortex.backends` `RemoteBackend` | Call a model API directly. |
-| Name the model behind a stored embedding | `argus_cortex.embeddings` `comparable` | Compare vectors from two spaces because lengths match. |
+| Name a stored embedding's model, or compare two | `argus_cortex.embeddings` `comparable`, `cosine_distance` | Compare vectors from two spaces. |
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
 | Guard writes, Host, body, or read-only | `argus_cortex.server` `WriteGuard`, `HostGuard`, `BodyCap` | `BaseHTTPMiddleware` (buffers streams). |
 | Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | Join paths by hand. |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
-| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | Call it with your own client. |
+| Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | Use your own client. |
+| Tell if a host is self-hosted | `argus_cortex.net` `is_self_hosted_host` | Match names yourself. |
 | Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | Compare tokens yourself. |
 | Read body, upload, archive, file, base64, image, audio or `urllib` | `argus_cortex.limits` `read_body`, `read_member`, `read_file_capped`, `read_response`, `open_audio` | Uncapped read or trust header length. |
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | Hard-code a link. |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
-| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Another helper, or naive local time. |
+| Stamp a record with the current time | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`) | Naive local time. |
 | Read a timestamp back | `argus_cortex.parse_iso` (aware UTC, or `None`) | Write another `_parse_ts`. |
 | Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | Use `splitlines()`, or read an unreadable file as empty. |
-| Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another thread, queue and "live" set. |
-| Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another `_clamp01`. |
+| Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another job queue. |
+| Clamp a score to [0, 1] | `argus_cortex.clamp01` (NaN gives 0) | Write another. |
 | Hash bytes or a file to record or compare | `argus_cortex.sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |
 | Record where a face, voice or image came from | `argus_cortex.provenance` `Provenance` | Define your own provenance kinds. |
