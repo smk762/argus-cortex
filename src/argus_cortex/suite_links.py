@@ -94,7 +94,7 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-mask", docs="mask", demo="mask"),
         _package("argus-puppet", docs="puppet"),
         _package("argus-echo", docs="echo"),
-        _package("argus-iris", docs="iris", demo="iris"),
+        _package("vramstoker", docs="vramstoker", demo="vramstoker"),
         _package("argus-scout", docs="scout"),
         _package("argus-herald", docs="herald"),
         _package("argus-retina", docs="retina", pypi=False, demo="retina"),
