@@ -137,14 +137,14 @@
         "url": "https://docs.dragonhound.dev/packages/echo/"
       }
     },
-    "argus-iris": {
-      "docs": "https://docs.dragonhound.dev/packages/iris/",
-      "pypi": "https://pypi.org/project/argus-iris/",
-      "demo": "https://iris.dragonhound.dev",
-      "github": "https://github.com/smk762/argus-iris",
+    "vramstoker": {
+      "docs": "https://docs.dragonhound.dev/packages/vramstoker/",
+      "pypi": "https://pypi.org/project/vramstoker/",
+      "demo": "https://vramstoker.dragonhound.dev",
+      "github": "https://github.com/smk762/vramstoker",
       "best": {
         "kind": "docs",
-        "url": "https://docs.dragonhound.dev/packages/iris/"
+        "url": "https://docs.dragonhound.dev/packages/vramstoker/"
       }
     },
     "argus-scout": {

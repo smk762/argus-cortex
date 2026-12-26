@@ -32,7 +32,7 @@ banned import or API) belongs in argus-ci's `suite-rules/` catalogue rather than
 - **Contracts owned elsewhere.** argus-mask owns the meaning of `provenance` and `consent` fields, and vramstoker serves
   `gpu_wire` and the directory models in `service` (`PeerLookup`, `DirectoryEntry`, `EntryHealth`): change them only in
   step with that repo. `gpu_wire` stays additive within a major. Replies ignore unknown
-  fields, but manifests forbid them, so a new manifest field needs the schema regenerated and iris bumped. argus-puppet
+  fields, but manifests forbid them, so a new manifest field needs the schema regenerated and vramstoker bumped. argus-puppet
   owns `pose_wire`: a new field is a `PUPPET_VERSION` minor released here first, then puppet bumps its cortex pin and
   produces it; renaming or removing one is a new puppet major.
 - **GPU lease lock.** Moved to `argus_cortex.gpu`'s docstring: the host-wide `flock` then the NVML wait, the lock file
