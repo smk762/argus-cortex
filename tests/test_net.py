@@ -138,12 +138,102 @@ def test_public_means_global(ip) -> None:
         ("http://example.com@127.0.0.1/", "credentials"),
         ("http:///nohost", "no host"),
         ("http://example.com:99999/", "invalid port"),
+        ("http://[::1/", "malformed"),
+        ("http://[::1]extra/", "malformed"),
         ("", "no URL"),
     ],
 )
 def test_malformed_urls_are_refused(url: str, why: str) -> None:
     with pytest.raises(UrlRefused, match=why):
         check_url(url, resolve=dns({"example.com": [PUBLIC]}))
+
+
+def test_is_loopback_host_strips_trailing_dot_outside_brackets() -> None:
+    from argus_cortex.net import is_loopback_host
+
+    assert is_loopback_host("[::1].") is True
+    assert is_loopback_host("[localhost].") is True
+    assert is_loopback_host("[::].") is False
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        # Curator guard_judge oracle cases:
+        ("127.0.0.1", True),
+        ("127.1", True),  # inet_aton shorthand for loopback
+        ("10.1", True),  # shorthand for 10.0.0.1
+        ("0x7f.0.0.1", True),
+        ("0177.0.0.1", True),
+        ("192.168.1.39", True),
+        ("100.64.0.7", True),  # CGNAT (Tailscale)
+        ("169.254.1.1", True),  # link-local
+        ("ollama", True),  # a compose service (bare name)
+        ("ollama.", True),
+        ("gpu.lan", True),
+        ("box.local", True),
+        ("svc.internal", True),
+        ("router.home.arpa", True),
+        ("localhost", True),
+        ("LOCALHOST.", True),
+        ("api.example.com", False),
+        ("8.8.8.8", False),
+        ("1.2.3", False),  # inet_aton -> 1.2.0.3, a public address
+        ("", False),
+        ("   ", False),
+        (".", False),
+        # IPv6 & bracketed forms:
+        ("::1", True),
+        ("[::1]", True),
+        ("[::1].", True),
+        ("fe80::1", True),
+        ("fc00::1", True),
+        ("fd00::1", True),
+        ("::ffff:127.0.0.1", True),
+        ("[::ffff:10.0.0.1]", True),
+        ("::ffff:8.8.8.8", False),
+        # Unspecified (accepted, matching curator's `not address.is_global`):
+        ("0.0.0.0", True),
+        ("::", True),
+        ("[::]", True),
+        # Multicast & NAT64 / IPv4-compatible (refused, matching curator's `not address.is_global`):
+        ("224.0.0.1", False),
+        ("239.255.255.255", False),
+        ("ff02::1", False),
+        ("64:ff9b::a00:1", False),
+        ("64:ff9b::808:808", False),
+        ("::10.0.0.1", False),
+        # Malformed hosts must not pass as bare names:
+        ("[::1", False),
+        ("127.0.0.1:11434", False),
+        ("http://localhost", False),
+        ("999.999.999.999", False),
+        # Numbers past 32 bits, which a client may wrap to a public address (8.8.8.8 + 2**32):
+        ("4303874312", False),
+        ("0x108080808", False),
+        ("134744072", False),  # 8.8.8.8 itself
+        ("167772161", True),  # 10.0.0.1
+        # A client decodes or IDNA-maps these to another host:
+        ("evil%2ecom", False),
+        ("8%2e8%2e8%2e8", False),
+        ("evil.com%2f.lan", False),
+        ("evil\u3002com", False),  # ideographic full stop
+        ("evil\uff0ecom", False),  # fullwidth full stop
+        ("evil\uff61com", False),  # halfwidth ideographic full stop
+        ("8\u30028\u30028\u30028", False),
+        ("\uff11\uff13\uff14\uff17\uff14\uff14\uff10\uff17\uff12", False),  # fullwidth 134744072, 8.8.8.8
+        ("m\u00fcnchen.lan", False),
+        ("evil\ncom", False),
+        # Plain names and scoped addresses still pass:
+        ("xn--mnchen-3ya.lan", True),
+        ("my_ollama-1", True),
+        ("fe80::1%eth0", True),
+    ],
+)
+def test_is_self_hosted_host(host: str, expected: bool) -> None:
+    from argus_cortex.net import is_self_hosted_host
+
+    assert is_self_hosted_host(host) is expected
 
 
 @pytest.mark.parametrize(
@@ -547,6 +637,37 @@ def test_compressed_bodies_within_the_cap_are_decoded(encoding: str) -> None:
     assert r.body == data
 
 
+def test_a_raw_deflate_body_is_decoded() -> None:
+    """Some servers send Content-Encoding: deflate as RFC 1951 with no zlib wrapper."""
+    data = b"hello " * 100
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    raw = compressor.compress(data) + compressor.flush()
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=iter([raw]))})
+    r = fetch(
+        "https://example.com/", max_bytes=len(data), resolve=dns({"example.com": [PUBLIC]}), transport=net.transport
+    )
+    assert r.body == data
+
+
+def test_deflate_that_never_produces_output_is_cut_off_at_the_cap() -> None:
+    """A zlib header then endless empty stored blocks inflates to nothing, so the output cap never fires; the
+    encoded bytes kept for the raw-deflate retry must be capped too, or they grow with whatever the server sends."""
+    empty_block = b"\x00\x00\x00\xff\xff"  # a non-final stored block of length 0
+    sent = 0
+
+    def body():
+        nonlocal sent
+        yield b"\x78\x9c"  # a zlib header
+        for _ in range(2000):
+            sent += 1
+            yield empty_block * 200  # 1000 bytes
+
+    net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "deflate"}, content=body())})
+    with pytest.raises(UrlRefused, match="larger than 4096 bytes"):
+        fetch("https://example.com/", max_bytes=4096, resolve=dns({"example.com": [PUBLIC]}), transport=net.transport)
+    assert sent < 10  # refused as it crossed the cap, not after reading the whole stream
+
+
 def test_an_unknown_content_encoding_is_refused() -> None:
     net = Net({PUBLIC: httpx.Response(200, headers={"content-encoding": "br"}, content=iter([b"x"]))})
     with pytest.raises(UrlRefused, match="encoding"):
@@ -677,9 +798,10 @@ def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
         _fetch_encoded("gzip", a + pad + b"junk")
 
 
+# mtime=0: the bytes are in the test's name, and a timestamp there gives each pytest-xdist worker a different one.
 @pytest.mark.parametrize(
     ("encoding", "raw"),
-    [("gzip", gzip.compress(b"one") + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
+    [("gzip", gzip.compress(b"one", mtime=0) + b"junk after it"), ("deflate", zlib.compress(b"one") + b"junk")],
 )
 def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
     with pytest.raises(UrlRefused, match="could not be decoded"):

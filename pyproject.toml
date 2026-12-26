@@ -71,6 +71,7 @@ codemods = ["libcst>=1.4"]
 # starlette + httpx power the pure-ASGI guard tests (Starlette TestClient).
 dev = [
     "pytest>=8.0",
+    "pytest-xdist>=3.6",
     "hypothesis>=6.100",
     "fastapi>=0.110",
     "pytest-asyncio>=0.23",

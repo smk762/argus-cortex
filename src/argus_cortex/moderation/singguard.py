@@ -54,7 +54,6 @@ _NEEDS_PILLOW = "downscaling images needs: pip install argus-cortex[images] (or 
 # Fits a 2048-token slow writeup plus a short cascade preface. 4000
 # cut recorded reasoning mid-sentence on cascade scans.
 EXPLANATION_MAX = 16384
-_EXPLANATION_MAX = EXPLANATION_MAX  # the old name: released curators import it, see moderation._http
 _FIELD_MAX = 200
 
 

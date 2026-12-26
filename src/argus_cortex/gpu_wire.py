@@ -1,4 +1,4 @@
-"""Wire models for the suite's GPU broker (argus-iris): leases, tenant manifests and resident replies.
+"""Wire models for the suite's GPU broker (vramstoker): leases, tenant manifests and resident replies.
 
 Three contracts, each versioned with :mod:`argus_cortex.wire` and committed as a JSON Schema so non-Python clients can
 generate types from them:
@@ -14,7 +14,7 @@ generate types from them:
   broker's argus-http adapter. :class:`ResidentHealth` is the ``GET /health`` body, :class:`ResidentActionReply`
   answers ``POST /admin/unload|evict|wake``, and :class:`ResidentBusyReply` is the 409 body for "busy, retry later".
 
-The HTTP routes are the broker's (argus-iris); the client is :class:`argus_cortex.gpu_broker.BrokerCoordinator`.
+The HTTP routes are the broker's (vramstoker); the client is :class:`argus_cortex.gpu_broker.BrokerCoordinator`.
 Times on the wire are timezone-aware and compared in UTC. Pydantic only: no httpx, no YAML parser at import time.
 """
 
@@ -55,7 +55,7 @@ ReleaseOutcome = Literal["ok", "failed", "oom", "cancelled"]
 RELEASE_OUTCOMES: tuple[str, ...] = get_args(ReleaseOutcome)
 
 AdapterKind = Literal["comfyui", "ollama", "argus-http", "immich", "container"]
-"""How the broker reads and evicts a resident model (see argus-iris DESIGN.md, "Adapters")."""
+"""How the broker reads and evicts a resident model (see vramstoker DESIGN.md, "Adapters")."""
 ADAPTER_KINDS: tuple[str, ...] = get_args(AdapterKind)
 
 ResidentState = Literal["unloaded", "loading", "cpu", "gpu", "error"]

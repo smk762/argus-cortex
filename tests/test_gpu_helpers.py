@@ -46,7 +46,7 @@ def test_footprint_defaults() -> None:
     assert bare.preemptible is True
     assert bare.vram_mb == 0
     padded = Footprint("  bake  ", vram_mb=1)
-    assert padded.kind == "  bake  "  # non-empty after strip is enough; the stored kind is what was passed
+    assert padded.kind == "bake"
 
 
 def test_footprint_is_frozen() -> None:

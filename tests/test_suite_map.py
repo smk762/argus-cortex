@@ -49,6 +49,13 @@ def test_the_lora_pipeline_ends_at_proof_not_atlas() -> None:
     assert "proof → atlas" not in pipeline
 
 
+def test_the_fail_open_rule_covers_optional_integrations_only() -> None:
+    rules = "\n".join(_section("Shared rules"))
+    assert "optional" in rules.lower()
+    assert "fail closed" in rules.lower()
+    assert "Guards, consent checks, admin auth and GPU leases fail closed" in rules
+
+
 def test_the_map_fits_its_budget() -> None:
     size = len(SUITE.read_bytes())
     assert size <= BUDGET, (

@@ -16,18 +16,19 @@ concurrency:
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0
     with:
       python-versions: '["3.12", "3.13"]'
+      test-workers: 4
       # Total coverage of src/ was 96% when this floor was set; raise it as coverage grows.
       cov-fail-under: 95
       ruff-version: "0.15.16"
       test-extras: "dev"
-      lint-paths: "src/ tests/ consumers/"
+      lint-paths: "src/ tests/ consumers/ scripts/"
       # mypy on src/ ([tool.mypy] in pyproject.toml); files in .typecheck-baseline.txt may only leave it.
       typecheck: true
 
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0

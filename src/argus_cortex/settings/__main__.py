@@ -37,8 +37,8 @@ TEMPLATE = """\
 # Containers cannot read it from here: run `python -m argus_cortex.settings --container`.
 # A variable set in a service's own environment wins over this file. NAME=value, no interpolation.
 
-# GPU broker (argus-iris). A URL and a token are all a GPU service needs.
-# ARGUS_GPU_BROKER_URL=http://iris-host:8120
+# GPU broker (vramstoker). A URL and a token are all a GPU service needs.
+# ARGUS_GPU_BROKER_URL=http://vramstoker-host:8120
 # ARGUS_GPU_BROKER_TOKEN=
 
 # Peers: where services find each other, as ARGUS_<PEER>_URL (argus_cortex.peers).
@@ -224,7 +224,11 @@ def _say_neighbours(path: Path) -> None:
     """Warn about other files beside the suite file: a container mounts the directory, so it can read them all."""
     try:
         others = _other_entries(path)
-    except OSError:
+    except OSError as exc:
+        print(
+            f"could not list {path.parent} ({type(exc).__name__}); other files beside {path.name} were not checked",
+            file=sys.stderr,
+        )
         return
     if others:
         print(

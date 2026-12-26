@@ -33,7 +33,7 @@ ready, and how its dependencies are doing. ``install_health`` serves it::
   exception's type only, and ``user:password@`` in a detail is removed.
 
 Where a service is reachable is not its business: a process does not know its host or published port. The compose
-labels below let a discovery layer (argus-iris's agents) find it.
+labels below let a discovery layer (vramstoker's agents) find it.
 
 The models and the gauge text need pydantic only. ``install_health`` and ``metrics_route`` need Starlette
 (``[server]``); ``build_info_collector`` needs ``prometheus-client`` (``[metrics]``).
@@ -260,7 +260,7 @@ class DirectoryVersioned(BaseModel):
 
 
 class PeerLookup(DirectoryVersioned):
-    """``GET /directory/{peer}`` on argus-iris: where callers reach *peer*, best first.
+    """``GET /directory/{peer}`` on vramstoker: where callers reach *peer*, best first.
 
     Unknown fields are ignored and ``directory_version`` defaults to 1.0, so a reader accepts a later 1.x and a
     directory that does not send the version yet.

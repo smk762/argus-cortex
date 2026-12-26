@@ -4,7 +4,7 @@ Each service keeps its own configuration. What repeats across them (the GPU brok
 detector servers are, store credentials) goes in one **suite file** instead of a copy per repo::
 
     # ~/.config/argus/suite.env  (mode 600)
-    ARGUS_GPU_BROKER_URL=http://iris.lan:8120
+    ARGUS_GPU_BROKER_URL=http://vramstoker.lan:8120
     ARGUS_GPU_BROKER_TOKEN=...
     ARGUS_NUDENET_URL=http://retina.lan:8130
 
@@ -53,12 +53,15 @@ from typing import overload
 __all__ = [
     "ENV_FILE_VAR",
     "EnvExampleSync",
+    "FALSY",
     "MAX_FILE_BYTES",
     "SUITE_GID",
     "SUITE_GROUP",
     "Setting",
     "SettingsRefused",
+    "TRUTHY",
     "apply",
+    "env_flag",
     "environ",
     "get",
     "get_int",
@@ -232,14 +235,16 @@ def _suite_gids() -> frozenset[int]:
     return frozenset(gids)
 
 
-def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
-    """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
-    cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
-    :func:`parse_env` for what a bad line still sets."""
-    path = Path(path)
+def _stat_key(path: Path, st: os.stat_result) -> tuple[object, ...]:
+    # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
+    return (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
+
+
+def _read_suite_file_with_stat(path: Path) -> tuple[dict[str, str], os.stat_result]:
     with open(path, "rb") as handle:
-        # Checked on the open descriptor, so the file that was checked is the file that is read.
-        _check_owner_only(path, os.fstat(handle.fileno()))
+        # Checked and keyed on the open descriptor, so the file that was checked is the file that is read and cached.
+        st = os.fstat(handle.fileno())
+        _check_owner_only(path, st)
         data = handle.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes")
@@ -250,7 +255,18 @@ def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
     values, bad = parse_env(text)
     if bad:
         _warn_once(path, f"lines that are not NAME=value: {', '.join(map(str, bad))}")
+    return values, st
+
+
+def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
+    """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
+    cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
+    :func:`parse_env` for what a bad line still sets."""
+    values, _ = _read_suite_file_with_stat(Path(path))
     return values
+
+
+_READ_SUITE_FILE = read_suite_file
 
 
 _lock = threading.Lock()
@@ -333,15 +349,27 @@ def suite_settings() -> Mapping[str, str]:
             # Not "absent": a later candidate must not stand in for a file that exists but cannot be stat'ed.
             _warn_once(path, f"not read ({type(exc).__name__})")
             return _NO_SETTINGS
-        # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
-        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
+        key = _stat_key(path, st)
         with _lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
         values: Mapping[str, str] = _NO_SETTINGS
+        cache_key: tuple[object, ...] | None = key
         try:
             # A read-only view: every caller shares the cached mapping, so none may change it for the others.
-            values = types.MappingProxyType(read_suite_file(path))
+            if read_suite_file is _READ_SUITE_FILE:
+                parsed, read_st = _read_suite_file_with_stat(path)
+                cache_key = _stat_key(path, read_st)
+            else:
+                parsed = read_suite_file(path)
+                try:
+                    post_st = os.stat(path)
+                except OSError:
+                    cache_key = None
+                else:
+                    if _stat_key(path, post_st) != key:
+                        cache_key = None
+            values = types.MappingProxyType(parsed)
         except SettingsRefused as exc:
             _warn_once(path, f"not read: {exc}")
         except PermissionError:
@@ -351,8 +379,17 @@ def suite_settings() -> Mapping[str, str]:
             _warn_once(path, f"not read ({type(exc).__name__})")
         else:
             _warn_about_neighbours(path)
-        with _lock:
-            _cache = (key, values)
+        if values is _NO_SETTINGS:
+            try:
+                post_st = os.stat(path)
+            except OSError:
+                cache_key = None
+            else:
+                if _stat_key(path, post_st) != key:
+                    cache_key = None
+        if cache_key is not None:
+            with _lock:
+                _cache = (cache_key, values)
         return values
     return _NO_SETTINGS
 
@@ -477,3 +514,30 @@ from argus_cortex.settings.declared import (  # noqa: E402
     service_env,
     sync_env_example,
 )
+
+# Recognised env-flag spellings. A *set* value in neither set is a
+# misconfiguration (a typo like ``...=enabled``), surfaced by :func:`env_flag`.
+TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
+
+
+def env_flag(name: str | Setting) -> bool:
+    """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
+
+    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
+    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
+    off would leave a protection flag disabled.
+
+    *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
+    on. The error then names the variable that holds the value.
+    """
+    if isinstance(name, Setting):
+        raw = (name.get() or "").lower()
+        name = (name.source() or "").partition(":")[2] or name.name
+    else:
+        raw = get(name, "").lower()
+    if raw in TRUTHY:
+        return True
+    if raw in FALSY:
+        return False
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")

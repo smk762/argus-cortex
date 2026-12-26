@@ -203,7 +203,7 @@ def specimen():
         "quarry curator lens forge",
         "proof atlas cortex darkroom",
         "mint survey mask studio",
-        "herald scout iris",
+        "herald scout vramstoker",
     ]
     rows, width = [], 0
     for i, t in enumerate(lines):
@@ -349,7 +349,10 @@ PKG = {
     "herald": "base",
     "scout": "base",
     "iris": "base",
+    "vramstoker": "base",
 }
+# Packages whose public name does not carry the "argus-" prefix (ADR-0033 in vramstoker).
+STANDALONE = frozenset({"vramstoker"})
 
 
 def social():
@@ -361,13 +364,19 @@ def social():
     for name, stage in [("suite", "train")] + list(PKG.items()):
         acc = STAGE[stage]
         icon = sym["m_vesica" if name == "suite" else name].replace("currentColor", ink).replace("var(--pupil)", acc)
-        word, wadv = svg_group("argus", ink, STAGE["train"], iris_a=True)
         if name == "suite":
+            word, wadv = svg_group("argus", ink, STAGE["train"], iris_a=True)
             body, total = word, wadv
+            out_name = "argus-suite-social.svg"
+        elif name in STANDALONE:
+            body, total = svg_group(name, ink, acc)
+            out_name = f"{name}-social.svg"
         else:
+            word, wadv = svg_group("argus", ink, STAGE["train"], iris_a=True)
             pkg, padv = svg_group(name, acc, acc)
             body = word + f'<g transform="translate({wadv + 6:.2f} 0)">{pkg}</g>'
             total = wadv + 6 + padv
+            out_name = f"argus-{name}-social.svg"
         # icon 24u + 8u gap + lettering, centred; scale to fit 1040px wide
         span = 24 + 8 + total
         k = min(1040 / span, 18)
@@ -378,7 +387,7 @@ def social():
             f'<g transform="translate({x0:.1f} {320 - 13 * k:.1f}) scale({k:.3f})">'
             f'<g transform="translate(0 1)">{icon}</g><g transform="translate(32 0)">{body}</g></g></svg>\n'
         )
-        (dst / f"argus-{name}-social.svg").write_text(svg)
+        (dst / out_name).write_text(svg)  # nosemgrep: inter-path-join name is "suite" or a PKG key
 
 
 THEMES = {"light": ("#1c1f22", "light"), "dark": ("#e6e8ea", "dark"), "mono": ("currentColor", None)}
@@ -415,7 +424,8 @@ def icons():
         write(OUT / f"mark/argus-mark-{theme}.svg", *_vb(sym["m_vesica"], ink, acc))
         write(OUT / f"mark/argus-mark-16px-{theme}.svg", *_vb(sym["px16"], ink, acc))
         for pkg, stage in PKG.items():
-            write(OUT / f"packages/{pkg}/argus-{pkg}-{theme}.svg", *_vb(sym[pkg], ink, accent(stage, theme)))
+            stem = pkg if pkg in STANDALONE else f"argus-{pkg}"
+            write(OUT / f"packages/{pkg}/{stem}-{theme}.svg", *_vb(sym[pkg], ink, accent(stage, theme)))
 
 
 def _vb(s, ink, acc):
@@ -429,14 +439,20 @@ def lockups():
         for pkg, stage in [(None, "train")] + list(PKG.items()):
             acc = accent(stage, theme)
             icon = paint(sym[pkg or "m_vesica"][1], ink, acc)
-            word, wadv = svg_group("argus", ink, accent("train", theme), iris_a=True)
-            body, total = word, wadv
-            if pkg:
-                name, nadv = svg_group(pkg, acc, acc)
-                body += f'<g transform="translate({wadv + 6:.2f} 0)">{name}</g>'
-                total = wadv + 6 + nadv
+            if pkg in STANDALONE:
+                body, total = svg_group(pkg, ink, acc)
+                dst = OUT / f"packages/{pkg}/{pkg}-lockup-{theme}.svg"
+            else:
+                word, wadv = svg_group("argus", ink, accent("train", theme), iris_a=True)
+                body, total = word, wadv
+                if pkg:
+                    name, nadv = svg_group(pkg, acc, acc)
+                    body += f'<g transform="translate({wadv + 6:.2f} 0)">{name}</g>'
+                    total = wadv + 6 + nadv
+                dst = OUT / (
+                    f"packages/{pkg}/argus-{pkg}-lockup-{theme}.svg" if pkg else f"mark/argus-lockup-{theme}.svg"
+                )
             svg = f'<g transform="translate(0 1)">{icon}</g><g transform="translate(32 0)">{body}</g>'
-            dst = OUT / (f"packages/{pkg}/argus-{pkg}-lockup-{theme}.svg" if pkg else f"mark/argus-lockup-{theme}.svg")
             write(dst, f"0 0 {32 + total:.1f} 26", svg)
 
 

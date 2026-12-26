@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import time
 import urllib.error
@@ -69,6 +70,7 @@ __all__ = [
     "fetch",
     "is_loopback_host",
     "is_public_ip",
+    "is_self_hosted_host",
     "open_peer",
     "plaintext_credential_host",
 ]
@@ -80,6 +82,13 @@ MAX_REDIRECTS = 5
 _PORTS = {"http": 80, "https": 443}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+_SELF_HOSTED_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
+# A client may decode "evil%2ecom", and IDNA maps the full stop in "evil\u3002com" to a dot, so a host with any other
+# character can reach a different name from the one written.
+_PLAIN_NAME = re.compile(r"[a-z0-9._-]+")
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
+# A DNS name cannot match: every label is digits or ``0x`` hex.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
 _FOLLOW = {"GET", "HEAD"}
 _CREDENTIALS = ("authorization", "cookie", "proxy-authorization")
 
@@ -252,6 +261,51 @@ def _is_loopback(host: str) -> bool:
     return ip.is_loopback
 
 
+def _parse_literal_ip(host: str) -> IP | None:
+    """*host* as an IP address, including libc ``inet_aton`` shorthand, or ``None`` when it is a name."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    if _NUMERIC_HOST.fullmatch(host) is None:
+        return None
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except OSError:
+        return None
+
+
+def is_self_hosted_host(host: str) -> bool:
+    """Whether *host*, as written, names a self-hosted destination: a non-global IP literal or a local name.
+
+    Accepts private, loopback, link-local, CGNAT, and unspecified (``0.0.0.0``, ``::``) literal addresses
+    (bracketed or not, any case, trailing dot ignored), including ``inet_aton`` shorthand (``127.1``, ``10.1``,
+    ``0x7f.0.0.1``) classified as the IPv4 address it denotes, and IPv4-mapped IPv6 addresses. Refuses multicast
+    and NAT64 / IPv4-compatible embedded addresses, unlike the inverse of :func:`is_public_ip`, matching
+    Python's ``not ip.is_global``.
+
+    Names accepted without resolution: ``localhost``, bare single-label names (such as a compose service), and
+    names ending in ``.local``, ``.lan``, ``.internal``, or ``.home.arpa``. A name must be plain ASCII letters,
+    digits, ``.``, ``_`` and ``-``: a percent-encoded or Unicode one can reach another host than it reads as, so
+    write an internationalised local name in its ``xn--`` form. A number too large for an address, empty strings, malformed hosts, public addresses,
+    and other DNS names return ``False``.
+    """
+    host = host.strip().lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1].rstrip(".")
+    if not host:
+        return False
+    address = _parse_literal_ip(host)
+    if address is None:
+        # A number that is no address (4303874312 is 8.8.8.8 + 2**32) is no name either: a client may wrap it.
+        if _PLAIN_NAME.fullmatch(host) is None or _NUMERIC_HOST.fullmatch(host) is not None:
+            return False
+        return host == "localhost" or "." not in host or host.endswith(_SELF_HOSTED_SUFFIXES)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return not address.is_global
+
+
 def is_loopback_host(host: str) -> bool:
     """Whether *host*, as written, is loopback: ``localhost``, ``127.0.0.0/8`` or ``::1`` (bracketed or not, any case,
     a trailing dot ignored; an IPv4-mapped ``::ffff:127.x`` counts). Nothing is resolved, so ``*.localhost`` is not.
@@ -259,7 +313,7 @@ def is_loopback_host(host: str) -> bool:
     A server asks it of its bind address (:mod:`argus_cortex.server`); :func:`plaintext_credential_host` of a URL's
     host. ``0.0.0.0`` and ``::`` listen everywhere, so they are not loopback.
     """
-    host = host.strip().lower()
+    host = host.strip().lower().rstrip(".")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     return _is_loopback(host.rstrip("."))
@@ -288,13 +342,17 @@ def plaintext_credential_host(url: str) -> str | None:
 def _parse(url: str) -> tuple[str, str, int]:
     if not isinstance(url, str) or not url.strip():
         raise UrlRefused("no URL")
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise UrlRefused("the URL is malformed") from exc
     scheme = parts.scheme.lower()
     if scheme not in _PORTS:
         raise UrlRefused(f"only http(s) URLs are fetched, not {scheme or 'a URL without a scheme'}")
     if "@" in parts.netloc:
         raise UrlRefused("URLs with credentials are not fetched")
-    host = (parts.hostname or "").lower().rstrip(".")
+    host = (hostname or "").lower().rstrip(".")
     if not host:
         raise UrlRefused("the URL has no host")
     if not host.isascii():  # an IDN: the Host header and SNI need its ASCII (punycode) form
@@ -461,6 +519,9 @@ class _Body:
     def __init__(self, encoding: str, max_bytes: int, end: float, deadline: float) -> None:
         enc = encoding.strip().lower()
         self._gzip = enc in ("gzip", "x-gzip")
+        self._deflate = enc == "deflate"
+        self._raw_deflate = False
+        self._encoded = bytearray()  # kept until zlib-wrapped deflate succeeds, so a raw stream can be retried
         if enc in ("", "identity"):
             self._z = None
         elif enc in ("gzip", "x-gzip", "deflate"):
@@ -481,30 +542,65 @@ class _Body:
         if self._z is None:
             self._add(chunk)
         else:
+            if self._deflate and not self._raw_deflate:
+                self._encoded += chunk
+                if len(self._encoded) > self._max:
+                    # Kept only for the raw-deflate retry, and cleared once output appears: a stream that stays
+                    # this long without producing any is empty blocks, which the output cap never sees.
+                    raise UrlRefused(f"the response is larger than {self._max} bytes")
             try:
-                while chunk:
-                    if self._z.eof:  # gzip may carry several members (RFC 1952); anything else is junk
-                        if not self._gzip:
-                            raise UrlRefused("the response body could not be decoded (data after its end)")
-                        chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
-                        if not chunk:
-                            break
-                        self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
-                    self._add(self._z.decompress(chunk, self._max + 1 - len(self.data)))
-                    chunk = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
-                    if time.monotonic() > self._end:
-                        break  # many tiny members in one chunk: refused below
+                self._inflate(chunk)
             except zlib.error as exc:
-                raise UrlRefused("the response body could not be decoded") from exc
+                # Some servers send Content-Encoding: deflate as raw RFC 1951, with no zlib wrapper.
+                if self._deflate and not self._raw_deflate and not self.data:
+                    self._raw_deflate = True
+                    self._z = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        self._inflate(bytes(self._encoded))
+                    except zlib.error as raw_exc:
+                        raise UrlRefused("the response body could not be decoded") from raw_exc
+                    self._encoded.clear()
+                else:
+                    raise UrlRefused("the response body could not be decoded") from exc
+            else:
+                if self._deflate and self.data:
+                    self._encoded.clear()
         if time.monotonic() > self._end:
             raise UrlRefused(f"the fetch took longer than {self._deadline:g}s")
+
+    def _inflate(self, chunk: bytes) -> None:
+        decoder = self._z
+        if decoder is None:
+            return
+        while chunk:
+            if decoder.eof:  # gzip may carry several members (RFC 1952); anything else is junk
+                if not self._gzip:
+                    raise UrlRefused("the response body could not be decoded (data after its end)")
+                chunk = chunk.lstrip(b"\0")  # zero padding after a member, skipped as gzip.decompress does
+                if not chunk:
+                    break
+                decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
+                self._z = decoder
+            self._add(decoder.decompress(chunk, self._max + 1 - len(self.data)))
+            chunk = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
+            if time.monotonic() > self._end:
+                break  # many tiny members in one chunk: refused below
 
     def done(self) -> bytes:
         if self._z is not None:
             try:
                 self._add(self._z.flush())
             except zlib.error as exc:
-                raise UrlRefused("the response body could not be decoded") from exc
+                if self._deflate and not self._raw_deflate and not self.data and self._encoded:
+                    self._raw_deflate = True
+                    self._z = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        self._inflate(bytes(self._encoded))
+                        self._add(self._z.flush())
+                    except zlib.error as raw_exc:
+                        raise UrlRefused("the response body could not be decoded") from raw_exc
+                else:
+                    raise UrlRefused("the response body could not be decoded") from exc
             if self._fed and not self._z.eof:  # flush() doesn't raise on a stream cut short: no trailer, no CRC check
                 raise UrlRefused("the response body could not be decoded (truncated)")
         return bytes(self.data)
