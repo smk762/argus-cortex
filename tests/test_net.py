@@ -208,6 +208,26 @@ def test_is_loopback_host_strips_trailing_dot_outside_brackets() -> None:
         ("127.0.0.1:11434", False),
         ("http://localhost", False),
         ("999.999.999.999", False),
+        # Numbers past 32 bits, which a client may wrap to a public address (8.8.8.8 + 2**32):
+        ("4303874312", False),
+        ("0x108080808", False),
+        ("134744072", False),  # 8.8.8.8 itself
+        ("167772161", True),  # 10.0.0.1
+        # A client decodes or IDNA-maps these to another host:
+        ("evil%2ecom", False),
+        ("8%2e8%2e8%2e8", False),
+        ("evil.com%2f.lan", False),
+        ("evil\u3002com", False),  # ideographic full stop
+        ("evil\uff0ecom", False),  # fullwidth full stop
+        ("evil\uff61com", False),  # halfwidth ideographic full stop
+        ("8\u30028\u30028\u30028", False),
+        ("\uff11\uff13\uff14\uff17\uff14\uff14\uff10\uff17\uff12", False),  # fullwidth 134744072, 8.8.8.8
+        ("m\u00fcnchen.lan", False),
+        ("evil\ncom", False),
+        # Plain names and scoped addresses still pass:
+        ("xn--mnchen-3ya.lan", True),
+        ("my_ollama-1", True),
+        ("fe80::1%eth0", True),
     ],
 )
 def test_is_self_hosted_host(host: str, expected: bool) -> None:
