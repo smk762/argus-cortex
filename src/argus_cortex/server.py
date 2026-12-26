@@ -265,13 +265,15 @@ class WriteGuard:
 
 
 class HostGuard:
-    """Pure-ASGI gate on the ``Host`` of every HTTP request, reads included.
+    """Pure-ASGI gate on the ``Host`` of every HTTP and WebSocket request, reads included.
 
     ``WriteGuard`` sees only unsafe methods, so a page loaded from a DNS-rebound
-    name could still read a service bound on loopback or a LAN address. This
-    answers ``403`` ``{"detail": "untrusted Host"}`` unless the ``Host`` is an IP
-    literal, ``localhost``, or a name in *trusted_hosts* — the same list
+    name could still read a service bound on loopback or a LAN address or open a
+    WebSocket to it. This answers ``403`` ``{"detail": "untrusted Host"}`` (or
+    closes a WebSocket with code ``1008``) unless the ``Host`` is an IP literal,
+    ``localhost``, or a name in *trusted_hosts* — the same list
     :func:`cross_site_refuse` takes. A missing or unparseable ``Host`` is refused.
+    Non-HTTP/WebSocket scopes (such as ``lifespan``) pass through.
 
     Register it *after* ``WriteGuard`` and *before* ``CORSMiddleware``
     (``add_middleware`` inserts at the top of the stack, so the last added is
@@ -284,11 +286,15 @@ class HostGuard:
         self.trusted = _trusted_host_set(trusted_hosts)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
+        scope_type = scope["type"]
+        if scope_type in ("http", "websocket"):
             host = Headers(scope=scope).get("host")
             name = _host_name(host) if host else None
             if name is None or (name not in self.trusted and not _rebind_proof(name)):
-                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+                if scope_type == "websocket":
+                    await send({"type": "websocket.close", "code": 1008, "reason": "untrusted Host"})
+                else:
+                    await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -316,12 +322,18 @@ def _host_name(hostport: str) -> str | None:
     """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased.
 
     Trailing DNS dots are stripped, so ``localhost.`` and ``curator.`` match the
-    same names as ``localhost`` and ``curator``.
+    same names as ``localhost`` and ``curator``. Values carrying userinfo, path,
+    query, fragment, whitespace or an invalid port are rejected (``None``).
     """
+    raw = hostport.strip()
+    if not raw or any(c in raw for c in "@/?#\\") or any(c.isspace() for c in raw):
+        return None
     try:
-        name = urlsplit("//" + hostport).hostname
+        parts = urlsplit("//" + raw)
+        _ = parts.port
     except ValueError:
         return None
+    name = parts.hostname
     return name.rstrip(".") if name else None
 
 

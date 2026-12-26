@@ -40,12 +40,13 @@ ones, and the copies disagreed: curator accepted shorthand IPv4 and stripped a t
 ## Decision
 
 - `argus_cortex.server.HostGuard(app, trusted_hosts=())` answers `403` `{"detail": "untrusted Host"}` on every
-  `http` scope unless the `Host` is an IP literal, `localhost`, or a name in *trusted_hosts*.
+  `http` scope (and closes every `websocket` scope with code `1008`) unless the `Host` is an IP literal, `localhost`,
+  or a name in *trusted_hosts*.
 - *trusted_hosts* is the same list `cross_site_refuse` takes. A caller that reaches the service by a DNS name
   lists that name.
 - `_host_name` strips trailing DNS dots. `_rebind_proof` accepts `localhost`, a canonical IP literal, and
   shorthand IPv4 that `socket.inet_aton` accepts after a numeric-label check. A DNS name is not proof.
-- A missing or unparseable `Host` is refused. Non-HTTP scopes pass through.
+- A missing or unparseable `Host` is refused. Non-HTTP/WebSocket scopes (such as `lifespan`) pass through.
 - Checked by `test_server::test_host_guard_refuses_a_rebound_read` and the shorthand and trailing-dot cases beside it
   (INVARIANTS.md).
 
