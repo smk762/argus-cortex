@@ -165,7 +165,7 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 ```python
 await read_body(request, max_bytes) -> bytes
 await read_upload(upload, max_bytes) -> bytes
-read_response(resp, max_bytes, *, deadline=None) -> bytes   # urlopen's answer; not async
+read_response(resp, max_bytes, *, deadline=120.0) -> bytes   # urlopen's answer; not async
 decode_base64(data, max_bytes) -> bytes
 open_image(data, *, max_pixels=40_000_000, max_bytes=None, formats=None) -> PIL.Image.Image
 TooLarge(ValueError), BadInput(ValueError)
@@ -176,7 +176,7 @@ TooLarge(ValueError), BadInput(ValueError)
 | `Content-Length` | Over the cap: refused before reading. Absent (chunked): allowed, but counted while streaming | Rejecting chunked uploads breaks real clients; counting is the real guard |
 | Malformed `Content-Length` | Refused | It means a broken or hostile client |
 | Multipart uploads | `read_upload` reads in chunks and stops at the cap | `UploadFile.read()` reads everything; no server caps it today |
-| Another service's answer | `read_response` counts it as it arrives and, with `deadline=`, bounds the whole read | `resp.read()` trusts the peer for the size, and a socket timeout bounds one read, not the exchange |
+| Another service's answer | `read_response` counts it as it arrives and bounds the whole read with `deadline=` (default `120.0`s, matching `net.fetch`; pass `None` to disable) | `resp.read()` trusts the peer for the size, and a socket timeout bounds one read, not the exchange |
 | Base64 | The encoded length is checked **before** decoding | Decoding first allocates the whole thing |
 | Images | The pixel count is checked from the header before `load()`. Only JPEG, PNG and WEBP are tried unless the caller passes `formats=`; EPS never | Pillow's global default is a warning threshold, not a limit; every other plugin is parser attack surface, and EPS runs Ghostscript |
 | Status | `TooLarge` → 413, `BadInput` (bad length, invalid base64, not an image) → 400 at the edge | 413 is the standard code, and clients can tell it from a validation error |
