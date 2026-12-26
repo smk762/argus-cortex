@@ -54,7 +54,7 @@ change, not the test. Add a row with every new check. CLAUDE.md keeps what no ch
 | `/health` answering 5xx because a dependency failed (that is `degraded`, `200`), or a check or `extra` taking the route down | `test_service::test_checks_decide_ok_or_degraded_and_both_answer_200`, `::test_a_slow_check_times_out_instead_of_holding_the_route`, `::test_a_broken_extra_never_takes_the_route_down` |
 | `extra` replacing one of `ServiceHealth`'s own fields | `test_service::test_extra_adds_resident_fields_and_never_replaces_the_contracts_own` |
 | `build` or `peer` read from the suite file (they describe one container) | `test_service::test_build_and_peer_come_from_this_process_never_the_suite_file` |
-| Rename an `argus.*` discovery label (compose files and iris's agents carry them) | `test_service::test_the_label_names_are_pinned` |
+| Rename an `argus.*` discovery label (compose files and vramstoker's agents carry them) | `test_service::test_the_label_names_are_pinned` |
 | Peer discovery without a caller token, sending the token anywhere but the configured directory, or logging it | `test_peers::test_no_token_means_no_discovery`, `::test_a_redirect_is_not_followed_so_the_token_reaches_only_the_directory`, `::test_an_unreachable_directory_is_not_found` |
 | Peer discovery raising because the directory is down or wrong, or taking an entry for another peer or one with credentials | `test_peers::test_a_directory_that_cannot_answer_is_not_found_never_an_error`, `::test_only_a_usable_entry_for_this_peer_is_taken` |
 | A discovered peer turning into "not configured" when a later lookup fails (a guard would switch off) | `test_peers::test_a_peer_found_once_is_not_unfound_when_the_directory_fails` |

@@ -38,7 +38,7 @@ TEMPLATE = """\
 # A variable set in a service's own environment wins over this file. NAME=value, no interpolation.
 
 # GPU broker (vramstoker). A URL and a token are all a GPU service needs.
-# ARGUS_GPU_BROKER_URL=http://iris-host:8120
+# ARGUS_GPU_BROKER_URL=http://vramstoker-host:8120
 # ARGUS_GPU_BROKER_TOKEN=
 
 # Peers: where services find each other, as ARGUS_<PEER>_URL (argus_cortex.peers).

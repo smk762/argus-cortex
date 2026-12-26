@@ -51,8 +51,9 @@ what they let through before (under Changed): `moderation.transport.request_json
 - **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo
   moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
   `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
-  the broker). `suite_links` and `brand/packages/iris` still say iris until vramstoker has a PyPI release and the site
-  has moved.
+  the broker). `brand/packages/vramstoker` has its marks, lockups and favicons, without the `argus-` prefix;
+  `brand/packages/iris` stays until the sites that use it have moved. `suite_links` still says iris until vramstoker has
+  a PyPI release.
 
 ### Fixed
 
