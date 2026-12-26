@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`net.is_self_hosted_host(host)`** says whether a host, as written, is a non-global address or a local name
+  (`localhost`, a bare name, `.local`, `.lan`, `.internal`, `.home.arpa`). A percent-encoded or Unicode name is
+  refused, because a client may decode it to another host; write it in its `xn--` form.
 - **`argus_cortex.worker.SerialWorker`** runs a service's jobs one at a time on one thread that retires when idle, and
   says which job ids are still live, so a record a restart left at "running" can be told apart. argus-mint has three
   copies of it.
