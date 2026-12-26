@@ -287,7 +287,7 @@ def is_self_hosted_host(host: str) -> bool:
     Names accepted without resolution: ``localhost``, bare single-label names (such as a compose service), and
     names ending in ``.local``, ``.lan``, ``.internal``, or ``.home.arpa``. A name must be plain ASCII letters,
     digits, ``.``, ``_`` and ``-``: a percent-encoded or Unicode one can reach another host than it reads as, so
-    write an internationalised local name in its ``xn--`` form. Empty strings, malformed hosts, public addresses,
+    write an internationalised local name in its ``xn--`` form. A number too large for an address, empty strings, malformed hosts, public addresses,
     and other DNS names return ``False``.
     """
     host = host.strip().lower().rstrip(".")
@@ -297,7 +297,8 @@ def is_self_hosted_host(host: str) -> bool:
         return False
     address = _parse_literal_ip(host)
     if address is None:
-        if _PLAIN_NAME.fullmatch(host) is None:
+        # A number that is no address (4303874312 is 8.8.8.8 + 2**32) is no name either: a client may wrap it.
+        if _PLAIN_NAME.fullmatch(host) is None or _NUMERIC_HOST.fullmatch(host) is not None:
             return False
         return host == "localhost" or "." not in host or host.endswith(_SELF_HOSTED_SUFFIXES)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:

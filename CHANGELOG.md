@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-26
+
+**Upgrading, in short:** the new helpers are opt-in. The private `moderation._http` is gone, and four calls now refuse
+what they let through before (under Changed): `moderation.transport.request_json`, `limits.open_audio`,
+`pose_wire.PoseSetComparison` and `net.fetch`.
+
 ### Removed
 
 - **`argus_cortex.moderation._http`**, the old private name of `moderation.transport`, and `singguard._EXPLANATION_MAX`,
@@ -14,24 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pin cortex below this version. **Migration:** import the same names from `moderation.transport`; `_request_json` is
   `request_json` there.
 
-### Fixed
-
-- **GPU lease:** a lock file unlinked just as a waiter opened it was refused as having "other hard links". The
-  waiter now reopens the path, as it does when the file is replaced later in the wait.
-
-### Changed
-
-- **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo
-  moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
-  `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
-  the broker). `suite_links` and `brand/packages/iris` still say iris until vramstoker has a PyPI release and the site
-  has moved.
-
 ### Added
 
 - **`net.is_self_hosted_host(host)`** says whether a host, as written, is a non-global address or a local name
   (`localhost`, a bare name, `.local`, `.lan`, `.internal`, `.home.arpa`). A percent-encoded or Unicode name is
-  refused, because a client may decode it to another host; write it in its `xn--` form.
+  refused, because a client may decode it to another host; write it in its `xn--` form. So is a number too large for an
+  address, which a client may wrap to a public one.
 - **`argus_cortex.worker.SerialWorker`** runs a service's jobs one at a time on one thread that retires when idle, and
   says which job ids are still live, so a record a restart left at "running" can be told apart. argus-mint has three
   copies of it.
@@ -39,38 +33,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `datetime`, a value without an offset as UTC, and answers `None` for anything that is no timestamp.
 - **`argus_cortex.jsonl`**: `read_jsonl(path)` and `jsonl_rows(lines)` read a JSON Lines log, skipping a line that is
   cut short, malformed or not an object. A missing file has no rows; any other `OSError` is raised.
-- **Consumer check** (CI only, nothing in the package changes): a PR that changes cortex runs every consumer's own
-  tests on cortex before and after it, and fails on what it newly breaks
-  ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)).
-
-### Fixed
-
-- `net.fetch` caps the encoded bytes it keeps for a `Content-Encoding: deflate` body at `max_bytes`, as it caps the
-  decoded ones: a zlib header followed by endless empty blocks produced no output, so nothing refused it and the
-  buffer grew with whatever the server sent.
-- The branch-rules workflow checks out `dev` and runs its copy of `scripts/check_branch_rules.py`, so a PR that edits
-  the script is still judged by dev's. A PR can still edit the workflow file itself (on a `pull_request` event it
-  comes from the PR's merge commit), so the jobs must also be required status checks in the branch ruleset.
-- `limits.open_audio` refuses a non-finite or overflowing `max_seconds` with `ValueError`.
-- `net.fetch` refuses a malformed URL (`http://[::1/`) with `UrlRefused` instead of a bare `ValueError`, and
-  `is_loopback_host` accepts a trailing dot after a bracketed address (`[::1].`).
-- `peers`: an `ImportError` raised while reading a directory's reply is no longer reported as httpx being missing, and
-  `repr(Peer)` no longer raises on a malformed URL.
-- `gpu.Footprint` stores `kind` stripped, as it was already validated.
-- `moderation.transport.service_url` matches whole path segments, so a base of `/recheck` with path `/check` becomes
-  `/recheck/check`. `multipart_image` sanitizes the field name the same way as the filename. `request_json` refuses a
-  JSON body larger than `JSON_MAX_BYTES` (1 MiB) instead of reading without a cap.
-- `fs.extract_tar` refuses a stored symlink target whose `..` follows an in-tree symlink (`sub -> .` then
-  `sub/../…`), which `posixpath.normpath` treated as staying inside the tree.
-- `net` accepts `Content-Encoding: deflate` as a raw RFC 1951 stream as well as a zlib wrapper.
-- An async GPU broker lease that re-attaches under a new id while the caller is cancelled twice still releases the
-  new id. A cancelled `alease` waiter releases the lock even if the event loop closes before the done callback.
-- The consumer check matches cortex extras case-insensitively (PEP 503) and bounds `uv venv` / `uv pip install`.
-- CI checks the branch rules: a PR into `main` must come from `dev`, and `main`'s tree must match its merge base
-  with `dev` (`scripts/check_branch_rules.py`, `.github/workflows/branch-rules.yml`).
+- **`embeddings.unit_vector` and `embeddings.cosine_distance`** scale a vector to unit length, and give the cosine
+  distance of two (0 to 2, rounded to four places). Vectors of different lengths are a `ValueError`.
+- **`settings.env_flag`, `settings.TRUTHY` and `settings.FALSY`**: moved from `argus_cortex.server`, so reading a flag
+  no longer needs Starlette. Importing them from `server` still works.
 
 ### Changed
 
+- `moderation.transport.request_json` (and `post_json`, `get_json`) refuses a JSON body larger than `JSON_MAX_BYTES`
+  (1 MiB) instead of reading without a cap.
+- `limits.open_audio` refuses a `max_seconds` that is not finite, not a number or too large with `ValueError`.
+- `pose_wire.PoseSetComparison` refuses a `close_excess` that isn't `max(0, close_share - baseline_close_share)`.
+  argus-puppet has always computed it that way.
+- `net.fetch` caps the encoded bytes it keeps for a `Content-Encoding: deflate` body at `max_bytes`, as it caps the
+  decoded ones: a zlib header followed by endless empty blocks produced no output, so nothing refused it and the
+  buffer grew with whatever the server sent.
+- **argus-iris is now vramstoker** (its ADR-0033). `SUITE.md`, the consumer check and the docs name it so; the repo
+  moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
+  `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
+  the broker). `suite_links` and `brand/packages/iris` still say iris until vramstoker has a PyPI release and the site
+  has moved.
+
+### Fixed
+
+- **GPU lease:** a lock file unlinked just as a waiter opened it was refused as having "other hard links". The
+  waiter now reopens the path, as it does when the file is replaced later in the wait.
+- An async GPU broker lease that re-attaches under a new id while the caller is cancelled twice still releases the
+  new id. A cancelled `alease` waiter releases the lock even if the event loop closes before the done callback.
+- `gpu.Footprint` stores `kind` stripped, as it was already validated.
+- `settings`: a suite file replaced while it was being read could be cached under the old file's identity, or the old
+  values under the new one's, until the next change. What is cached now always belongs to the file that was read.
+- `python -m argus_cortex.settings` says when it can't list the suite file's directory, instead of skipping the check
+  for other files there in silence.
+- `net.fetch` refuses a malformed URL (`http://[::1/`) with `UrlRefused` instead of a bare `ValueError`, and accepts
+  `Content-Encoding: deflate` as a raw RFC 1951 stream as well as a zlib wrapper.
+- `net.is_loopback_host` ignores a trailing dot (`localhost.`, `[::1].`).
+- `peers`: an `ImportError` raised while reading a directory's reply is no longer reported as httpx being missing, and
+  `repr(Peer)` no longer raises on a malformed URL.
+- `moderation.transport.service_url` matches whole path segments, so a base of `/recheck` with path `/check` becomes
+  `/recheck/check`. `multipart_image` sanitizes the field name the same way as the filename.
+- `fs.extract_tar` refuses a stored symlink target whose `..` follows an in-tree symlink (`sub -> .` then
+  `sub/../…`), which `posixpath.normpath` treated as staying inside the tree.
+
+### Development
+
+- **Consumer check:** a PR that changes cortex runs every consumer's own tests on cortex before and after it, and fails
+  on what it newly breaks ([ADR-0017](docs/adr/0017-run-every-consumers-tests-on-a-cortex-change.md)). It matches
+  cortex extras case-insensitively (PEP 503) and bounds `uv venv` and `uv pip install`.
+- CI checks the branch rules: a PR into `main` must come from `dev`, and `main`'s tree must match its merge base
+  with `dev` (`scripts/check_branch_rules.py`, `.github/workflows/branch-rules.yml`). The workflow runs `dev`'s copy of
+  the script, so a PR that edits the script is still judged by dev's. A PR can still edit the workflow file itself, so
+  the jobs must also be required status checks in the branch ruleset.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 
 ## [0.23.0] - 2026-12-20
@@ -1299,7 +1312,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/smk762/argus-cortex/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/smk762/argus-cortex/compare/v0.20.0...v0.21.0
