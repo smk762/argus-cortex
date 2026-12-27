@@ -94,7 +94,16 @@ PACKAGES: dict[str, PackageLinks] = {
         _package("argus-mask", docs="mask", demo="mask"),
         _package("argus-puppet", docs="puppet"),
         _package("argus-echo", docs="echo"),
-        _package("vramstoker", docs="vramstoker", demo="vramstoker"),
+        _package("vramstoker", docs="vramstoker", pypi=False, demo="vramstoker"),
+        # Old name of vramstoker (its ADR-0033): kept as an alias until vramstoker has a PyPI release and a major
+        # version removes it, so dragonhound.dev and Python callers of link_for("argus-iris") keep working.
+        PackageLinks(
+            name="argus-iris",
+            docs=_docs("vramstoker"),
+            pypi=_pypi("argus-iris"),
+            demo=_demo("vramstoker"),
+            github=_github("vramstoker"),
+        ),
         _package("argus-scout", docs="scout"),
         _package("argus-herald", docs="herald"),
         _package("argus-retina", docs="retina", pypi=False, demo="retina"),

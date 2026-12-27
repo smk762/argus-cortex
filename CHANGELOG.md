@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`suite_links` lists the GPU broker as `vramstoker`**, its name since its 0.8.0, with its new docs, PyPI, demo and
-  GitHub addresses. **Migration:** `link_for("argus-iris")` and the `argus-iris` key in `suite-links.json` are gone;
-  use `vramstoker`.
+- **`suite_links` lists the GPU broker as `vramstoker`**, its name since its 0.8.0, with its new docs, demo and GitHub
+  addresses (`pypi` is `null` until `vramstoker` has a PyPI release). `argus-iris` stays in `PACKAGES` and
+  `suite-links.json` as an alias pointing to vramstoker's docs, demo and GitHub (keeping `pypi` at `argus-iris`), so
+  `link_for("argus-iris")` and non-Python readers of `suite-links.json` keep working; removing the `argus-iris` key
+  awaits a vramstoker PyPI release and a major cortex version.
 
 ## [0.24.0] - 2026-12-26
 
@@ -58,8 +60,9 @@ what they let through before (under Changed): `moderation.transport.request_json
   moved to `smk762/vramstoker`, where the old address redirects. Nothing in the package changes: the lease contract,
   `ARGUS_GPU_BROKER_URL`, `ARGUS_GPU_BROKER_TOKEN` and the wire schemas are as they were (one schema description names
   the broker). `brand/packages/vramstoker` has its marks, lockups and favicons, without the `argus-` prefix;
-  `brand/packages/iris` stays until the sites that use it have moved. `suite_links` still says iris until vramstoker has
-  a PyPI release.
+  `brand/packages/iris` stays until the sites that use it have moved. `suite_links` kept only `argus-iris` in 0.24.0;
+  `vramstoker` joins alongside `argus-iris` once its docs and demo move, while `vramstoker`'s PyPI entry waits for its
+  PyPI release and removing `argus-iris` waits for a major version.
 
 ### Fixed
 

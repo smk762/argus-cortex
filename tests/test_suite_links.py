@@ -38,9 +38,11 @@ def test_known_fallbacks():
 
 
 def test_every_link_is_https_and_every_package_has_its_repo():
+    aliases = {"argus-iris": "vramstoker"}
     for name, p in PACKAGES.items():
         assert p.name == name
-        assert p.github == f"https://github.com/smk762/{name}"
+        repo = aliases.get(name, name)
+        assert p.github == f"https://github.com/smk762/{repo}"
         for kind in PRECEDENCE:
             url = p.get(kind)
             assert url is None or url.startswith("https://"), (name, kind, url)
@@ -83,3 +85,24 @@ def test_a_demo_path_cannot_change_the_host_or_stand_alone() -> None:
     for p in PACKAGES.values():
         if p.demo:
             assert p.demo.split("/")[2].endswith(".dragonhound.dev"), p.name
+
+
+def test_argus_iris_stays_aliased_until_vramstoker_is_on_pypi_and_a_major_drops_it() -> None:
+    """Consumers reading suite-links.json or calling link_for('argus-iris') keep working, and vramstoker has no dead
+    PyPI URL before its PyPI release exists."""
+    doc = json.loads(suite_links_json())
+    assert "vramstoker" in PACKAGES and "argus-iris" in PACKAGES
+    assert "vramstoker" in doc["packages"] and "argus-iris" in doc["packages"]
+    assert link_for("argus-iris") == link_for("vramstoker") == "https://docs.dragonhound.dev/packages/vramstoker/"
+    assert PACKAGES["vramstoker"].pypi is None
+    assert doc["packages"]["vramstoker"]["pypi"] is None
+    assert PACKAGES["argus-iris"].pypi == "https://pypi.org/project/argus-iris/"
+    assert PACKAGES["argus-iris"].demo == PACKAGES["vramstoker"].demo
+    assert PACKAGES["argus-iris"].github == PACKAGES["vramstoker"].github
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    v0240 = changelog.split("## [0.24.0]", 1)[1].split("\n## [", 1)[0]
+    assert "key in `suite-links.json` are gone" not in unreleased
+    assert "still says iris until vramstoker has" not in v0240
+    assert "argus-iris" in unreleased and "major" in unreleased
