@@ -12,10 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
   leases at. argus-puppet and argus-darkroom each had a copy.
 
-### Changed
-
-- `hashing.sha256_cached` no longer memoises a file changed in the last 100 ms: a second same-size write within one
-  clock tick kept every part of the cache key, so the old digest could be served for new bytes.
+- `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
+  same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
+  bytes. The default is unchanged.
 
 ## [0.26.0] - 2026-12-28
 
