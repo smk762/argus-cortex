@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import io
+import threading
 from datetime import timedelta
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlparse
@@ -191,21 +192,25 @@ class S3BlobStore:
         self.secret_key = secret_key
         self.region = region
         self._client_obj = client  # injectable minio client (tests)
+        self._client_lock = threading.Lock()
 
     # -- client ----------------------------------------------------------------
 
     def _client(self) -> Any:
-        if self._client_obj is None:
-            minio = require_extra("minio", "s3", feature="s3 blob store")
-            host, secure = _parse_endpoint(self.endpoint)
-            self._client_obj = minio.Minio(
-                host,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                secure=secure,
-                region=self.region,
-            )
-        return self._client_obj
+        with self._client_lock:
+            client = self._client_obj
+            if client is None:
+                minio = require_extra("minio", "s3", feature="s3 blob store")
+                host, secure = _parse_endpoint(self.endpoint)
+                client = minio.Minio(
+                    host,
+                    access_key=self.access_key,
+                    secret_key=self.secret_key,
+                    secure=secure,
+                    region=self.region,
+                )
+                self._client_obj = client
+            return client
 
     # -- operations ------------------------------------------------------------
 
@@ -290,11 +295,13 @@ class S3BlobStore:
     def close(self) -> None:
         # minio's client has no public close(), but an injected client (tests) may;
         # call it if present, mirroring the vector store.
-        if self._client_obj is not None:
-            close = getattr(self._client_obj, "close", None)
+        with self._client_lock:
+            client = self._client_obj
+            self._client_obj = None
+        if client is not None:
+            close = getattr(client, "close", None)
             if callable(close):
                 close()
-            self._client_obj = None
 
 
 def open_blob_store(config: StoreConfig | None = None) -> BlobStore:

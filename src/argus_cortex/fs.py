@@ -431,14 +431,26 @@ def _remove_escaping_links(tree: Path) -> list[str]:
         if tree.is_dir():  # no members, no tree: nothing to check
             raise tarfile.ExtractError(f"can't check {exc.filename} for links out of the tree") from exc
 
+    def is_escaping(p: Path) -> bool:
+        # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
+        # checked as well: following it can walk back into this directory through its own name.
+        return p.is_symlink() and (
+            _stored_target_leaves_tree(tree, p) or not Path(os.path.realpath(p)).is_relative_to(root)
+        )
+
     for dirpath, dirnames, filenames in os.walk(tree, onerror=unreadable):
-        for name in dirnames + filenames:
+        kept_dirs: list[str] = []
+        for name in dirnames:
             p = Path(dirpath) / name  # nosemgrep: inter-path-join os.walk's names; this checks for links out
-            # realpath, not resolve(): before 3.13 resolve() raises on a looping link. The stored target is
-            # checked as well: following it can walk back into this directory through its own name.
-            if p.is_symlink() and (
-                _stored_target_leaves_tree(tree, p) or not Path(os.path.realpath(p)).is_relative_to(root)
-            ):
+            if is_escaping(p):
+                p.unlink()
+                out.append(str(p.relative_to(tree)))
+            else:
+                kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+        for name in filenames:
+            p = Path(dirpath) / name  # nosemgrep: inter-path-join os.walk's names; this checks for links out
+            if is_escaping(p):
                 p.unlink()
                 out.append(str(p.relative_to(tree)))
     return out

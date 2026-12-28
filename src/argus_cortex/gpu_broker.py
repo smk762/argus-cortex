@@ -472,11 +472,11 @@ class BrokerCoordinator:
             _log.info("GPU broker %s reachable again", self.url)
             self._unreachable_warned = False
 
-    def _after_beat(self, reply: HeartbeatReply | None, handle: GpuLease, lost: list[bool]) -> float:
-        """Apply a heartbeat reply to the handle; return the next interval."""
+    def _after_beat(self, reply: HeartbeatReply | LeaseStatus | None, handle: GpuLease, lost: list[bool]) -> float:
+        """Apply a heartbeat reply (or re-attach status) to the handle; return the next interval."""
         if reply is None:
             return _beat_interval(self.ttl_s)
-        if reply.yield_requested and not handle.should_yield():
+        if isinstance(reply, HeartbeatReply) and reply.yield_requested and not handle.should_yield():
             _log.info("GPU broker asks lease %s to yield: %s", handle.lease_id, reply.reason or "higher priority work")
             handle._yield.set()
         if reply.state != "granted" and not lost[0]:
@@ -763,9 +763,8 @@ class BrokerCoordinator:
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
             try:
                 return self._post_lease(client, req)
-            except _Unreachable as again:
-                if isinstance(again.__cause__, _httpx().TimeoutException):
-                    self._cancel_unanswered(client, req)
+            except _Unreachable:
+                self._cancel_unanswered(client, req)
                 raise
 
     def _cancel_unanswered(self, client: Any, req: LeaseRequest) -> None:
@@ -819,7 +818,7 @@ class BrokerCoordinator:
             raise
         return self._granted_or_raise(status)
 
-    def _beat(self, client: Any, req: LeaseRequest, handle: GpuLease, ending: _Ending) -> HeartbeatReply | None:
+    def _beat(self, client: Any, req: LeaseRequest, handle: GpuLease, ending: _Ending) -> HeartbeatReply | LeaseStatus:
         body = _heartbeat_body(handle)
         reply = self._parse(self._send(client.post, f"/leases/{handle.lease_id}/heartbeat", json=body), HeartbeatReply)
         if reply is None:  # the broker forgot the lease (restart): register and re-attach, the work is already running
@@ -835,6 +834,7 @@ class BrokerCoordinator:
                     handle.lease_id = status.lease_id
             if released is not None:  # the work ended and the old id was released while this was in flight
                 self._release(client, status.lease_id, *released)
+            return status
         return reply
 
     def _heartbeat_loop(
@@ -992,10 +992,9 @@ class BrokerCoordinator:
             _log.debug("GPU broker POST /leases timed out; retrying request %s once", req.request_id)
             try:
                 return await self._apost_lease(client, req)
-            except _Unreachable as again:
-                if isinstance(again.__cause__, _httpx().TimeoutException):
-                    with contextlib.suppress(Exception):
-                        await self._acancel_unanswered(client, req)
+            except _Unreachable:
+                with contextlib.suppress(Exception):
+                    await self._acancel_unanswered(client, req)
                 raise
 
     async def _acancel_unanswered_to_the_end(self, client: Any, req: LeaseRequest) -> None:
@@ -1068,7 +1067,9 @@ class BrokerCoordinator:
             raise
         return self._granted_or_raise(status)
 
-    async def _abeat(self, client: Any, req: LeaseRequest, handle: GpuLease, ending: _AEnding) -> HeartbeatReply | None:
+    async def _abeat(
+        self, client: Any, req: LeaseRequest, handle: GpuLease, ending: _AEnding
+    ) -> HeartbeatReply | LeaseStatus:
         body = _heartbeat_body(handle)
         response = await self._asend(
             client.post, f"/leases/{handle.lease_id}/heartbeat", json=body, timeout=self.request_timeout_s
@@ -1093,6 +1094,7 @@ class BrokerCoordinator:
                 "GPU broker forgot lease %s; re-attached as %s (%s)", handle.lease_id, status.lease_id, status.state
             )
             await self._note_reattach(client, handle, ending, status)
+            return status
         return reply
 
     async def _note_reattach(self, client: Any, handle: GpuLease, ending: _AEnding, status: Any) -> None:
