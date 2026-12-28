@@ -324,3 +324,39 @@ def test_real_client_construction() -> None:
 def test_client_without_minio_raises_helpful_error() -> None:
     with pytest.raises(StoreError, match=r"argus-cortex\[s3\]"):
         S3BlobStore("http://localhost:9000", "argus")._client()
+
+
+def test_concurrent_first_client_calls_build_only_one_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    entered = threading.Event()
+    created: list[object] = []
+
+    def make_client(*args: object, **kwargs: object) -> object:
+        entered.set()
+        time.sleep(0.05)
+        obj = object()
+        created.append(obj)
+        return obj
+
+    monkeypatch.setattr(
+        "argus_cortex.store.blob.require_extra",
+        lambda *a, **k: SimpleNamespace(Minio=make_client),
+    )
+    store = S3BlobStore("http://localhost:9000", "argus")
+    results: list[object] = []
+
+    def worker() -> None:
+        results.append(store._client())
+
+    t1 = threading.Thread(target=worker)
+    t2 = threading.Thread(target=worker)
+    t1.start()
+    assert entered.wait(2.0)
+    t2.start()
+    t1.join(2.0)
+    t2.join(2.0)
+    assert len(created) == 1
+    assert len(results) == 2 and results[0] is results[1]

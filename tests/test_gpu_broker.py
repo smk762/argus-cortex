@@ -234,6 +234,47 @@ async def test_async_a_first_post_lost_twice_cancels_the_request_the_broker_queu
     assert broker.releases["L1"]["outcome"] == "cancelled"
 
 
+def _queues_then_times_out_then_503s(broker: FakeBroker) -> list[str]:
+    """First POST queues on the broker then times out; retry fails with 503; third POST (cancel lookup) succeeds."""
+    original = broker._handle
+    posts: list[str] = []
+    leases: dict[str, httpx.Response] = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/leases":
+            rid = json.loads(request.content)["request_id"]
+            posts.append(rid)
+            if rid not in leases:
+                leases[rid] = original(request)
+            if len(posts) == 1:
+                raise httpx.ReadTimeout("response lost", request=request)
+            if len(posts) == 2:
+                return httpx.Response(503, text="temporarily unavailable")
+            return leases[rid]
+        return original(request)
+
+    broker._handle = handle  # type: ignore[method-assign]
+    return posts
+
+
+def test_a_first_post_timeout_then_non_timeout_retry_still_cancels() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_times_out_then_503s(broker)
+    with _coordinator(broker).lease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
+async def test_async_a_first_post_timeout_then_non_timeout_retry_still_cancels() -> None:
+    broker = FakeBroker()
+    posts = _queues_then_times_out_then_503s(broker)
+    async with _coordinator(broker).alease(caller="x", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert len(posts) == 3 and len(set(posts)) == 1
+    assert broker.releases["L1"]["outcome"] == "cancelled"
+
+
 def test_a_broker_that_stays_silent_after_two_lost_posts_still_falls_back() -> None:
     """Every answer is lost, so the client never learns a lease id and has nothing to release. That is safe because
     iris keeps one lease per request_id and drops a queued request nobody polls within about 2 x wait_s, and reclaims
@@ -649,6 +690,23 @@ def test_heartbeat_reattaches_a_forgotten_lease() -> None:
         assert _wait_for(lambda: len(broker.beats) >= 2)
     assert broker.requests[1]["resume"] == "L1"
     assert handle.lease_id == "L1" and "L1" in broker.releases
+
+
+def test_reattach_uses_the_brokers_granted_ttl_for_the_next_heartbeat() -> None:
+    broker = FakeBroker(ttl_s=0.06, forget_on_beat=True)
+    with _coordinator(broker, ttl_s=60.0).lease(caller="x", min_vram_mb=1):
+        assert _wait_for(lambda: len(broker.requests) == 2)
+        assert _wait_for(lambda: len(broker.beats) >= 2, timeout=0.5)
+
+
+async def test_async_reattach_uses_the_brokers_granted_ttl_for_the_next_heartbeat() -> None:
+    broker = FakeBroker(ttl_s=0.06, forget_on_beat=True)
+    async with _coordinator(broker, ttl_s=60.0).alease(caller="x", min_vram_mb=1):
+        for _ in range(100):
+            if len(broker.beats) >= 2:
+                break
+            await asyncio.sleep(0.005)
+        assert len(broker.requests) == 2 and len(broker.beats) >= 2
 
 
 @dataclass
