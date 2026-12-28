@@ -4,8 +4,8 @@ How `argus_cortex.gpu`'s `lease` coordinator shares one GPU host between the sui
 who can open it, and what happens when a holder keeps it. The module docstring is the reference; the decisions are
 [ADR-0004](adr/0004-share-the-gpu-through-one-lease-contract.md) (one lease contract) and
 [ADR-0014](adr/0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md) (this page's directory and hold
-behaviour). The broker (argus-iris, `ARGUS_GPU_COORDINATOR=broker`) has its own grant lifetime; this page is about the
-host lease, which is also the broker client's fallback while iris can't be reached.
+behaviour). The broker (vramstoker, `ARGUS_GPU_COORDINATOR=broker`) has its own grant lifetime; this page is about the
+host lease, which is also the broker client's fallback while vramstoker can't be reached.
 
 ## The lock directory
 

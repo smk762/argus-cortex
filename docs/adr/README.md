@@ -28,5 +28,7 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0016](0016-refuse-a-dns-rebound-host-on-every-http-request.md) | Refuse a DNS-rebound Host on every HTTP request | proposed | 2026-12-19 |
 | [0017](0017-run-every-consumers-tests-on-a-cortex-change.md) | Run every consumer's tests on a cortex change | accepted | 2026-12-20 |
 | [0018](0018-ci-through-argus-ci-pinned-to-a-release-commit.md) | CI through argus-ci's reusable workflows, pinned to a release's commit | proposed | 2026-12-24 |
+| [0019](0019-a-standalone-product-prefixes-variables-with-its-own-name.md) | A standalone product prefixes its variables with its own name | proposed | 2026-12-25 |
+| [0020](0020-keep-a-services-own-credentials-out-of-the-suite-file.md) | Read a service's own credentials from its environment only, never the suite file | proposed | 2026-12-26 |
 
 `0000-template.md` is the template, not a decision.

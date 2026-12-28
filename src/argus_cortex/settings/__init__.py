@@ -4,7 +4,7 @@ Each service keeps its own configuration. What repeats across them (the GPU brok
 detector servers are, store credentials) goes in one **suite file** instead of a copy per repo::
 
     # ~/.config/argus/suite.env  (mode 600)
-    ARGUS_GPU_BROKER_URL=http://iris.lan:8120
+    ARGUS_GPU_BROKER_URL=http://vramstoker.lan:8120
     ARGUS_GPU_BROKER_TOKEN=...
     ARGUS_NUDENET_URL=http://retina.lan:8130
 
