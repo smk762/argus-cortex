@@ -1,5 +1,5 @@
 {
-  "name": "@smk762/argus-cortex",
+  "name": "@dragonhound/argus-cortex",
   "version": "0.0.0-dev",
   "description": "Shared TypeScript for the Argus suite's web UIs: one implementation of the code they each used to copy.",
   "license": "MIT",

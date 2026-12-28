@@ -102,7 +102,7 @@ jobs:
           skip-existing: true
 
   publish-npm:
-    # web/ as @smk762/argus-cortex, at the tag's version (ADR-0021). Beside the PyPI upload, never ahead of or gating it:
+    # web/ as @dragonhound/argus-cortex, at the tag's version (ADR-0021). Beside the PyPI upload, never ahead of or gating it:
     # either registry can fail without withholding the other, and a failure here still marks the run failed.
     # npm trusted publishing: no token, but the package's settings on npmjs.com must name this repo, release.yml and the
     # npm environment. It needs a package that exists, so the first version is published by hand (web/README.md).
@@ -131,7 +131,7 @@ jobs:
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "$version is not a plain release: not publishing to npm."
             publish=false
-          elif [ "$(npm view "@smk762/argus-cortex@$version" version 2>/dev/null || true)" = "$version" ]; then
+          elif [ "$(npm view "@dragonhound/argus-cortex@$version" version 2>/dev/null || true)" = "$version" ]; then
             echo "npm already has $version."
             publish=false
           fi
