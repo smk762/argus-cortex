@@ -1,19 +1,19 @@
-# @smk762/argus-cortex
+# @dragonhound/argus-cortex
 
 Shared TypeScript for the [Argus suite](https://github.com/smk762/argus-cortex)'s web UIs. ES modules with types, no
 dependencies, Node 22 or newer. Each module is its own import; there is no root export.
 
 ```bash
-npm install --save-dev @smk762/argus-cortex
+npm install --save-dev @dragonhound/argus-cortex
 ```
 
-## `@smk762/argus-cortex/opsec`
+## `@dragonhound/argus-cortex/opsec`
 
 Finds text that shouldn't be published: private and link-local addresses, home and host paths, emails, `user@host`
 targets, and terms on a private denylist.
 
 ```js
-import { denylistFromEnv, opsecFindings } from "@smk762/argus-cortex/opsec";
+import { denylistFromEnv, opsecFindings } from "@dragonhound/argus-cortex/opsec";
 
 for (const { rule, match, line } of opsecFindings(text, denylistFromEnv(process.env))) {
   console.error(`${file}:${line}: ${rule}: ${match}`);
@@ -51,13 +51,16 @@ npm ci && npm test   # from web/; builds, type-checks, and tests the compiled ou
 
 `version` stays `0.0.0-dev`: a release sets it from the tag.
 
+The scope is `@dragonhound`, the npm account that publishes it; the GitHub repository is `smk762/argus-cortex`. ADR-0021
+was accepted with the name `@smk762/argus-cortex`, which was never published.
+
 ### The first publish
 
 npm can only be told to trust a workflow for a package that exists, so publish the first version by hand, from the
 tag it belongs to:
 
 ```bash
-npm login
+npm login   # as dragonhound
 npm ci && npm version X.Y.Z --no-git-tag-version && npm publish
 ```
 

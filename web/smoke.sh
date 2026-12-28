@@ -14,7 +14,7 @@ cd "$dir/app"
 echo '{"private": true, "type": "module"}' > package.json
 npm install --silent --no-audit --no-fund --ignore-scripts ../*.tgz
 node --input-type=module -e '
-  import { opsecFindings } from "@smk762/argus-cortex/opsec";
+  import { opsecFindings } from "@dragonhound/argus-cortex/opsec";
   const rules = opsecFindings("see /home/alice/x", []).map((f) => f.rule).join();
   if (rules !== "home-path") throw new Error(`expected home-path, got ${rules}`);
 '
