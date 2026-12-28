@@ -33,7 +33,7 @@
     "prepack": "npm run build && node -e \"fs.copyFileSync('../LICENSE', 'LICENSE')\""
   },
   "devDependencies": {
-    "@types/node": "22",
+    "@types/node": "26",
     "typescript": "7.1.2"
   }
 }
