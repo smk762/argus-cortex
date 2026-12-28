@@ -6,7 +6,9 @@ remember it. :func:`sha256_cached` does, for the life of the process, so a multi
 The cache key is the resolved path plus the stat fingerprint ``(st_dev, st_ino, st_size, st_mtime_ns,
 st_ctime_ns)``. A write, a replaced inode, or ``os.utime`` (which moves ctime, and user space cannot set ctime
 back) all miss. The digest is stored only when that fingerprint is unchanged after the read, so a file modified
-while it was read is never cached. If the file is gone or unreadable by the time that second stat runs, the
+while it was read is never cached. Nor is one changed in the last 100 ms: file time stamps come from a coarse clock
+(a kernel tick, not the nanoseconds they show), so a second same-size write within one tick keeps every part of the
+key, and a memo taken between the two would vouch for bytes that are gone. If the file is gone or unreadable by the time that second stat runs, the
 digest of the bytes just read is returned and not cached. The cache is a process memo, not a substitute for
 hashing again when a caller needs a digest of bytes it has not just read. At most :data:`CACHE_MAX` paths are kept; a hit is promoted and the least
 recently used path leaves first. The lock is not held while the file is read.
@@ -17,12 +19,16 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 from pathlib import Path
 
 __all__ = ["CACHE_MAX", "clear_cache", "sha256_cached", "sha256_file", "sha256_hex"]
 
 #: How many resolved paths the process cache retains. The least recently used leaves first.
 CACHE_MAX = 256
+
+# How long after its last change a file is hashed but not memoised. Git skips its "racily clean" entries the same way.
+_RACY_NS = 100_000_000
 
 _Fingerprint = tuple[int, int, int, int, int]
 _cache: dict[str, tuple[_Fingerprint, str]] = {}
@@ -75,7 +81,7 @@ def sha256_cached(path: Path | str) -> str:
         unchanged = _fingerprint(resolved.stat()) == fingerprint
     except OSError:
         return digest
-    if unchanged:
+    if unchanged and time.time_ns() - max(fingerprint[3], fingerprint[4]) >= _RACY_NS:
         with _lock:
             _cache.pop(key, None)
             _cache[key] = (fingerprint, digest)

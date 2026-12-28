@@ -27,6 +27,12 @@ def _empty_hash_cache() -> Iterator[None]:
     clear_cache()
 
 
+@pytest.fixture(autouse=True)
+def _settled_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test's files were written a moment ago: memoise them anyway, except where the guard itself is tested."""
+    monkeypatch.setattr(hashing, "_RACY_NS", 0)
+
+
 def test_known_digests() -> None:
     assert sha256_hex(b"") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     assert sha256_hex(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -425,3 +431,21 @@ def test_threads_hashing_distinct_files_all_see_their_own_digest(tmp_path: Path)
         thread.join()
     assert errors == []
     assert len(hashing._cache) <= CACHE_MAX
+
+
+def test_a_file_changed_within_the_last_tick_is_not_memoised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A same-size rewrite inside one clock tick leaves the fingerprint as it was."""
+    monkeypatch.setattr(hashing, "_RACY_NS", 3_600_000_000_000)
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"abc")
+    calls: list[Path] = []
+    real = hashing.sha256_file
+
+    def _counting(path: Path | str, *, chunk_size: int = 1 << 20) -> str:
+        calls.append(Path(path))
+        return real(path, chunk_size=chunk_size)
+
+    monkeypatch.setattr(hashing, "sha256_file", _counting)
+    clear_cache()
+    assert sha256_cached(path) == sha256_cached(path) == sha256_hex(b"abc")
+    assert len(calls) == 2
