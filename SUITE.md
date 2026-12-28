@@ -64,7 +64,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Detect watermarks, get a second nudity opinion (EraX), score whether an image looks generated, or read its C2PA manifest | **retina** `argus-retina-watermark` or `-erax` `POST /infer`, `-synthetic` `POST /synthetic`, `-c2pa` `POST /c2pa` | Import the detector, or treat a score as a verdict or a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Send `realtime` for bulk work. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, `parse_priority`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
 | Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int`, `env_flag`) | Copy the value into each repo's `.env`. |

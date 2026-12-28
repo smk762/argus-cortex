@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`@dragonhound/argus-cortex/sse`**, which reads server-sent events from a `fetch` response. It replaces the copies in
   cull, safelight and studio, and has the fixes each of them lacked: a last event with no blank line after it isn't lost,
   a handler that throws closes the connection, and an `error` event that isn't JSON is still reported (argus-ci#245).
+- `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
+  leases at. argus-puppet and argus-darkroom each had a copy.
+- `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
+  same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
+  bytes. The default is unchanged.
 
 ## [0.26.0] - 2026-12-28
 
