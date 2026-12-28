@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SerialWorker` starts a new thread when a job kills the old one, instead of leaving the queued jobs waiting for ever.
+- `extract_tar` no longer fails with `ExtractError` when it drops a directory symlink that points outside the archive.
+
 ## [0.25.0] - 2026-12-28
 
 ### Changed
