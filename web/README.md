@@ -7,6 +7,8 @@ dependencies, Node 22 or newer. Each module is its own import; there is no root 
 npm install --save-dev @dragonhound/argus-cortex
 ```
 
+Leave out `--save-dev` when the app itself imports it (`sse`), not only its scripts and tests.
+
 ## `@dragonhound/argus-cortex/opsec`
 
 Finds text that shouldn't be published: private and link-local addresses, home and host paths, emails, `user@host`
@@ -41,6 +43,38 @@ for (const { rule, match, line } of opsecFindings(text, denylistFromEnv(process.
 | `user@host` allowed (all but safelight) | Refused; pass `userAtHost: false` to allow it |
 | `/root/x` and `fe90::` to `febf::` allowed (studio, handbook) | Refused |
 | `/mnt/x` inside `/data/mnt/x` or a URL refused (cull, proof, quarry, safelight) | Allowed |
+
+## `@dragonhound/argus-cortex/sse`
+
+Reads server-sent events from a `fetch` response. `EventSource` only sends GET, and curator and darkroom stream from POST.
+
+```ts
+import { readSse } from "@dragonhound/argus-cortex/sse";
+
+if (!response.body) throw new Error("The response had no body.");
+await readSse(response.body, ({ event, data }) => {
+  if (event === "progress") onProgress(data as Progress);
+  else if (event === "error") throw new Error((data as { detail?: string }).detail || "The scan failed.");
+});
+```
+
+- **Data is JSON.** A frame that isn't (a keep-alive, a proxy's note) is skipped, except an `error`: its text arrives as
+  `{ detail: text }`.
+- **A last frame with no blank line after it is delivered.** Check that you got the event that ends your stream: one that
+  was cut off just stops.
+- **Throw from the handler to stop early.** The connection is closed.
+- **NDJSON isn't SSE.** Lens's caption streams need their own line reader.
+
+### Moving from a repo's own `sse.ts`
+
+| Was | Now |
+|---|---|
+| `readSse(response, (event, data) => …)` (cull, safelight) | `readSse(response.body, ({ event, data }) => …)`; check for a missing body first |
+| `readSseFrames(body, onFrame)` (studio) | `readSse(body, onFrame)` |
+| `parseSseFrames(buffer)` | Not exported: test through `readSse(new Response(text).body!, …)` |
+| A last frame with no blank line dropped (cull, safelight) | Delivered |
+| Connection left open when the handler throws (cull, safelight) | Closed |
+| A non-JSON `error` skipped (safelight, studio) | Delivered as `{ detail: text }` |
 
 ## Develop
 

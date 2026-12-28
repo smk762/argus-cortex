@@ -111,6 +111,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Host a demo or static site | **argus-ci** `actions/pages-deploy`, pinned to a release's commit SHA (ADR-0018) | Deploy production from every `dev` commit. |
 | Verify a pinned CI action | **argus-ci** git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone. |
 | Check published docs for private hosts, paths and names in a web UI's build | npm `@dragonhound/argus-cortex/opsec` (cortex `web/`) | Copy `opsec.mjs`. |
+| Read a server-sent event stream in a web UI | npm `@dragonhound/argus-cortex/sse` (cortex `web/`) | Copy `sse.ts`. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
 ## Shared rules
