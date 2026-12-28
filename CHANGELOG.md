@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
+  leases at. argus-puppet and argus-darkroom each had a copy.
+
+- `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
+  same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
+  bytes. The default is unchanged.
+
 ### Fixed
 
 - `limits.read_response` holds its deadline when the sender stalls. A read that was already waiting could run on to the
