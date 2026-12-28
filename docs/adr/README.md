@@ -25,7 +25,7 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0013](0013-etc-argus-holds-only-what-every-argus-container-may-read.md) | `/etc/argus` holds only what every argus container may read | proposed | 2026-12-09 |
 | [0014](0014-gpu-lock-in-a-group-directory-observed-with-a-soft-cap.md) | Keep the host GPU lock in a `root:argus 3770` directory, and observe holders with a soft cap | proposed | 2026-12-09 |
 | [0015](0015-a-signed-user-token-beside-the-consumer-token-verified-in-cortex.md) | A signed user token beside the consumer token, verified by `argus_cortex.auth` | proposed | 2026-12-11 |
-| [0016](0016-refuse-a-dns-rebound-host-on-every-http-request.md) | Refuse a DNS-rebound Host on every HTTP request | proposed | 2026-12-19 |
+| [0016](0016-refuse-a-dns-rebound-host-on-every-http-request.md) | Refuse a DNS-rebound Host on every HTTP request | accepted | 2026-12-19 |
 | [0017](0017-run-every-consumers-tests-on-a-cortex-change.md) | Run every consumer's tests on a cortex change | accepted | 2026-12-20 |
 | [0018](0018-ci-through-argus-ci-pinned-to-a-release-commit.md) | CI through argus-ci's reusable workflows, pinned to a release's commit | proposed | 2026-12-24 |
 | [0019](0019-a-standalone-product-prefixes-variables-with-its-own-name.md) | A standalone product prefixes its variables with its own name | proposed | 2026-12-25 |
