@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HostGuard` checks websockets too, and closes one from an untrusted `Host` with code 1008. It let every websocket through.
 - A `Host` with userinfo, a path, whitespace or a bad port is refused. `evil.example@localhost` was read as `localhost`.
 
+### Fixed
+
+- `SerialWorker` starts a new thread when a job kills the old one, instead of leaving the queued jobs waiting for ever.
+- `extract_tar` no longer fails with `ExtractError` when it drops a directory symlink that points outside the archive.
+
 ## [0.25.0] - 2026-12-28
 
 ### Changed
