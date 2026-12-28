@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`@smk762/argus-cortex`, an npm package** in `web/`, for the TypeScript the web UIs share. Each release publishes it
+  beside the PyPI package, at the same version (ADR-0021, argus-ci#245).
+- **`@smk762/argus-cortex/opsec`**, the gate that refuses private addresses, home and host paths, emails, `user@host`
+  targets and denylisted terms in published docs. It replaces the copies in six web UIs and catches what each of them
+  missed. `web/README.md` lists what changes for a repo that moves to it.
+
 ## [0.25.0] - 2026-12-28
 
 ### Changed
