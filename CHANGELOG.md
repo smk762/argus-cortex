@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
+### Added
+
+- **`@dragonhound/argus-cortex`, an npm package** in `web/`, for the TypeScript the web UIs share. Each release publishes
+  it beside the PyPI package, at the same version (ADR-0021, argus-ci#245).
+- **`@dragonhound/argus-cortex/opsec`**, the gate that refuses private addresses, home and host paths, emails,
+  `user@host` targets and denylisted terms in published docs. It replaces the copies in six web UIs and catches what each
+  of them missed. `web/README.md` lists what changes for a repo that moves to it.
+
 ## [0.25.0] - 2026-12-28
 
 ### Changed
@@ -1323,7 +1333,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0

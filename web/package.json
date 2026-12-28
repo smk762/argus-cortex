@@ -1,0 +1,39 @@
+{
+  "name": "@dragonhound/argus-cortex",
+  "version": "0.0.0-dev",
+  "description": "Shared TypeScript for the Argus suite's web UIs: one implementation of the code they each used to copy.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smk762/argus-cortex.git",
+    "directory": "web"
+  },
+  "homepage": "https://github.com/smk762/argus-cortex/tree/dev/web#readme",
+  "exports": {
+    "./opsec": {
+      "types": "./dist/opsec.d.ts",
+      "default": "./dist/opsec.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "npm run build && npm run typecheck && node --test \"test/*.test.ts\"",
+    "prepack": "npm run build && node -e \"fs.copyFileSync('../LICENSE', 'LICENSE')\""
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "typescript": "7.1.2"
+  }
+}
