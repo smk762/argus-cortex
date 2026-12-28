@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
+### Changed
+
+- **`suite_links` lists the GPU broker as `vramstoker`**, its name since its 0.8.0, with its new docs, PyPI, demo and
+  GitHub addresses. **Migration:** `link_for("argus-iris")` and the `argus-iris` key in `suite-links.json` are gone;
+  use `vramstoker`.
+- **`limits.read_response` gives up after 120 seconds** unless told otherwise, as `net.fetch` does; it had no time limit.
+  **Migration:** pass `deadline=` for a longer read, or `deadline=None` for no limit.
+
 ## [0.24.0] - 2026-12-26
 
 **Upgrading, in short:** the new helpers are opt-in. The private `moderation._http` is gone, and four calls now refuse
@@ -1313,7 +1323,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/smk762/argus-cortex/compare/v0.21.0...v0.22.0

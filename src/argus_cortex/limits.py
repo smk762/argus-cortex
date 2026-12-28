@@ -131,10 +131,11 @@ async def read_upload(upload: Any, max_bytes: int, *, what: str = "upload", chun
 
 
 def read_response(
-    resp: Any, max_bytes: int, *, deadline: float | None = None, what: str = "response body", chunk: int = 64 * 1024
+    resp: Any, max_bytes: int, *, deadline: float | None = 120.0, what: str = "response body", chunk: int = 64 * 1024
 ) -> bytes:
     """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
-    :class:`TooLarge`. With *deadline*, ``TimeoutError`` once that many seconds pass with the body unfinished; a
+    :class:`TooLarge`. *deadline* defaults to ``120.0`` seconds (matching :func:`argus_cortex.net.fetch`); pass
+    ``None`` to disable it. Raises ``TimeoutError`` once that many seconds pass with the body unfinished; a
     read already waiting can still take up to the socket's own timeout. A connection dropped before the declared
     length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
 

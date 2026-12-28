@@ -51,9 +51,9 @@ def test_every_link_is_https_and_every_package_has_its_repo():
 def test_json_carries_the_choice():
     doc = json.loads(suite_links_json())
     assert doc["precedence"] == list(PRECEDENCE)
-    assert doc["packages"]["argus-iris"]["best"] == {
+    assert doc["packages"]["vramstoker"]["best"] == {
         "kind": "docs",
-        "url": "https://docs.dragonhound.dev/packages/iris/",
+        "url": "https://docs.dragonhound.dev/packages/vramstoker/",
     }
     assert set(doc["packages"]) == set(PACKAGES)
 
