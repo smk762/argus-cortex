@@ -30,5 +30,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0018](0018-ci-through-argus-ci-pinned-to-a-release-commit.md) | CI through argus-ci's reusable workflows, pinned to a release's commit | accepted | 2026-12-24 |
 | [0019](0019-a-standalone-product-prefixes-variables-with-its-own-name.md) | A standalone product prefixes its variables with its own name | accepted | 2026-12-25 |
 | [0020](0020-keep-a-services-own-credentials-out-of-the-suite-file.md) | Read a service's own credentials from its environment only, never the suite file | accepted | 2026-12-26 |
+| [0021](0021-share-typescript-through-an-npm-package-in-cortex.md) | Share TypeScript through an npm package in argus-cortex | accepted | 2026-12-28 |
 
 `0000-template.md` is the template, not a decision.

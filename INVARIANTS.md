@@ -73,3 +73,6 @@ change, not the test. Add a row with every new check. CLAUDE.md keeps what no ch
 | `parse_iso` raising on a bad value, or returning a naive or non-UTC datetime | `test_timestamps::test_parse_iso_never_raises_and_answers_aware_utc_or_none` |
 | One bad line of a JSON Lines log costing another row, or a log that can't be read passing for an empty one | `test_jsonl::test_whole_rows_survive_whatever_lies_between_them`, `::test_only_a_missing_file_reads_as_no_rows` |
 | A `SerialWorker` job stranded by a thread that is retiring, visible on record before its id is live, or live after its work ended | `test_worker::test_no_job_is_stranded_by_a_worker_that_is_retiring`, `::test_a_job_is_live_before_its_record_is_saved_and_until_its_work_ends` |
+| `web/`'s opsec gate passing a row of its case table that it must refuse, printing a denylisted term, or running without the denylist in GitHub Actions | `web/test/opsec.test.ts` (`ci.yml` job `web`) |
+| A runtime dependency in the npm package, or `web/` shipping in the Python sdist | `test_web_package::test_the_npm_package_has_no_runtime_dependency`, `::test_web_stays_out_of_the_sdist` |
+| The npm upload gating the PyPI one, the GitHub Release or the stage rebuilds | `test_web_package::test_nothing_waits_for_npm` |
