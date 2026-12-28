@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`@dragonhound/argus-cortex/sse`**, which reads server-sent events from a `fetch` response. It replaces the copies in
   cull, safelight and studio, and has the fixes each of them lacked: a last event with no blank line after it isn't lost,
   a handler that throws closes the connection, and an `error` event that isn't JSON is still reported (argus-ci#245).
+- `moderation.age` (`AgeClient`, `AgeReading`, `AgeFace`, `AgePerson`, `AgeStatus`, `AgeUnavailable`,
+  `parse_age_payload`, `min_age_from_payload`, `parse_age_years`, `ADULT_AGE`): fail-closed client for
+  argus-curator's `POST /faces?body=true` MiVOLO age check, replacing the overlapping copies in argus-puppet and
+  argus-darkroom (smk762/argus-puppet#59).
 - `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
   leases at. argus-puppet and argus-darkroom each had a copy.
 - `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
