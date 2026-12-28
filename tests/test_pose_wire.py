@@ -315,6 +315,7 @@ def test_output_unusable_reasons_must_agree_even_when_the_dict_is_empty() -> Non
                 matched_count=0,
                 close_eligible=0,
                 close_share=0.0,
+                close_excess=0.0,
                 output_nn_distance=None,
                 output_unusable_reasons={},
             )
@@ -326,6 +327,7 @@ def test_output_unusable_reasons_must_agree_even_when_the_dict_is_empty() -> Non
             matched_count=0,
             close_eligible=0,
             close_share=0.0,
+            close_excess=0.0,
             output_nn_distance=None,
             output_unusable_reasons={"no_person": 1},
         )
@@ -333,10 +335,26 @@ def test_output_unusable_reasons_must_agree_even_when_the_dict_is_empty() -> Non
     assert ok.output_unusable_reasons == {"no_person": 1}
 
 
+def test_close_excess_agrees_with_close_share_and_baseline() -> None:
+    pos = PoseSetComparison.model_validate(_comparison(close_share=0.7, baseline_close_share=0.25, close_excess=0.45))
+    assert pos.close_excess == 0.45
+    clamped = PoseSetComparison.model_validate(_comparison(close_share=0.2, baseline_close_share=0.5, close_excess=0.0))
+    assert clamped.close_excess == 0.0
+    for bad in (
+        {"close_share": 0.7, "baseline_close_share": 0.25, "close_excess": 0.9},
+        {"close_share": 0.2, "baseline_close_share": 0.5, "close_excess": 0.3},
+        {"close_share": 0.5, "baseline_close_share": 0.5, "close_excess": 0.1},
+    ):
+        with pytest.raises(ValidationError, match="close_excess"):
+            PoseSetComparison.model_validate(_comparison(**bad))
+
+
 def test_nearest_distance_quantiles_are_null_exactly_when_nothing_was_eligible() -> None:
     assert PoseSetComparison.model_validate(_comparison()).output_nn_distance is not None
     far = {"image": "o.png", "nearest": "r.png", "distance": 0.5, "shared_joints": 6, "close": False}
-    none_eligible = _comparison(matches=[far], close_eligible=0, close_share=0.0, output_nn_distance=None)
+    none_eligible = _comparison(
+        matches=[far], close_eligible=0, close_share=0.0, close_excess=0.0, output_nn_distance=None
+    )
     assert PoseSetComparison.model_validate(none_eligible).output_nn_distance is None
     no_baseline = _comparison(
         baseline_eligible=0, baseline_close_share=None, close_excess=None, reference_nn_distance=None

@@ -62,7 +62,11 @@ service's own environment or compose secret, not in the suite file.
 warning naming every other entry, by name only and never its content (`_warn_about_neighbours`). Every entry counts,
 hidden ones, directories and temporary files included: an editor's swap file, a backup or an interrupted atomic
 write's temporary file is a full copy of the secrets, and a transient one present at that moment is rare and costs one
-log line. The listing never raises and never blocks the read: a directory that cannot be listed is a debug line. A
+log line. The listing never raises and never blocks the read: a directory that cannot be listed is logged at debug
+level in runtime `suite_settings()`, because a host or container may deliberately make `/etc/argus` traverse-only
+(`0711`/`0751`) so containers can open `suite.env` by name without enumerating the directory, and warning on every
+startup would create false alarms on that hardened setup. Interactive checks (`python -m argus_cortex.settings` and
+`--as`) report an unlistable directory on stderr so operators see when the drift check did not run. A
 suite file anywhere else (a host user's `~/.config/argus`, a path `ARGUS_ENV_FILE` names outside `/etc/argus`) is
 not scanned, because no container mounts that directory under this layout.
 

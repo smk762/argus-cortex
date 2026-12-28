@@ -67,6 +67,7 @@ forbidden_modules =
     argus_forge
     argus_herald
     argus_iris
+    vramstoker
     argus_lens
     argus_mask
     argus_mint

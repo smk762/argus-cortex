@@ -688,3 +688,67 @@ def test_show_names_other_entries_in_the_mounted_directory(
     out, err = capsys.readouterr()
     assert "admin.env" in err and "ARGUS_T_MOUNTED" in out
     assert SECRET not in out + err and "other-value-never-printed" not in out + err
+
+
+@posix_only
+def test_show_warns_on_stderr_when_mounted_directory_cannot_be_listed(
+    mounted: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from argus_cortex.settings import __main__ as cli
+
+    monkeypatch.setattr(cli, "SYSTEM_SUITE_FILE", str(mounted))
+
+    def denied(path: object) -> object:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(settings.os, "scandir", denied)
+    assert main([]) == 0
+    err = capsys.readouterr().err
+    assert "could not list" in err and str(mounted.parent) in err and "PermissionError" in err
+
+
+@posix_only
+def test_suite_settings_cache_key_matches_the_file_actually_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "suite.env"
+    file_b = tmp_path / "suite.env.new"
+    target.write_text("ARGUS_T_RACE=from_a\n", encoding="utf-8")
+    file_b.write_text("ARGUS_T_RACE=from_b\n", encoding="utf-8")
+    target.chmod(0o600)
+    file_b.chmod(0o600)
+    monkeypatch.setenv(settings.ENV_FILE_VAR, str(target))
+
+    real_stat = os.stat
+    orig_stat = real_stat(target)
+    saved_a = tmp_path / "suite.env.a"
+    saved_a.write_text("ARGUS_T_RACE=from_a\n", encoding="utf-8")
+    saved_a.chmod(0o600)
+    calls = 0
+
+    def racing_stat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+        nonlocal calls
+        if Path(str(path)) == target:
+            calls += 1
+            if calls == 1:
+                os.replace(file_b, target)
+                return orig_stat
+            if calls == 2:
+                os.replace(saved_a, target)
+                return orig_stat
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(settings.os, "stat", racing_stat)
+    assert settings.suite_settings()["ARGUS_T_RACE"] == "from_b"
+    assert settings._cache is not None
+    orig_key = (
+        str(target),
+        orig_stat.st_ino,
+        orig_stat.st_mtime_ns,
+        orig_stat.st_ctime_ns,
+        orig_stat.st_size,
+        orig_stat.st_mode,
+        orig_stat.st_uid,
+    )
+    assert settings._cache[0] != orig_key
+    assert settings.suite_settings()["ARGUS_T_RACE"] == "from_a"

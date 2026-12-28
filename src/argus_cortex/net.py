@@ -83,6 +83,9 @@ _PORTS = {"http": 80, "https": 443}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 _SELF_HOSTED_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
+# A client may decode "evil%2ecom", and IDNA maps the full stop in "evil\u3002com" to a dot, so a host with any other
+# character can reach a different name from the one written.
+_PLAIN_NAME = re.compile(r"[a-z0-9._-]+")
 # Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
 # A DNS name cannot match: every label is digits or ``0x`` hex.
 _NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
@@ -282,8 +285,10 @@ def is_self_hosted_host(host: str) -> bool:
     Python's ``not ip.is_global``.
 
     Names accepted without resolution: ``localhost``, bare single-label names (such as a compose service), and
-    names ending in ``.local``, ``.lan``, ``.internal``, or ``.home.arpa``. Empty strings, malformed hosts,
-    public addresses, and other DNS names return ``False``.
+    names ending in ``.local``, ``.lan``, ``.internal``, or ``.home.arpa``. A name must be plain ASCII letters,
+    digits, ``.``, ``_`` and ``-``: a percent-encoded or Unicode one can reach another host than it reads as, so
+    write an internationalised local name in its ``xn--`` form. A number too large for an address, empty strings, malformed hosts, public addresses,
+    and other DNS names return ``False``.
     """
     host = host.strip().lower().rstrip(".")
     if host.startswith("[") and host.endswith("]"):
@@ -292,7 +297,8 @@ def is_self_hosted_host(host: str) -> bool:
         return False
     address = _parse_literal_ip(host)
     if address is None:
-        if any(c in host for c in "[]:/\\ \t"):
+        # A number that is no address (4303874312 is 8.8.8.8 + 2**32) is no name either: a client may wrap it.
+        if _PLAIN_NAME.fullmatch(host) is None or _NUMERIC_HOST.fullmatch(host) is not None:
             return False
         return host == "localhost" or "." not in host or host.endswith(_SELF_HOSTED_SUFFIXES)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:

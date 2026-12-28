@@ -472,6 +472,22 @@ def test_a_dripping_response_hits_the_deadline(monkeypatch) -> None:
     assert drip.taken == 5
 
 
+def test_a_dripping_response_hits_the_default_deadline(monkeypatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("argus_cortex.limits.time.monotonic", lambda: now[0])
+    drip = Answer(b"x" * 1000, step=1)
+    read1 = drip.read1
+
+    def slow(n: int = -1) -> bytes:
+        now[0] += 10.0
+        return read1(n)
+
+    drip.read1 = slow  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError, match="120s"):
+        read_response(drip, 1000)
+    assert drip.taken == 12
+
+
 def test_a_response_cut_short_of_its_declared_length_is_not_returned_as_whole() -> None:
     from http.client import HTTPResponse, IncompleteRead
 
