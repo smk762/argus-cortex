@@ -114,16 +114,16 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 
 ## Shared rules
 
-Lint rules are argus-ci's `suite-rules.yml`. **UNENFORCED** ones are open in argus-ci#19.
+Lint rules are argus-ci's `suite-rules.yml`. **UNENFORCED** ones are open in argus-ci#237.
 
 | Rule | Enforced by |
 |---|---|
-| Shared code lives in cortex: import it, don't copy it. | suite rules `cortex-copy`, `cortex-fs-copy` |
+| Shared code lives in cortex: import it, don't copy it. | suite rules `cortex-*` |
 | Provenance first: what the suite serves or trains on carries source and licence; unlicensed input is refused. | Per repo (quarry, curator, mask); **UNENFORCED** |
-| Optional heavy dependencies are lazy imports behind extras. | Cortex tests only; **UNENFORCED** suite-wide |
+| Optional heavy dependencies are lazy imports behind extras. | `python-ci.yml` `base-import`, opt-in |
 | A missing optional-service config fails open to a no-op, never a crash. Guards, consent checks, admin auth and GPU leases fail closed. | Cortex tests only; **UNENFORCED** suite-wide |
-| A path built from a request or from data joins its root through `argus_cortex.fs` (`safe_join`, `is_within`). | suite rules `request-path-to-fs`, `data-path-join` |
-| Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files. | suite rule `sibling-checkout-read` |
+| A path built from a request or from data joins its root through `argus_cortex.fs` (`safe_join`, `is_within`). | suite rules `request-path-to-fs`, `*-path-join` |
+| Talk across repos over HTTP or a versioned wire schema, never by reading another repo's files (opt-in dev build overrides excepted). | suite rule `sibling-checkout-read` |
 | Never import NudeNet (AGPL-3.0); call a server over HTTP. | suite rule `agpl-import` |
 
 ## ADRs
