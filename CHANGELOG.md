@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
   bytes. The default is unchanged.
 
+### Fixed
+
+- `limits.read_response` holds its deadline when the sender stalls. A read that was already waiting could run on to the
+  socket's own timeout; it is now cut to the time left. A shorter socket timeout still applies.
+
 ## [0.26.0] - 2026-12-28
 
 ### Added

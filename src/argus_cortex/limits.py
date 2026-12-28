@@ -40,6 +40,7 @@ import contextlib
 import io
 import math
 import os
+import socket
 import stat
 import tarfile
 import time
@@ -130,14 +131,22 @@ async def read_upload(upload: Any, max_bytes: int, *, what: str = "upload", chun
             raise TooLarge(what, max_bytes)
 
 
+def _socket_of(resp: Any) -> socket.socket | None:
+    """The socket under *resp*, an ``http.client.HTTPResponse``: ``None`` once its body has ended, or for any other
+    object. The standard library has no public way to it."""
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    return sock if isinstance(sock, socket.socket) else None
+
+
 def read_response(
     resp: Any, max_bytes: int, *, deadline: float | None = 120.0, what: str = "response body", chunk: int = 64 * 1024
 ) -> bytes:
     """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
     :class:`TooLarge`. *deadline* defaults to ``120.0`` seconds (matching :func:`argus_cortex.net.fetch`); pass
-    ``None`` to disable it. Raises ``TimeoutError`` once that many seconds pass with the body unfinished; a
-    read already waiting can still take up to the socket's own timeout. A connection dropped before the declared
-    length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
+    ``None`` to disable it. Raises ``TimeoutError`` once that many seconds pass with the body unfinished: for
+    ``urlopen``'s answer each wait for data is cut to the time left (the socket's own timeout still applies when it is
+    shorter, and is put back at the end). Any other object's ``read1`` can hold the call for as long as it blocks. A
+    connection dropped before the declared length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
 
     A declared ``Content-Length`` over the cap is refused before reading; a malformed one is :class:`BadInput`."""
     headers = getattr(resp, "headers", None)
@@ -145,21 +154,38 @@ def read_response(
     if declared is not None and declared > max_bytes:
         raise TooLarge(what, max_bytes)
     ends = None if deadline is None else time.monotonic() + deadline
+    late = f"{what} took longer than {deadline:g}s to arrive" if deadline is not None else ""
+    sock = None if ends is None else _socket_of(resp)
+    own = None if sock is None else sock.gettimeout()
     body = bytearray()
-    while True:
-        if ends is not None and time.monotonic() >= ends:
-            raise TimeoutError(f"{what} took longer than {deadline:g}s to arrive")
-        # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
-        part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
-        if not part:
-            # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
-            owed = getattr(resp, "length", None)
-            if isinstance(owed, int) and owed > 0:
-                raise IncompleteRead(bytes(body), owed)
-            return bytes(body)
-        body += part
-        if len(body) > max_bytes:
-            raise TooLarge(what, max_bytes)
+    try:
+        while True:
+            if ends is not None:
+                left = ends - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(late)
+                if sock is not None and _socket_of(resp) is sock:  # not once the body has ended: it may be closed
+                    sock.settimeout(left if own is None else min(own, left))
+            # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
+            try:
+                part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
+            except TimeoutError as exc:
+                if ends is not None and time.monotonic() >= ends:
+                    raise TimeoutError(late) from exc
+                raise
+            if not part:
+                # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
+                owed = getattr(resp, "length", None)
+                if isinstance(owed, int) and owed > 0:
+                    raise IncompleteRead(bytes(body), owed)
+                return bytes(body)
+            body += part
+            if len(body) > max_bytes:
+                raise TooLarge(what, max_bytes)
+    finally:
+        if sock is not None:
+            with contextlib.suppress(OSError):  # closed with the answer
+                sock.settimeout(own)
 
 
 # What reading a corrupt or unsupported member raises.

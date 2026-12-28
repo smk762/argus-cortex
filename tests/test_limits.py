@@ -528,6 +528,83 @@ def test_a_real_urlopen_answer_is_read() -> None:
         server.shutdown()
 
 
+@pytest.fixture
+def stalling():
+    """A server that sends 3 bytes of a 10-byte body, then nothing until the test ends. Yields its port."""
+    import socket
+    from threading import Event, Thread
+
+    done = Event()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+
+        def serve() -> None:
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+                done.wait(10)
+
+        thread = Thread(target=serve, daemon=True)
+        thread.start()
+        yield listener.getsockname()[1]
+        done.set()
+        thread.join(5)
+
+
+def test_a_sender_that_stalls_is_cut_off_at_the_deadline_not_the_sockets_timeout(stalling) -> None:
+    import time
+    from urllib.request import urlopen
+
+    with urlopen(f"http://127.0.0.1:{stalling}/", timeout=8) as resp:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError, match="took longer than 0.3s"):
+            read_response(resp, 100, deadline=0.3)
+        assert time.monotonic() - started < 4
+
+
+def test_a_shorter_socket_timeout_still_applies_and_is_put_back(stalling) -> None:
+    from http.client import HTTPConnection
+
+    conn = HTTPConnection("127.0.0.1", stalling, timeout=0.3)
+    try:
+        conn.request("GET", "/")
+        resp = conn.getresponse()
+        with pytest.raises(TimeoutError) as caught:
+            read_response(resp, 100, deadline=60)
+        assert "took longer" not in str(caught.value)  # the socket's timeout, not the deadline
+        assert conn.sock.gettimeout() == 0.3
+    finally:
+        conn.close()
+
+
+def test_a_kept_alive_connection_gets_its_timeout_back() -> None:
+    from http.client import HTTPConnection
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", "5000")
+            self.end_headers()
+            self.wfile.write(b"y" * 5000)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=9)
+        for _ in range(2):  # the second request goes over the same socket
+            conn.request("GET", "/")
+            assert read_response(conn.getresponse(), 5000, deadline=2) == b"y" * 5000
+            assert conn.sock.gettimeout() == 9
+        conn.close()
+        server.shutdown()
+
+
 # ── read_file_capped & read_member ───────────────────────────────────────────
 
 
