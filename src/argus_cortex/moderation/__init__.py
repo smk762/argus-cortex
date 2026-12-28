@@ -9,6 +9,18 @@ the caller's: each stage reads its own environment and passes a URL in.
 
 from __future__ import annotations
 
+from argus_cortex.moderation.age import (
+    ADULT_AGE,
+    AgeClient,
+    AgeFace,
+    AgePerson,
+    AgeReading,
+    AgeStatus,
+    AgeUnavailable,
+    min_age_from_payload,
+    parse_age_payload,
+    parse_age_years,
+)
 from argus_cortex.moderation.nudenet import (
     CONTENT_RATINGS,
     DEFAULT_EXPOSED_LABELS,
@@ -45,12 +57,19 @@ from argus_cortex.moderation.singguard import (
 from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError
 
 __all__ = [
+    "ADULT_AGE",
     "CONTENT_RATINGS",
     "DEFAULT_EXPOSED_LABELS",
     "INPUT_ROLES",
     "NUDENET_LABELS",
     "SUGGESTIVE_LABELS",
     "THINKING_MODES",
+    "AgeClient",
+    "AgeFace",
+    "AgePerson",
+    "AgeReading",
+    "AgeStatus",
+    "AgeUnavailable",
     "CheckFailed",
     "ContentRating",
     "GuardCheckFailed",
@@ -69,7 +88,10 @@ __all__ = [
     "OcrResult",
     "SingGuardClient",
     "exposed_score",
+    "min_age_from_payload",
     "normalize_text",
+    "parse_age_payload",
+    "parse_age_years",
     "policy_name",
     "rate_content",
     "rule_letter",

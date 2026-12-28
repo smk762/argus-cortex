@@ -59,6 +59,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 |---|---|---|
 | Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly. |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | Define nudity or policy yourself. |
+| Estimate ages from faces and bodies (fail-closed) | **curator** `POST /faces?body=true` via `argus_cortex.moderation` `AgeClient` | Re-implement the `/faces` parser or HTTP call. |
 | Call a detector server of your own | `argus_cortex.moderation.transport` | Your own HTTP client. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, get a second nudity opinion (EraX), score whether an image looks generated, or read its C2PA manifest | **retina** `argus-retina-watermark` or `-erax` `POST /infer`, `-synthetic` `POST /synthetic`, `-c2pa` `POST /c2pa` | Import the detector, or treat a score as a verdict or a missing manifest as proof it's real. |
