@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-11
 deciders: [smk762]
 supersedes: []
@@ -38,7 +38,7 @@ The two delivery options are argus-cortex#327's. Their details, and option 3, ar
 1. **The UI forwards a signed user token beside its consumer token.** The login backend issues a short-lived token
    signed with its private key. The UI's server sends it as `X-Argus-User` alongside `Authorization: Bearer <consumer
    token>`. The service checks both: the consumer as today, and the user token against the issuer's public key.
-   Proposed.
+   Chosen.
 2. **Services verify user tokens directly** (the browser calls services with only a user token). Rejected for now:
    it drops the consumer check that ADR-0012 and echo#141 rely on, and the UIs reach services through their own
    server anyway ("UIs are thin clients", SUITE.md).
