@@ -255,3 +255,48 @@ def test_the_curator_token_is_sent_but_not_in_the_clear(monkeypatch, url, sent) 
     with pytest.raises(AgeUnavailable):
         AgeClient(url).read(b"image")
     assert seen[0].get("Authorization") == sent
+
+
+def test_age_client_rejects_url_credentials_and_string_token_env() -> None:
+    with pytest.raises(ModerationConfigError):
+        AgeClient("https://user:pass@curator.internal:8101")
+    with pytest.raises(ModerationConfigError):
+        AgeClient("https://curator.internal:8101", token_env="CURATOR_TOKEN")  # type: ignore[arg-type]
+    assert AgeClient("https://curator.internal:8101", token_env=["CUSTOM_TOKEN"]).token_env == ("CUSTOM_TOKEN",)
+
+
+def test_parse_age_payload_validates_sources_before_faces() -> None:
+    with pytest.raises(ModerationConfigError):
+        parse_age_payload({}, sources="mivolo")
+
+
+def test_non_ascii_token_raises_age_unavailable_without_cause(monkeypatch) -> None:
+    monkeypatch.setenv("ARGUS_ENV_FILE", "off")
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "tökén")
+
+    def fake_fetch(target, **kwargs):
+        raise UnicodeEncodeError("ascii", kwargs["headers"]["Authorization"], 1, 2, "ordinal not in range(128)")
+
+    monkeypatch.setattr(net, "fetch", fake_fetch)
+    with pytest.raises(AgeUnavailable) as exc_info:
+        AgeClient("http://localhost:8101").read(b"image")
+    assert exc_info.value.__cause__ is None
+
+
+def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
+    monkeypatch.setenv("ARGUS_ENV_FILE", "off")
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "made-up-token")
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True})))
+
+    st = AgeClient("http://curator.lan:8101").status()
+    assert not st.available
+
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": False})))
+    st_open = AgeClient("http://curator.lan:8101").status()
+    assert st_open.available
+
+    monkeypatch.delenv("ARGUS_CURATOR_API_TOKEN", raising=False)
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
+    st2 = AgeClient("https://curator.lan:8101").status()
+    assert not st2.available

@@ -733,3 +733,22 @@ def test_read_member_rejects_bad_chunk_negative_size_dirs_and_corrupt_streams() 
     raw[-40] ^= 0xFF
     with tarfile.open(fileobj=io.BytesIO(bytes(raw)), mode="r:xz") as tf, pytest.raises(BadInput, match="cannot read"):
         read_member(tf, "data.bin", len(payload) + 1024)
+
+
+def test_read_member_refuses_a_zip_member_offset_no_seek_can_take() -> None:
+    """zipfile raises OverflowError, not BadZipFile, for a zip64 member offset of 2**63 or more (argus-echo#430)."""
+    import struct
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a.bin", b"hello")
+    raw = buf.getvalue()
+    directory, end = raw.index(b"PK\x01\x02"), raw.rindex(b"PK\x05\x06")
+    entry, tail = bytearray(raw[directory:end]), bytearray(raw[end:])
+    entry[30:32] = struct.pack("<H", 12)  # the extra field's length
+    entry[42:46] = b"\xff" * 4  # the offset is in the zip64 field
+    entry += struct.pack("<HHQ", 1, 8, 2**63)
+    tail[12:16] = struct.pack("<I", len(entry))
+    with zipfile.ZipFile(io.BytesIO(raw[:directory] + entry + tail)) as z, pytest.raises(BadInput, match="cannot read"):
+        read_member(z, "a.bin", 1024)

@@ -25,6 +25,7 @@ The meaning of each field is argus-mask's (#26). Change this module only togethe
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal, get_args
 
@@ -239,6 +240,28 @@ def consent_matches(record: ConsentRecord, provenance: Provenance) -> bool:
         and provenance.release_sha256 == record.release_sha256
         and subject in (record.subject.strip(), subject_ref(record))
     )
+
+
+_CONSENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def consent_id_from(value: object, *, required_by: str | None = None) -> str | None:
+    """The consent record id in *value*, a client's form field or stored metadata; ``None`` when it is absent or blank.
+
+    An id is 1 to 128 letters, digits, ``.``, ``_``, ``:`` or ``-``, so it is safe to store and log. This checks its
+    form only: whether the record exists, and covers the use, is for whoever holds the records (:func:`consent_valid`).
+
+    Raises ``ValueError`` for anything else, and for an absent id when *required_by* names the setting that requires
+    one. Neither message repeats *value*.
+    """
+    text = value.strip() if isinstance(value, str) else value
+    if text is None or text == "":
+        if required_by:
+            raise ValueError(f"a consent_id is required while {required_by} is set")
+        return None
+    if not isinstance(text, str) or not _CONSENT_ID.fullmatch(text):
+        raise ValueError(f"consent_id must match ^{_CONSENT_ID.pattern}$")
+    return text
 
 
 CONSENT_SCHEMA_TITLE = "argus-cortex consent"

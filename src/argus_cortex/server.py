@@ -60,13 +60,14 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from argus_cortex.auth import _token, bearer
+from argus_cortex.auth import ConsumerTokens, _token, bearer, check_bearer
 from argus_cortex.limits import TooLarge
 from argus_cortex.net import _parse_literal_ip, is_loopback_host
 from argus_cortex.settings import FALSY, TRUTHY, Setting, env_flag
 
 try:
     from starlette.datastructures import Headers
+    from starlette.exceptions import HTTPException
     from starlette.requests import HTTPConnection
     from starlette.responses import JSONResponse
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -447,20 +448,23 @@ def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[st
 # ── bind address and service token (ADR-0012) ──────────────────────────────────────────────────────────────────────
 
 
-def api_token_required(env_var: str | Setting, open_without_token: bool = False) -> bool:
+def api_token_required(env_var: str | Setting, open_without_token: bool | Callable[[], bool] = False) -> bool:
     """Whether a write now needs the token in *env_var*: it is set, or the service may not run open.
 
     A service reports it on ``/health`` (``api_token_required``) so a UI can ask for the token before a refused
     request. The value is read on every call, as :func:`api_token` reads it.
     """
-    return bool(_token(env_var)) or not open_without_token
+    if _token(env_var):
+        return True
+    return not (open_without_token() if callable(open_without_token) else open_without_token)
 
 
 def api_token(
     env_var: str | Setting,
     *,
-    open_without_token: bool = False,
+    open_without_token: bool | Callable[[], bool] = False,
     exempt_paths: Iterable[str] = (),
+    consumers: ConsumerTokens | None = None,
 ) -> Callable[[HTTPConnection], Awaitable[None]]:
     """An app-wide FastAPI dependency holding every route that is not a read to ``Authorization: Bearer $<env_var>``.
 
@@ -477,7 +481,11 @@ def api_token(
       tunnel closes. A missing or wrong one is ``401`` with ``WWW-Authenticate: Bearer``.
     * **No token set** is ``503`` naming the variable, unless *open_without_token*, which a service passes as
       ``is_loopback_host(bind)``: only a loopback-bound service runs open without one. It defaults to closed, so
-      an app mounted under someone else's server is closed until it sets the token or says otherwise.
+      an app mounted under someone else's server is closed until it sets the token or says otherwise. It may be a
+      callable, read on every request (:func:`argus_cortex.auth.published_on_loopback` for a container).
+    * *consumers*, when given, are accepted beside the service token wherever one is required: a caller that must send
+      its own named token on the same ``Authorization`` header still gets in. They never make a route need a token
+      that would otherwise be open, and while only they are configured a wrong token is ``401``, not ``503``.
 
     *env_var* is a variable name (read through :mod:`argus_cortex.settings`, so the suite file works) or a declared
     :class:`~argus_cortex.settings.Setting` (its old names are read as aliases). It is read on every request, so
@@ -495,6 +503,15 @@ def api_token(
         if getattr(conn.scope.get("route"), "path", None) in exempt:
             return
         if api_token_required(env_var, open_without_token):
+            header = conn.headers.get("authorization")
+            if consumers is not None and consumers.pairs():
+                # Both are always compared, so the time taken doesn't say which kind of token was sent.
+                ok, consumer = check_bearer(header, _token(env_var)), consumers.consumer(header)
+                if not (ok or consumer):
+                    raise HTTPException(
+                        status_code=401, detail="bearer token required", headers={"WWW-Authenticate": "Bearer"}
+                    )
+                return
             await require(conn)
         elif not said_open:
             said_open = True

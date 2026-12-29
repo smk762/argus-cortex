@@ -13,6 +13,7 @@ from argus_cortex.consent import (
     CONSENT_USES,
     ConsentRecord,
     ConsentVerdict,
+    consent_id_from,
     consent_matches,
     consent_schema,
     consent_valid,
@@ -274,3 +275,22 @@ def test_schema_lists_every_use_and_refusal() -> None:
     reason = defs["ConsentVerdict"]["properties"]["reason"]["anyOf"][0]
     assert reason["enum"] == list(CONSENT_REFUSALS)
     assert "expires_on" in defs["ConsentRecord"]["required"]
+
+
+@pytest.mark.parametrize("value", ["rel-1", " rel-1 ", "consent:" + "a" * 64, "A.b_c:d-9", "x" * 128])
+def test_a_consent_id_is_returned_stripped(value: str) -> None:
+    assert consent_id_from(value, required_by="ZZ_REQUIRE") == value.strip()
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_an_absent_consent_id_is_refused_only_while_one_is_required(value: str | None) -> None:
+    assert consent_id_from(value) is None
+    with pytest.raises(ValueError, match="ZZ_REQUIRE"):
+        consent_id_from(value, required_by="ZZ_REQUIRE")
+
+
+@pytest.mark.parametrize("value", ["a b", "a/b", "a\nb", "é", "x" * 129, 7, True, ["rel-1"], {}])
+def test_a_malformed_consent_id_is_refused_without_repeating_it(value: object) -> None:
+    with pytest.raises(ValueError) as refused:
+        consent_id_from(value)
+    assert str(refused.value) == "consent_id must match ^[A-Za-z0-9._:-]{1,128}$"
