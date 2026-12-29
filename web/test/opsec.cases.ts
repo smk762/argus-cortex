@@ -70,6 +70,10 @@ export const REFUSED: [string, ...[OpsecRule, string][]][] = [
   ["ssh alice@[2001:db8::5]", ["user-at-host", "alice@[2001:db8::5]"]],
   ["ssh alice@gpu-box.lan1", ["user-at-host", "alice@gpu-box.lan1"]],
   ["Log in as alice@gpu-box. Then run it.", ["user-at-host", "alice@gpu-box"]],
+  // EMAIL's RFC length caps must not hide a real address from both rules
+  [`mail ${"a".repeat(65)}@realmail.net now`, ["user-at-host", `${"a".repeat(65)}@realmail.net`]],
+  [`user@${"a".repeat(64)}.com`, ["user-at-host", `user@${"a".repeat(64)}.com`]],
+  ["x@a.b.c.d.e.f.g.h.i.test.corp.com", ["user-at-host", "x@a.b.c.d.e.f.g.h.i.test.corp.com"]],
 ];
 
 export const ALLOWED: string[] = [

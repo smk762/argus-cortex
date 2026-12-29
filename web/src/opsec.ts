@@ -93,14 +93,19 @@ const PATTERNS: Pattern[] = [
 const TILDE: Pattern = { rule: "home-path", re: new RegExp(String.raw`(?<![\w.~/\\-])~[\\/]+${NAME}`, "g") };
 
 // Starts only where a local part can, with each part length-bounded (RFC 5321), so a long run with no `@` is read once.
-const EMAIL = /(?<![\w.%+-])[\w.%+-]{1,64}@([\w-]{1,63}(?:\.[\w-]{1,63}){0,8}\.[a-z]{2,63})\b/gi;
+// The domain must end where a hostname ends: `\b` would stop at a dot and treat a truncated capture as the whole name.
+const EMAIL_LOCAL = String.raw`[\w.%+-]{1,64}`;
+const EMAIL_HOST = String.raw`[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}\.[a-z]{2,63}`;
+const EMAIL_END = String.raw`(?![\w.-])`;
+const EMAIL = new RegExp(String.raw`(?<![\w.%+-])${EMAIL_LOCAL}@(${EMAIL_HOST})${EMAIL_END}`, "gi");
 // RFC 2606 and 6761: an address here reaches no one.
 const RESERVED_DOMAIN = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/i;
 
-// `user@host`, unless it reads as an email (EMAIL's), as loopback, or as a package or action version. A version counts
-// only when it is the whole name: more name after it, or an scp path, makes it a host. Four dotted numbers are an
-// address, not a version.
-const EMAIL_DOMAIN = String.raw`[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b`;
+// `user@host`, unless EMAIL already matched this address, or it is loopback or a package or action version. A version
+// counts only when it is the whole name: more name after it, or an scp path, makes it a host. Four dotted numbers are
+// an address, not a version. Deferring to EMAIL only when EMAIL actually matches keeps a too-long local part, a
+// too-long label, or a domain EMAIL's `{0,8}` cap would truncate from passing both rules.
+const EMAIL_AT = String.raw`${EMAIL_LOCAL}@${EMAIL_HOST}${EMAIL_END}`;
 const PRERELEASE = String.raw`-(?:alpha|beta|canary|dev|experimental|next|nightly|pre|preview|rc)\d*`;
 const FULL_VERSION = String.raw`v?\d+\.\d+\.\d+(?:${PRERELEASE}(?:[.-][0-9a-f]+)*|-\d+)?(?::\d+(?::\d+)?(?![/~]))?`;
 const SHORT_VERSION = String.raw`v?\d+(?:(?:\.\d+){0,2}\.x|\.\d+(?:${PRERELEASE}(?:[.-]\d+)*)?)?`;
@@ -109,7 +114,7 @@ const LOOPBACK = String.raw`(?:localhost|127\.0\.0\.1|\[::1\])(?![\w-]|\.\w)`;
 const USER_AT_HOST: Pattern = {
   rule: "user-at-host",
   re: new RegExp(
-    String.raw`(?<![\w.%+-])[.%+-]*\w[\w.%+-]*@(?!${EMAIL_DOMAIN})(?!${VERSION})(?!${LOOPBACK})` +
+    String.raw`(?<![\w.%+-])(?!${EMAIL_AT})[.%+-]*\w[\w.%+-]*@(?!${VERSION})(?!${LOOPBACK})` +
       String.raw`(?:\[[0-9a-f:.]+\]|[a-z0-9][\w-]*(?:\.[\w-]+)*)`,
     "gi",
   ),

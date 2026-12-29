@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `@dragonhound/argus-cortex/opsec` reports an address whose local part, a domain label, or the number of labels is
+  past EMAIL's RFC caps. Those used to pass both the email rule and the `user@host` rule.
 - `limits.read_response` holds its deadline when the sender stalls. A read that was already waiting could run on to the
   socket's own timeout; it is now cut to the time left. A shorter socket timeout still applies.
 
