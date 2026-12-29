@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `AgeClient.status()` reports unavailable for a curator token with a non-ASCII character, which `read()` can never
+  send, and `read()`'s `AgeUnavailable` no longer carries the token's header in its `__context__` (#486).
+
 ## [0.28.0] - 2026-12-29
 
 **Upgrading, in short:** the new helpers are opt-in. `AgeClient` now refuses a URL with `user:password@` in it, and a
