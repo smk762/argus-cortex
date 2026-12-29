@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `limits.read_member` raises `BadInput`, not `OverflowError`, for a zip member whose offset is 2**63 or more. A server
+  that turns `ValueError` into a `4xx` answered `500` for one.
+
 ## [0.27.0] - 2026-12-29
 
 **Upgrading, in short:** the new helpers are opt-in. A service that uses `HostGuard` now refuses websockets from an
