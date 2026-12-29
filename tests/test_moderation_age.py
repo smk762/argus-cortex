@@ -281,6 +281,20 @@ def test_non_ascii_token_raises_age_unavailable_without_cause(monkeypatch) -> No
     with pytest.raises(AgeUnavailable) as exc_info:
         AgeClient("http://localhost:8101").read(b"image")
     assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None  # the UnicodeEncodeError's ``object`` is the Authorization header
+
+
+@pytest.mark.parametrize("needs_token", [{}, {"api_token_required": True}, {"api_token_required": False}])
+def test_status_unavailable_for_a_token_read_cannot_send(monkeypatch, needs_token) -> None:
+    monkeypatch.setenv("ARGUS_ENV_FILE", "off")
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "tökén")
+    client = AgeClient("http://localhost:8101")
+    with pytest.raises(AgeUnavailable) as refused:  # the real fetch: the header fails before any connection
+        client.read(b"image")
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, **needs_token})))
+    st = client.status()
+    assert not st.available
+    assert st.reason == str(refused.value) == "the age check token could not be encoded as ASCII"
 
 
 def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
@@ -291,12 +305,17 @@ def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
 
     st = AgeClient("http://curator.lan:8101").status()
     assert not st.available
+    assert st.reason == "curator token is configured but will not be sent over plain http"
 
     monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": False})))
     st_open = AgeClient("http://curator.lan:8101").status()
     assert st_open.available
 
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
+    assert AgeClient("https://curator.lan:8101").status().available  # needed, and sent over https
+
     monkeypatch.delenv("ARGUS_CURATOR_API_TOKEN", raising=False)
     monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
     st2 = AgeClient("https://curator.lan:8101").status()
     assert not st2.available
+    assert st2.reason == "curator requires a token and none would be sent"

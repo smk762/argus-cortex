@@ -58,6 +58,7 @@ TIMEOUT_S = 30.0
 DEADLINE_S = 60.0
 PROBE_TIMEOUT_S = 2.0
 MAX_REPLY_BYTES = JSON_MAX_BYTES
+_TOKEN_NOT_ASCII = "the age check token could not be encoded as ASCII"
 _PEOPLE_CHECK_FAILED = frozenset({"detection_failed", "body_ages_failed"})
 
 
@@ -259,6 +260,7 @@ class AgeClient:
 
     def read(self, data: bytes, *, require_bbox: bool = False) -> AgeReading:
         """POST *data* to curator's ``/faces?body=true`` and return the validated :class:`AgeReading`."""
+        reply = None
         try:
             from argus_cortex.net import FetchFailed, UrlRefused, fetch
 
@@ -281,9 +283,11 @@ class AgeClient:
         except FetchFailed as exc:
             raise AgeUnavailable(f"the age check answered HTTP {exc.status}") from exc
         except UnicodeEncodeError:
-            raise AgeUnavailable("the age check token could not be encoded as ASCII") from None
+            pass  # its ``object`` is the Authorization header: raised below, so it is not even the __context__
         except (UrlRefused, OSError) as exc:
             raise AgeUnavailable(f"the age check could not be reached: {exc}") from exc
+        if reply is None:
+            raise AgeUnavailable(_TOKEN_NOT_ASCII)
         if 300 <= reply.status < 400:
             raise AgeUnavailable(f"the age check answered a redirect (HTTP {reply.status}); it is not followed")
         try:
@@ -328,7 +332,10 @@ class AgeClient:
             return AgeStatus(available=False, reason="age check /health was not curator faces")
         if body.get("faces") is True or any(body.get(s) is True for s in self.sources):
             has_token = bool(peer_token("curator", *self.token_env))
-            would_send = bool(peer_auth_headers("curator", self.url, *self.token_env))
+            headers = peer_auth_headers("curator", self.url, *self.token_env)
+            would_send = bool(headers)
+            if not all(value.isascii() for value in headers.values()):  # read() sends it whatever curator needs
+                return AgeStatus(available=False, reason=_TOKEN_NOT_ASCII)
             needs_token = body.get("api_token_required")
             if needs_token is not False and has_token and not would_send:
                 return AgeStatus(
