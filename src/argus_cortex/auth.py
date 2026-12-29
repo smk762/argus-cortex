@@ -35,6 +35,20 @@ its admin routes usable on a developer's machine before anyone sets a token::
 * The ``503`` says which of those is missing, so "neither token nor opt-out configured" is never a silent refusal.
 * ``ARGUS_ADMIN_OPEN``, the opt-out's old name, is not read (dropped in 0.22.0): set it and the route stays closed.
 
+``consumer_bearer()`` is for routes that must know *which* service is calling, not only that it may
+(smk762/argus-echo#401). One variable lists ``name:token`` pairs, and the dependency returns the caller's name::
+
+    CONSUMERS = ConsumerTokens("ARGUS_ECHO_CLONE_TOKENS")
+    require_consumer = consumer_bearer(CONSUMERS)
+
+    @app.delete("/clones/{clone_id}")
+    def delete(clone_id: str, consumer: str | None = Depends(require_consumer)): ...
+
+* No usable pair is ``503``, unless the route names a dev opt-out (*insecure*) and :func:`loopback_only` holds; the
+  consumer is then ``None``. A configured token always wins over the opt-out.
+* A missing or unknown token is ``401``. Every configured token is compared, so the time taken doesn't say which matched.
+* A malformed entry, or a token already given to an earlier consumer, is skipped and warned about by position only.
+
 Design: ``docs/paved-roads.md``. Starlette is behind the ``[server]`` extra (FastAPI ships it).
 """
 
@@ -42,7 +56,9 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 from collections.abc import Awaitable, Callable
+from typing import Literal, NamedTuple
 
 from argus_cortex import settings
 from argus_cortex.net import is_loopback_host
@@ -54,7 +70,21 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("argus_cortex.auth requires Starlette: pip install argus-cortex[server]") from exc
 
-__all__ = ["ADMIN_INSECURE", "PUBLISHED_BIND", "admin_bearer", "admin_insecure_refusal", "bearer", "check_bearer"]
+__all__ = [
+    "ADMIN_INSECURE",
+    "CONSUMER_TOKEN_MIN_LEN",
+    "PUBLISHED_BIND",
+    "ConsumerCall",
+    "ConsumerTokens",
+    "admin_bearer",
+    "admin_insecure_refusal",
+    "bearer",
+    "check_bearer",
+    "consumer_bearer",
+    "consumer_token_required",
+    "loopback_only",
+    "published_on_loopback",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -167,3 +197,168 @@ def admin_bearer(
 
     require_admin.__name__ = f"require_admin_{name.lower()}"
     return require_admin
+
+
+# ── where the server can be reached ────────────────────────────────────────────────────────────────────────────────
+
+
+def loopback_only(listen_host: str | None) -> bool:
+    """Whether the server listens on loopback **and** ``ARGUS_PUBLISHED_BIND`` is set and loopback: the bind a dev
+    opt-out needs. A container listening on ``0.0.0.0`` never qualifies, whatever it publishes, because every container
+    on its network reaches it. An unknown *listen_host* (``None``, ``""``) doesn't either."""
+    published = settings.get(PUBLISHED_BIND)
+    if not listen_host or not published:
+        return False
+    return is_loopback_host(listen_host) and is_loopback_host(published)
+
+
+def published_on_loopback(listen_host: str | None) -> bool:
+    """Whether only this host reaches the port from outside: ``ARGUS_PUBLISHED_BIND`` is loopback or, while it is
+    unset, *listen_host* is.
+
+    Weaker than :func:`loopback_only`: a container listening on ``0.0.0.0`` and published on ``127.0.0.1`` qualifies,
+    though its compose network can reach it. Use it for :func:`argus_cortex.server.api_token`'s *open_without_token*,
+    never for a dev opt-out.
+    """
+    bind = settings.get(PUBLISHED_BIND) or listen_host
+    return is_loopback_host(bind) if bind else False
+
+
+# ── named consumers ────────────────────────────────────────────────────────────────────────────────────────────────
+
+#: The shortest token :class:`ConsumerTokens` accepts.
+CONSUMER_TOKEN_MIN_LEN = 16
+_CONSUMER_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+_OPT_OUT = frozenset({"1", "true", "yes"})
+
+
+def _utf8(token: str) -> bool:
+    try:
+        token.encode()
+    except UnicodeEncodeError:  # a byte the environment could not decode
+        return False
+    return True
+
+
+def _warn_skipped(variable: str, entry: int, reason: str) -> None:
+    _log.warning("%s: entry %d is skipped: %s", variable, entry, reason)
+
+
+class ConsumerTokens:
+    """The named consumers in *env_var*: ``name:token`` pairs separated by commas or whitespace.
+
+    A name is lower case (letters, digits, ``.``, ``_``, ``-``; at most 64), a token at least
+    :data:`CONSUMER_TOKEN_MIN_LEN` characters. A consumer may hold two tokens while it rotates. Any other entry, or a
+    token an earlier entry already has, is skipped and passed once to *on_skipped* as ``(variable, entry number,
+    reason)``: never the entry, which may hold a token. The default logs a warning.
+
+    Read on every call, from the environment or else the suite file, so rotating a token needs no restart.
+    """
+
+    def __init__(self, env_var: str | Setting, *, on_skipped: Callable[[str, int, str], None] = _warn_skipped) -> None:
+        self.name = env_var.name if isinstance(env_var, Setting) else env_var
+        self._env_var = env_var
+        self._on_skipped = on_skipped
+        self._told: set[tuple[int, str]] = set()
+
+    def pairs(self) -> list[tuple[str, str]]:
+        """The usable ``(name, token)`` pairs, in order. The tokens are secrets: don't log them."""
+        pairs: list[tuple[str, str]] = []
+        taken: set[str] = set()
+        entries = [entry for entry in re.split(r"[\s,]+", _token(self._env_var)) if entry]
+        for number, entry in enumerate(entries, start=1):
+            name, _, token = entry.partition(":")
+            if not _CONSUMER_NAME.fullmatch(name) or len(token) < CONSUMER_TOKEN_MIN_LEN:
+                reason = f"not name:token, with a lower-case name and a token of {CONSUMER_TOKEN_MIN_LEN}+ characters"
+            elif not _utf8(token):
+                reason = "its token is not valid UTF-8"
+            elif token in taken:
+                reason = "its token is already another entry's"
+            else:
+                taken.add(token)
+                pairs.append((name, token))
+                continue
+            if (number, reason) not in self._told:
+                self._told.add((number, reason))
+                self._on_skipped(self.name, number, reason)
+        return pairs
+
+    def consumer(self, header: str | None) -> str | None:
+        """The consumer whose token an ``Authorization`` header carries, or ``None``. Every token is compared, so the
+        time taken doesn't say which one matched."""
+        found = None
+        for name, token in self.pairs():
+            if check_bearer(header, token) and found is None:
+                found = name
+        return found
+
+
+class ConsumerCall(NamedTuple):
+    """One call to a :func:`consumer_bearer` route, for the service's log. It never holds a token.
+
+    *route* holds the decoded path the client sent, which may contain a newline: escape it (``%r``, JSON) in a log.
+    """
+
+    outcome: Literal["allowed", "refused", "insecure"]  # insecure: the dev opt-out let it in
+    route: str  # "DELETE /clones/abc"
+    consumer: str | None
+
+
+def _log_call(call: ConsumerCall) -> None:
+    if call.outcome == "allowed":
+        _log.info("consumer %s called %r", call.consumer, call.route)
+    elif call.outcome == "refused":
+        _log.warning("refused %r: no consumer's token", call.route)
+    else:
+        _log.warning("%r is open: no consumer token is set and its dev opt-out is on", call.route)
+
+
+def consumer_token_required(
+    tokens: ConsumerTokens,
+    *,
+    insecure: str | Setting | None = None,
+    listen_host: str | Callable[[], str | None] | None = None,
+) -> bool:
+    """Whether a :func:`consumer_bearer` route with these arguments needs a consumer's token now: a usable one is
+    configured, or the dev opt-out doesn't apply. For a service to report on ``/health``."""
+    if tokens.pairs() or insecure is None or _token(insecure).lower() not in _OPT_OUT:
+        return True
+    return not loopback_only(listen_host() if callable(listen_host) else listen_host)
+
+
+def consumer_bearer(
+    tokens: ConsumerTokens,
+    *,
+    insecure: str | Setting | None = None,
+    listen_host: str | Callable[[], str | None] | None = None,
+    on_call: Callable[[ConsumerCall], None] = _log_call,
+) -> Callable[[HTTPConnection], Awaitable[str | None]]:
+    """A dependency that requires one of *tokens* and returns the name of the consumer that sent it.
+
+    While no usable token is configured the route answers ``503``, unless *insecure* names a variable set to ``1``,
+    ``true`` or ``yes`` and :func:`loopback_only` holds for *listen_host* (a host, or a callable read on every
+    request). It then returns ``None``. A missing or unknown token is ``401``. Each decision but the ``503`` goes to
+    *on_call*; the default logs it.
+    """
+
+    async def require_consumer(conn: HTTPConnection) -> str | None:
+        # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.
+        route = f"{conn.scope.get('method', '')} {conn.scope['path']}"
+        if not tokens.pairs():
+            if not consumer_token_required(tokens, insecure=insecure, listen_host=listen_host):
+                on_call(ConsumerCall("insecure", route, None))
+                return None
+            raise HTTPException(status_code=503, detail=f"{tokens.name} is not configured, so this route is closed")
+        consumer = tokens.consumer(conn.headers.get("authorization"))
+        if consumer is None:
+            on_call(ConsumerCall("refused", route, None))
+            raise HTTPException(
+                status_code=401,
+                detail="a consumer's bearer token is required",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        on_call(ConsumerCall("allowed", route, consumer))
+        return consumer
+
+    require_consumer.__name__ = f"require_consumer_{tokens.name.lower()}"
+    return require_consumer
