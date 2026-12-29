@@ -38,6 +38,7 @@ import base64
 import binascii
 import contextlib
 import io
+import json
 import math
 import os
 import socket
@@ -60,6 +61,7 @@ __all__ = [
     "DEFAULT_SAMPLE_RATES",
     "Audio",
     "BadInput",
+    "TimeStretcher",
     "TooLarge",
     "decode_base64",
     "open_audio",
@@ -69,6 +71,8 @@ __all__ = [
     "read_member",
     "read_response",
     "read_upload",
+    "safetensors_metadata",
+    "time_stretch",
 ]
 
 CHUNK = 1024 * 1024
@@ -505,3 +509,158 @@ def open_audio(
     if mono:
         samples = samples.mean(axis=1, dtype=np.float32)
     return Audio(samples, rate)
+
+
+def safetensors_metadata(data: bytes, *, what: str = "safetensors") -> dict[str, str]:
+    """The ``__metadata__`` string map from a safetensors header, read as JSON (no tensors).
+
+    Raises :class:`BadInput` (a ``ValueError``) when *data* is truncated, its header is malformed or deeply nested,
+    or ``__metadata__`` does not map strings to strings.
+    """
+    if len(data) < 8:
+        raise BadInput(f"{what} is truncated")
+    header_len = int.from_bytes(data[:8], "little")
+    if header_len > len(data) - 8:
+        raise BadInput(f"{what} has a malformed header")
+    try:
+        header = json.loads(data[8 : 8 + header_len].decode("utf-8"))
+    except (ValueError, RecursionError) as exc:  # RecursionError: JSON nested past the parser's limit
+        raise BadInput(f"{what} has a malformed header: {exc}") from exc
+    if not isinstance(header, dict):
+        raise BadInput(f"{what} has a malformed header")
+    metadata = header.get("__metadata__") or {}
+    if not (isinstance(metadata, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items())):
+        raise BadInput(f"{what} metadata must map names to strings")
+    return metadata
+
+
+class TimeStretcher:
+    """Pitch-preserving time-stretch (WSOLA) that works on a stream.
+
+    Output frames of 40 ms are taken every 20 ms of output from input positions ``speed`` times as far apart, each
+    shifted by up to 10 ms to the offset that best continues the previous frame, and overlap-added under a Hann
+    window. Waveform-similarity overlap-add keeps the pitch and suits speech (no phase-vocoder phasiness), and needs
+    only a little look-ahead, so a stream can be stretched chunk by chunk. A frame is taken only once all the input it
+    may read has arrived, so the output does not depend on how the input was chunked: a stream's concatenated output
+    equals one ``push`` of the whole clip. The output is ``round(len(input) / speed)`` samples long.
+
+    Requires ``numpy`` (``pip install argus-cortex[audio]``).
+    """
+
+    def __init__(self, speed: float, sample_rate: int) -> None:
+        if not math.isfinite(speed) or speed <= 0:
+            raise ValueError("TimeStretcher: speed must be positive and finite")
+        if sample_rate < 1:
+            raise ValueError("TimeStretcher: sample_rate must be positive")
+        try:
+            import numpy as np
+        except ImportError as exc:  # pragma: no cover
+            raise ImportError("TimeStretcher requires numpy: pip install argus-cortex[audio]") from exc
+
+        self.speed = float(speed)
+        self._frame = max(4, 2 * (int(sample_rate * 0.02) // 2) * 2)  # 40 ms, even, so the hop is half of it
+        self._hop = self._frame // 2  # synthesis hop
+        self._tol = self._hop // 2  # search +-10 ms
+        n = np.arange(self._frame)
+        self._window = (0.5 - 0.5 * np.cos(2 * np.pi * n / self._frame)).astype(np.float64)  # periodic: sums to 1
+        self._in = np.zeros(0, dtype=np.float64)
+        self._in_base = 0  # absolute input index of self._in[0]
+        self._in_total = 0
+        # Output buffers grow geometrically (capacity past _out_len is zeros), so one push of a whole clip costs
+        # linear time, not a copy of the whole buffer per frame.
+        self._out = np.zeros(0, dtype=np.float64)
+        self._wsum = np.zeros(0, dtype=np.float64)
+        self._out_len = 0  # samples of self._out written to
+        self._out_base = 0  # absolute output index of self._out[0]
+        self._k = 0  # next frame
+        self._prev: int | None = None  # input position of the previous frame
+
+    def _available(self, end: int) -> bool:
+        return end <= self._in_base + self._in.size
+
+    def _take(self, start: int, length: int) -> np.ndarray:
+        lo = start - self._in_base
+        return self._in[lo : lo + length]
+
+    def _next_frame(self) -> bool:
+        """Overlap-add frame ``self._k`` if its input has arrived. False when it has to wait."""
+        import numpy as np
+
+        nominal = int(round(self._k * self._hop * self.speed))
+        if self._prev is None:
+            pos = nominal
+            if not self._available(pos + self._frame):
+                return False
+        else:
+            ref_start = self._prev + self._hop
+            lo = max(0, nominal - self._tol)
+            hi = nominal + self._tol
+            if not self._available(max(ref_start, hi) + self._frame):
+                return False
+            ref = self._take(ref_start, self._frame)
+            seg = self._take(lo, hi - lo + self._frame)
+            score = np.correlate(seg, ref, mode="valid")
+            pos = lo + int(np.argmax(score))
+        self._prev = pos
+        start = self._k * self._hop - self._out_base
+        end = start + self._frame
+        if end > self._out.size:
+            grown = max(end, 2 * self._out.size)
+            self._out = np.concatenate([self._out, np.zeros(grown - self._out.size)])
+            self._wsum = np.concatenate([self._wsum, np.zeros(grown - self._wsum.size)])
+        self._out_len = max(self._out_len, end)
+        self._out[start : start + self._frame] += self._window * self._take(pos, self._frame)
+        self._wsum[start : start + self._frame] += self._window
+        self._k += 1
+        return True
+
+    def _emit(self, upto: int) -> np.ndarray:
+        """Finished output up to absolute output index ``upto``, normalised by the window sum."""
+        import numpy as np
+
+        n = max(0, min(upto - self._out_base, self._out_len))
+        out, wsum = self._out[:n], self._wsum[:n]
+        done = np.divide(out, wsum, out=np.zeros_like(out), where=wsum > 1e-6).astype(np.float32)
+        self._out, self._wsum = self._out[n:], self._wsum[n:]
+        self._out_len -= n
+        self._out_base += n
+        # Input before the next frame's earliest read is never needed again.
+        keep_from = min(int(round(self._k * self._hop * self.speed)) - self._tol, (self._prev or 0) + self._hop)
+        drop = max(0, min(keep_from - self._in_base, self._in.size))
+        self._in = self._in[drop:]
+        self._in_base += drop
+        return done
+
+    def push(self, chunk: Any) -> np.ndarray:
+        """Stretch the next chunk of input; returns the output now final (possibly empty)."""
+        import numpy as np
+
+        arr = np.asarray(chunk, dtype=np.float64).reshape(-1)
+        self._in = np.concatenate([self._in, arr])
+        self._in_total += arr.size
+        while self._next_frame():
+            pass
+        # Samples before frame k's start have every contribution they will get.
+        return self._emit(self._k * self._hop)
+
+    def finish(self) -> np.ndarray:
+        """The rest of the output, once the input has ended."""
+        import numpy as np
+
+        total = int(round(self._in_total / self.speed))
+        self._in = np.concatenate([self._in, np.zeros(2 * self._frame + int(self._hop * self.speed) + 2)])
+        while self._k * self._hop < total and self._next_frame():
+            pass
+        return self._emit(total)
+
+
+def time_stretch(audio: Any, speed: float, sample_rate: int) -> Any:
+    """``audio`` played ``speed`` times as fast, pitch kept. Returns ``audio`` itself at 1.0."""
+    if speed == 1.0:
+        return audio
+    import numpy as np
+
+    stretcher = TimeStretcher(speed, sample_rate)
+    head = stretcher.push(audio)
+    tail = stretcher.finish()
+    return np.concatenate([head, tail])

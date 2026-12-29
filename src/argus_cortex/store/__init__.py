@@ -17,7 +17,9 @@ from argus_cortex.store.blob import (
     NullBlobStore,
     S3BlobStore,
     content_key,
+    is_s3_not_found,
     open_blob_store,
+    s3_public_url,
 )
 from argus_cortex.store.config import StoreConfig
 from argus_cortex.store.errors import StoreError
@@ -69,6 +71,8 @@ __all__ = [
     "BlobStore",
     "NullBlobStore",
     "S3BlobStore",
+    "is_s3_not_found",
     "open_blob_store",
+    "s3_public_url",
     "content_key",
 ]
