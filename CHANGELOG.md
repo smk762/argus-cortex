@@ -859,7 +859,17 @@ file, where it switches every service that reads that file.
   `max_pixels` for that one header read, under a lock; caps at or below the default are unaffected.
 - **Vector: an int Qdrant refuses and the string that spells it no longer share a point.** `normalise_point_id(-1)`
   and `normalise_point_id("-1")` hashed to the same UUID. Hashed ints now have their own namespace. A point
-  stored under a negative or over-64-bit int id moves: re-upsert it. Ints in range and string keys are unchanged.
+  stored under a negative or over-64-bit int id moves: see **Migration** below.
+- **Vector: a key that is itself a canonical version-5 UUID is hashed**, in a namespace of its own. It used to pass
+  through as the point id, where it could land on another key's hashed id. A point stored under such a key moves too.
+  Ints in range, other UUIDs and other string keys are unchanged.
+- **Migration for both, if you stored points before 0.14.0:** nothing moves them for you. An upsert of the key writes a
+  second point and leaves the old one, and a search can return both. For each collection, scroll the points and take
+  those whose payload has a number (not a string) in `_point_id`, or whose own id is a version-5 UUID with no
+  `_point_id`. Upsert each again under its key (the `_point_id` value, or the point's id), then delete the old point by
+  its old id, unless that id is now the key's own (`normalise_point_id(key)`: the point was written by 0.14.0 or later).
+  Go by the keys in your own records for points written before 0.6.0, which carry no `_point_id` (a hashed string key
+  looks like a version-5 UUID key there), and for an int over 64 bits, which the payload may return as a rounded float.
 - **OCR: `normalize_text` keeps combining marks.** Vowel signs, viramas and tone marks (Devanagari, Thai, Arabic,
   uncommon Latin diacritics) were dropped as non-alphanumeric, so words differing only by a mark compared equal.
 - **Moderation: an integer score too large for a float is refused** as not a number, where it raised
