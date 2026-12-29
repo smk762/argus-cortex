@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-29
 deciders: [smk762]
 supersedes: []
@@ -29,12 +29,12 @@ open paths and says why those two stay.
 
 ## Considered options
 
-1. **An `open_paths` option, empty by default.** Proposed (argus-cortex#475).
-2. **Have each deployment list its service name in `trusted_hosts`.** Not proposed: it opens every route to that name,
+1. **An `open_paths` option, empty by default.** Chosen (argus-cortex#475).
+2. **Have each deployment list its service name in `trusted_hosts`.** Rejected: it opens every route to that name,
    and breaks scout's scrape on upgrade until the operator sets it.
-3. **Allow a missing `Host`, as scout does.** Not proposed. No browser omits it, so this is not a rebinding hole, but
+3. **Allow a missing `Host`, as scout does.** Rejected. No browser omits it, so this is not a rebinding hole, but
    HTTP/1.1 requires the header, and a probe that omits it can use an open path.
-4. **Answer `400`, as scout does.** Not proposed: argus-darkroom and argus-puppet use this guard and test for `403` and
+4. **Answer `400`, as scout does.** Rejected: argus-darkroom and argus-puppet use this guard and test for `403` and
    that exact detail, and argus-curator's own copy answers the same.
 
 ## Decision
