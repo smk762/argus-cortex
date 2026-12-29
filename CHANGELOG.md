@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `AgeClient.status()` reports unavailable for a curator token with a non-ASCII character, which `read()` can never
-  send, and `read()`'s `AgeUnavailable` no longer carries the token's header in its `__context__` (#486).
+- `AgeClient` refuses a curator token that is not printable ASCII (a non-ASCII character, or a line break or other
+  control character inside it) before sending anything. `status()` reports it unavailable, and `read()`'s
+  `AgeUnavailable` no longer carries the token in its exception chain (#486, argus-puppet#75).
 
 ## [0.28.0] - 2026-12-29
 

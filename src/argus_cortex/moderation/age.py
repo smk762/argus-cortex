@@ -58,7 +58,7 @@ TIMEOUT_S = 30.0
 DEADLINE_S = 60.0
 PROBE_TIMEOUT_S = 2.0
 MAX_REPLY_BYTES = JSON_MAX_BYTES
-_TOKEN_NOT_ASCII = "the age check token could not be encoded as ASCII"
+_TOKEN_UNSENDABLE = "the age check token is not printable ASCII"
 _PEOPLE_CHECK_FAILED = frozenset({"detection_failed", "body_ages_failed"})
 
 
@@ -140,6 +140,11 @@ def _box(bbox: object) -> tuple[float, float, float, float] | None:
             return None
         coords.append(coord)
     return (coords[0], coords[1], coords[2], coords[3])
+
+
+def _sendable(headers: dict[str, str]) -> bool:
+    """Whether every value can go in a header. The HTTP client's error for one that cannot holds the value."""
+    return all(value.isascii() and value.isprintable() for value in headers.values())
 
 
 def _sources(sources: Iterable[str]) -> frozenset[str]:
@@ -260,7 +265,9 @@ class AgeClient:
 
     def read(self, data: bytes, *, require_bbox: bool = False) -> AgeReading:
         """POST *data* to curator's ``/faces?body=true`` and return the validated :class:`AgeReading`."""
-        reply = None
+        auth = peer_auth_headers("curator", self.url, *self.token_env)
+        if not _sendable(auth):  # refused here: raised by the HTTP client, the token would be in the traceback
+            raise AgeUnavailable(_TOKEN_UNSENDABLE)
         try:
             from argus_cortex.net import FetchFailed, UrlRefused, fetch
 
@@ -268,10 +275,7 @@ class AgeClient:
                 self.url,
                 method="POST",
                 content=data,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    **peer_auth_headers("curator", self.url, *self.token_env),
-                },
+                headers={"Content-Type": "application/octet-stream", **auth},
                 allow_hosts=self._allow,
                 timeout=self.timeout,
                 deadline=self.deadline,
@@ -282,12 +286,8 @@ class AgeClient:
             raise AgeUnavailable(f"the age check needs httpx (argus-cortex[remote]): {exc}") from exc
         except FetchFailed as exc:
             raise AgeUnavailable(f"the age check answered HTTP {exc.status}") from exc
-        except UnicodeEncodeError:
-            pass  # its ``object`` is the Authorization header: raised below, so it is not even the __context__
         except (UrlRefused, OSError) as exc:
             raise AgeUnavailable(f"the age check could not be reached: {exc}") from exc
-        if reply is None:
-            raise AgeUnavailable(_TOKEN_NOT_ASCII)
         if 300 <= reply.status < 400:
             raise AgeUnavailable(f"the age check answered a redirect (HTTP {reply.status}); it is not followed")
         try:
@@ -334,8 +334,8 @@ class AgeClient:
             has_token = bool(peer_token("curator", *self.token_env))
             headers = peer_auth_headers("curator", self.url, *self.token_env)
             would_send = bool(headers)
-            if not all(value.isascii() for value in headers.values()):  # read() sends it whatever curator needs
-                return AgeStatus(available=False, reason=_TOKEN_NOT_ASCII)
+            if not _sendable(headers):  # read() refuses it whatever curator needs
+                return AgeStatus(available=False, reason=_TOKEN_UNSENDABLE)
             needs_token = body.get("api_token_required")
             if needs_token is not False and has_token and not would_send:
                 return AgeStatus(
