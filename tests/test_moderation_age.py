@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from argus_cortex import net
 from argus_cortex.moderation import (
     ADULT_AGE,
     AgeClient,
+    AgeFace,
+    AgePerson,
+    AgeReading,
     AgeUnavailable,
     ModerationConfigError,
     min_age_from_payload,
@@ -34,6 +38,15 @@ def test_parse_age_years_rejects_non_finite_bool_and_negative() -> None:
         assert parse_age_years(bad) is None
 
 
+@pytest.mark.parametrize("model", [AgeFace, AgePerson])
+@pytest.mark.parametrize("years", [float("nan"), float("inf"), float("-inf"), -0.1])
+def test_the_models_refuse_an_age_no_gate_can_compare(model: type[AgeFace | AgePerson], years: float) -> None:
+    """A model built without the parser must not hold a NaN either: ``NaN < 18`` is ``False``."""
+    with pytest.raises(ValidationError):
+        model(age_estimate_years=years)
+    assert model(age_estimate_years=0).age_estimate_years == 0.0
+
+
 def test_the_youngest_face_or_body_counts() -> None:
     assert min_age_from_payload(answer([face(30.0), face(41.5)])) == 30.0
     body_only = {"bbox": [0, 0, 5, 9], "face_index": None, "age_estimate_years": 15.0}
@@ -42,6 +55,21 @@ def test_the_youngest_face_or_body_counts() -> None:
     assert min_age_from_payload(answer([face(30.0)], [matched])) == 17.0
     assert min_age_from_payload(answer([face(30.0)], [{**matched, "age_estimate_years": None}])) == 30.0
     assert min_age_from_payload(answer()) is None
+
+
+@pytest.mark.parametrize("face_index", [None, 1, -1])
+@pytest.mark.parametrize("ages", [[], [30.0]])
+def test_a_person_of_unknown_age_is_not_nobody(ages: list[float], face_index: int | None) -> None:
+    """``None`` means nobody was found, so a caller may let the image through; an unread person must not."""
+    faces = [AgeFace(age_estimate_years=a) for a in ages]
+    with pytest.raises(AgeUnavailable, match="without an age estimate"):
+        AgeReading(faces=faces, people=[AgePerson(face_index=face_index)]).min_age()
+
+
+def test_a_reading_built_directly_counts_a_matched_person_by_their_face() -> None:
+    reading = AgeReading(faces=[AgeFace(age_estimate_years=30.0)], people=[AgePerson(face_index=0)])
+    assert reading.min_age() == 30.0
+    assert AgeReading().min_age() is None
 
 
 def test_parse_age_payload_preserves_boxes_and_requires_them_when_asked() -> None:
