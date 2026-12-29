@@ -117,6 +117,11 @@ class TestSafetensorsMetadata:
         with pytest.raises(limits.BadInput):
             limits.safetensors_metadata(self._pack({"__metadata__": {"k": 123}}))
 
+    @pytest.mark.parametrize("bad", [[], "", 0, False, None])
+    def test_rejects_falsy_non_dict_metadata(self, bad: object) -> None:
+        with pytest.raises(limits.BadInput):
+            limits.safetensors_metadata(self._pack({"__metadata__": bad}))
+
 
 class TestTimeStretcher:
     def test_identity_at_one_and_expected_length(self) -> None:

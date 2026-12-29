@@ -529,7 +529,7 @@ def safetensors_metadata(data: bytes, *, what: str = "safetensors") -> dict[str,
         raise BadInput(f"{what} has a malformed header: {exc}") from exc
     if not isinstance(header, dict):
         raise BadInput(f"{what} has a malformed header")
-    metadata = header.get("__metadata__") or {}
+    metadata = header.get("__metadata__", {})
     if not (isinstance(metadata, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items())):
         raise BadInput(f"{what} metadata must map names to strings")
     return metadata
