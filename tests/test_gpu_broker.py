@@ -696,17 +696,25 @@ def test_reattach_uses_the_brokers_granted_ttl_for_the_next_heartbeat() -> None:
     broker = FakeBroker(ttl_s=0.06, forget_on_beat=True)
     with _coordinator(broker, ttl_s=60.0).lease(caller="x", min_vram_mb=1):
         assert _wait_for(lambda: len(broker.requests) == 2)
-        assert _wait_for(lambda: len(broker.beats) >= 2, timeout=0.5)
+        beats_at_reattach = len(broker.beats)
+        # Beats from before the reattach must not count: only a granted 0.06s TTL produces two more within 0.5s.
+        assert _wait_for(lambda: len(broker.beats) >= beats_at_reattach + 2, timeout=0.5)
 
 
 async def test_async_reattach_uses_the_brokers_granted_ttl_for_the_next_heartbeat() -> None:
     broker = FakeBroker(ttl_s=0.06, forget_on_beat=True)
     async with _coordinator(broker, ttl_s=60.0).alease(caller="x", min_vram_mb=1):
         for _ in range(100):
-            if len(broker.beats) >= 2:
+            if len(broker.requests) == 2:
                 break
             await asyncio.sleep(0.005)
-        assert len(broker.requests) == 2 and len(broker.beats) >= 2
+        assert len(broker.requests) == 2
+        beats_at_reattach = len(broker.beats)
+        for _ in range(100):
+            if len(broker.beats) >= beats_at_reattach + 2:
+                break
+            await asyncio.sleep(0.005)
+        assert len(broker.beats) >= beats_at_reattach + 2
 
 
 @dataclass
