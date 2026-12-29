@@ -51,18 +51,50 @@ for (const [name, text, want] of CASES) {
   });
 }
 
+/** Fail instead of hanging when a frame never arrives. */
+function arrived(frame: Promise<SseFrame>, label: string): Promise<SseFrame> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label}: no frame`)), 1000);
+    frame.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 test("delivers a frame as soon as it ends, before the stream does", async () => {
-  for (const end of ["\n\n", "\r\n\r\n", "\r\r"]) {
+  // A CR at the end of the buffer is ambiguous: the next byte may be LF, and "\r\n" is one line ending.
+  // Only an unambiguous terminator can be required to dispatch before more bytes arrive.
+  for (const end of ["\n\n", "\r\n\r\n"]) {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
-    let arrived!: (frame: SseFrame) => void;
-    const first = new Promise<SseFrame>((resolve) => (arrived = resolve));
-    const done = readSse(body, arrived);
+    let arrivedFrame!: (frame: SseFrame) => void;
+    const first = new Promise<SseFrame>((resolve) => (arrivedFrame = resolve));
+    const done = readSse(body, arrivedFrame);
     controller.enqueue(bytes(`event: a${end.slice(0, end.length / 2)}data: {"n":1}${end}`));
-    assert.deepEqual(await first, A);
+    assert.deepEqual(await arrived(first, JSON.stringify(end)), A);
     controller.close();
     await done;
   }
+});
+
+test("delivers a CR-terminated frame once a following non-LF byte ends the ambiguity", async () => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+  let arrivedFrame!: (frame: SseFrame) => void;
+  const first = new Promise<SseFrame>((resolve) => (arrivedFrame = resolve));
+  const done = readSse(body, arrivedFrame);
+  controller.enqueue(bytes('event: a\rdata: {"n":1}\r\r'));
+  controller.enqueue(bytes("x"));
+  assert.deepEqual(await arrived(first, "bare CR"), A);
+  controller.close();
+  await done;
 });
 
 test("a handler that throws stops the read, cancels the stream and frees it", async () => {
