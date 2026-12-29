@@ -18,6 +18,7 @@ from argus_cortex.gpu import (
     NullCoordinator,
     aregistered,
     lease_failure,
+    parse_priority,
     registered,
 )
 from argus_cortex.gpu_broker import BrokerError as BrokerErrorFromBroker
@@ -206,3 +207,22 @@ async def test_aregistered_still_enters_a_coordinator() -> None:
     async with aregistered(NullCoordinator()):
         entered.append("local")
     assert entered[-1] == "local"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, "interactive"), ("  ", "interactive"), ("Batch", "batch"), ("realtime", "interactive")],
+)
+def test_parse_priority_defaults_and_lowers_to_the_highest_allowed(raw, expected) -> None:
+    assert parse_priority(raw) == expected
+
+
+def test_parse_priority_takes_a_default_and_a_ceiling() -> None:
+    assert parse_priority(None, default="batch") == "batch"
+    assert parse_priority("realtime", highest="realtime") == "realtime"
+    assert parse_priority("interactive", highest="batch") == "batch"
+
+
+def test_parse_priority_refuses_a_name_that_is_not_a_class() -> None:
+    with pytest.raises(ValueError, match="X-Argus-Priority"):
+        parse_priority("urgent")

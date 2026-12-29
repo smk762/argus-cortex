@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`@dragonhound/argus-cortex/sse`**, which reads server-sent events from a `fetch` response. It replaces the copies in
+  cull, safelight and studio, and has the fixes each of them lacked: a last event with no blank line after it isn't lost,
+  a handler that throws closes the connection, and an `error` event that isn't JSON is still reported (argus-ci#245).
+- `moderation.age` (`AgeClient`, `AgeReading`, `AgeFace`, `AgePerson`, `AgeStatus`, `AgeUnavailable`,
+  `parse_age_payload`, `min_age_from_payload`, `parse_age_years`, `ADULT_AGE`): fail-closed client for
+  argus-curator's `POST /faces?body=true` MiVOLO age check, replacing the overlapping copies in argus-puppet and
+  argus-darkroom (smk762/argus-puppet#59). It sends curator's token (`ARGUS_CURATOR_API_TOKEN`), and `sources` names
+  the estimators whose answer it accepts (`DEFAULT_SOURCES`: `mivolo`).
+- `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
+  leases at. argus-puppet and argus-darkroom each had a copy.
+- `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
+  same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
+  bytes. The default is unchanged.
+
 ### Security
 
 - `HostGuard` checks websockets too, and closes one from an untrusted `Host` with code 1008. It let every websocket through.
@@ -14,8 +30,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `limits.read_response` holds its deadline when the sender stalls. A read that was already waiting could run on to the
+  socket's own timeout; it is now cut to the time left. A shorter socket timeout still applies.
 - `SerialWorker` starts a new thread when a job kills the old one, instead of leaving the queued jobs waiting for ever.
 - `extract_tar` no longer fails with `ExtractError` when it drops a directory symlink that points outside the archive.
+
+## [0.26.0] - 2026-12-28
+
+### Added
+
+- **`@dragonhound/argus-cortex`, an npm package** in `web/`, for the TypeScript the web UIs share. Each release publishes
+  it beside the PyPI package, at the same version (ADR-0021, argus-ci#245).
+- **`@dragonhound/argus-cortex/opsec`**, the gate that refuses private addresses, home and host paths, emails,
+  `user@host` targets and denylisted terms in published docs. It replaces the copies in six web UIs and catches what each
+  of them missed. `web/README.md` lists what changes for a repo that moves to it.
 
 ## [0.25.0] - 2026-12-28
 
@@ -1333,7 +1361,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-cortex/compare/v0.22.0...v0.23.0

@@ -1,7 +1,8 @@
-name: Release to PyPI
+name: Release to PyPI and npm
 
 # Top-level (non-reusable) on purpose: PyPI trusted publishing cannot run inside
-# a reusable workflow. Keep this file in sync across the suite via `copier update`.
+# a reusable workflow. Keep this file in sync across the suite via `copier update`;
+# publish-npm is this repo's own.
 
 on:
   push:
@@ -18,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv build
@@ -54,7 +55,7 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Install wheel and smoke-test import
@@ -99,6 +100,53 @@ jobs:
           # A re-run of the whole workflow (github-release or dispatch-stages failed) meets files PyPI already
           # took. Without this the upload fails, and the two jobs gated on this one's success never run again.
           skip-existing: true
+
+  publish-npm:
+    # web/ as @dragonhound/argus-cortex, at the tag's version (ADR-0021). Beside the PyPI upload, never ahead of or gating it:
+    # either registry can fail without withholding the other, and a failure here still marks the run failed.
+    # npm trusted publishing: no token, but the package's settings on npmjs.com must name this repo, release.yml and the
+    # npm environment. It needs a package that exists, so the first version is published by hand (web/README.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: test-install
+    environment: npm
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Is this version one npm should get?
+        # PEP 440 spells a pre-release 1.0.0rc1, which npm refuses, and no UI pins one: skip it. A version npm already
+        # took is skipped too, so a re-run of the workflow passes.
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          publish=true
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$version is not a plain release: not publishing to npm."
+            publish=false
+          elif [ "$(npm view "@dragonhound/argus-cortex@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "npm already has $version."
+            publish=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version
+      - if: steps.version.outputs.publish == 'true'
+        run: npm test
+      - if: steps.version.outputs.publish == 'true'
+        run: npm publish
 
   github-release:
     # The GitHub Release is the last step, so it only appears once the version is

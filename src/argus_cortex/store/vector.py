@@ -26,6 +26,7 @@ call in ``asyncio.to_thread(...)``.
 from __future__ import annotations
 
 import functools
+import threading
 import uuid
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
@@ -231,19 +232,23 @@ class QdrantVectorStore:
         self.timeout = timeout
         self._client_obj = client  # injectable qdrant client (tests)
         self._models_obj = models  # injectable qdrant.models namespace (tests)
+        self._client_lock = threading.Lock()
 
     # -- client / models -------------------------------------------------------
 
     def _client(self) -> Any:
-        if self._client_obj is None:
-            qc = require_extra("qdrant_client", "qdrant", feature="qdrant vector store")
-            kwargs: dict[str, Any] = {}
-            if self.api_key:
-                kwargs["api_key"] = self.api_key
-            if self.timeout is not None:
-                kwargs["timeout"] = self.timeout
-            self._client_obj = qc.QdrantClient(url=self.url, **kwargs)
-        return self._client_obj
+        with self._client_lock:
+            client = self._client_obj
+            if client is None:
+                qc = require_extra("qdrant_client", "qdrant", feature="qdrant vector store")
+                kwargs: dict[str, Any] = {}
+                if self.api_key:
+                    kwargs["api_key"] = self.api_key
+                if self.timeout is not None:
+                    kwargs["timeout"] = self.timeout
+                client = qc.QdrantClient(url=self.url, **kwargs)
+                self._client_obj = client
+            return client
 
     def _models(self) -> Any:
         if self._models_obj is None:
@@ -340,11 +345,13 @@ class QdrantVectorStore:
         return wrap_errors(op, errors=_qdrant_error_types(), label="search")
 
     def close(self) -> None:
-        if self._client_obj is not None:
-            close = getattr(self._client_obj, "close", None)
+        with self._client_lock:
+            client = self._client_obj
+            self._client_obj = None
+        if client is not None:
+            close = getattr(client, "close", None)
             if callable(close):
                 close()
-            self._client_obj = None
 
 
 def open_vector_store(config: StoreConfig | None = None) -> VectorStore:

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import re
 import stat
@@ -64,6 +65,7 @@ __all__ = [
     "env_flag",
     "environ",
     "get",
+    "get_float",
     "get_int",
     "parse_env",
     "read_suite_file",
@@ -438,6 +440,33 @@ def get_int(name: str | Setting, default: int) -> int:
 
 
 _not_int: set[str] = set()
+_not_float: set[str] = set()
+
+
+def get_float(name: str | Setting, default: float) -> float:
+    """The setting *name* as a finite ``float``, read as :func:`get_int` reads an int; *default* when unset or blank.
+
+    A value that is not a finite number (unparseable, ``nan``, ``inf``, ``-inf``) logs a warning naming the variable
+    (never the value) once per name and returns *default*, instead of crashing the import that reads it.
+
+    *name* may be a declared :class:`Setting`, so a renamed variable's old names are still read.
+    """
+    if isinstance(name, Setting):
+        raw, name = name.get(), name.name
+    else:
+        raw = get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        if name not in _not_float:  # once per name: a caller may read it on every request
+            _not_float.add(name)
+            _log.warning("setting %s is not a finite number; using the default %r", name, default)
+        return default
+    return value
 
 
 def source(name: str) -> str | None:

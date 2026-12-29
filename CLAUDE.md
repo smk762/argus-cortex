@@ -60,5 +60,7 @@ merge to a person. To run one locally, build both wheels and see `consumers/chec
 CI runs via the shared [`argus-ci`](https://github.com/smk762/argus-ci) reusable workflow (ruff + pytest with the `dev`
 extra, which installs the real psycopg/qdrant/minio/starlette clients so each store's live driver path is exercised,
 not just fakes). Release publishes to PyPI (OIDC trusted publishing) on `v*` tags: **no container image, this is a
-library**. Scaffolded from [`argus-pkg-template`](https://github.com/smk762/argus-pkg-template); run `copier update`
+library**. The same tag publishes `web/` to npm as `@dragonhound/argus-cortex`
+([ADR-0021](docs/adr/0021-share-typescript-through-an-npm-package-in-cortex.md)); its version comes from the tag, so leave
+`0.0.0-dev` in `web/package.json`. Scaffolded from [`argus-pkg-template`](https://github.com/smk762/argus-pkg-template); run `copier update`
 to pull tooling changes.
