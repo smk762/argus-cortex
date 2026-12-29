@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
   bytes. The default is unchanged.
 
+### Security
+
+- `HostGuard` checks websockets too, and closes one from an untrusted `Host` with code 1008. It let every websocket through.
+- A `Host` with userinfo, a path, whitespace or a bad port is refused. `evil.example@localhost` was read as `localhost`.
+
 ### Fixed
 
 - `@dragonhound/argus-cortex/opsec` reports an address whose local part, a domain label, or the number of labels is
