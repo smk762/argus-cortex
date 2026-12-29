@@ -102,6 +102,7 @@ admin_insecure_refusal(listen_host) -> str | None             # why the opt-out 
 ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 ConsumerTokens(env_var, *, on_skipped=...)                    # "name:token" pairs; .pairs(), .consumer(header) -> name | None
 consumer_bearer(tokens, *, insecure=None, listen_host=None, on_call=...)  # a dependency returning the caller's name
+consumer_opt_out(insecure, listen_host) -> bool               # does that dev opt-out apply now, for /health
 loopback_only(listen_host) -> bool                            # listens on loopback and publishes on it: a dev opt-out's bind
 published_on_loopback(listen_host) -> bool                    # weaker: for api_token's open_without_token
 ```
@@ -123,9 +124,9 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | Neither token nor opt-out | `503` naming the token variable and what the opt-out still lacks; never a value | "Closed" should say how to open it, so nobody reaches for `open_when_unset=True` instead |
 | `open_when_unset` | Stays public, unchanged | Owner decision (ai-code-auditor#771). The suite rule flags a literal `True` outside cortex, so new uses go through `admin_bearer` |
 | A route that must know who is calling | `consumer_bearer`: one variable of `name:token` pairs, one token per service, and the dependency returns the name. No usable pair is `503`; a missing or unknown token is `401` | A shared token can't say who deleted something, and rotating it means changing every caller at once (argus-echo's voice clones, smk762/argus-echo#401) |
-| A bad entry in that list | Skipped, and reported once by its position: a malformed name, a token under 16 characters, or a token an earlier entry has | One typo must not close the route to everyone else or give one token two names. The entry is never logged: it may hold a token |
+| A bad entry in that list | Skipped, and reported once by its position: a malformed name, a token under 16 characters or not valid UTF-8, or a token an earlier entry has | One typo must not close the route to everyone else or give one token two names. The entry is never logged: it may hold a token |
 | Its dev opt-out | Only if the route names one (`insecure=`), only while no usable pair is set, and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
-| Its log | `on_call` gets the outcome, the route and the consumer's name, never a token | Each service keeps its own event names |
+| Its log | `on_call` gets the outcome, the route and the consumer's name, never a token. The route holds the path the client sent, so escape it | Each service keeps its own event names |
 
 #### Migrating a hand-written admin check
 

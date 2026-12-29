@@ -4,6 +4,7 @@ shared versions must answer as they did."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
@@ -12,8 +13,10 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import example, given
 from hypothesis import strategies as st
+from starlette.datastructures import URL
+from starlette.requests import HTTPConnection
 
-from argus_cortex import auth
+from argus_cortex import auth, server
 from argus_cortex.auth import PUBLISHED_BIND, ConsumerCall, ConsumerTokens, consumer_bearer
 from argus_cortex.net import is_loopback_host
 from argus_cortex.server import api_token, api_token_required
@@ -86,6 +89,11 @@ def test_a_skipped_entry_is_reported_once_by_position_and_never_echoed(
         ConsumerTokens(VAR).pairs()
     assert len(caplog.records) == 4 and VAR in caplog.text
     assert MASK not in caplog.text and "Upper" not in caplog.text and "short" not in caplog.text
+
+
+def test_an_undecodable_token_closes_the_route_to_nobody_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(VAR, f"typo:abcdefghijklmnop\udce9 argus-mask:{MASK}")  # a raw byte in the environment
+    assert ConsumerTokens(VAR).consumer(f"Bearer {MASK}") == "argus-mask"
 
 
 def test_the_consumer_is_found_whichever_token_it_sends(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -174,9 +182,37 @@ def test_the_default_log_names_the_consumer_and_never_a_token(
     with caplog.at_level(logging.INFO, logger="argus_cortex.auth"):
         client.delete("/clones/a%0Aforged", headers=bearer(MASK))
         client.delete("/clones/a", headers=bearer("wrong-token-0123456789"))
-    assert "argus-mask" in caplog.messages[0] and "\n" not in caplog.messages[0]
+        client.delete("/clones/a%0Aforged", headers=bearer("wrong-token-0123456789"))
+        monkeypatch.setenv(VAR, "")
+        monkeypatch.setenv(OPEN, "1")
+        monkeypatch.setenv(PUBLISHED_BIND, LOOP)
+        client.delete("/clones/a%0Aforged")
+    assert "argus-mask" in caplog.messages[0] and len(caplog.messages) == 4
     assert caplog.messages[1].startswith("refused")
+    for message in (caplog.messages[0], *caplog.messages[2:]):
+        assert "a\\nforged" in message and "\n" not in message
     assert MASK not in caplog.text and "wrong-token" not in caplog.text
+
+
+@pytest.mark.parametrize("host", ["x/clones/other?", "["])
+def test_the_host_header_cannot_change_the_logged_route(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    monkeypatch.setenv(VAR, PAIRS)
+    calls: list[ConsumerCall] = []
+    scope = {"type": "http", "method": "DELETE", "path": "/clones/victim", "query_string": b""}
+    scope["headers"] = [(b"host", host.encode()), (b"authorization", f"Bearer {MASK}".encode())]
+    # Starlette before 1.2 builds this URL from the Host header; stand in for it on any version.
+    monkeypatch.setattr(HTTPConnection, "url", URL(f"http://x/clones/other?{len(host)}"))
+    require = consumer_bearer(ConsumerTokens(VAR), on_call=calls.append)
+    assert asyncio.run(require(HTTPConnection(scope))) == "argus-mask"
+    assert calls == [ConsumerCall("allowed", "DELETE /clones/victim", "argus-mask")]
+
+
+def test_a_callable_listen_host_is_read_on_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(OPEN, "1")
+    monkeypatch.setenv(PUBLISHED_BIND, LOOP)
+    hosts = iter([LOOP, ANY, LOOP])
+    client = make_app(listen=lambda: next(hosts))
+    assert [client.delete("/clones/a").status_code for _ in range(3)] == [200, 503, 200]
 
 
 # ── the bind checks ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,6 +280,17 @@ def test_a_consumers_token_passes_the_caller_gate_as_in_echo(
     if want == 401:
         assert reply.headers["www-authenticate"] == "Bearer"
     assert client.get("/speak").status_code == client.post("/clone").status_code == 200
+
+
+def test_the_caller_gate_compares_every_token_even_after_a_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(API, CALLER)
+    monkeypatch.setenv(VAR, PAIRS)
+    compared: list[str] = []
+    real = auth.check_bearer
+    for module in (auth, server):
+        monkeypatch.setattr(module, "check_bearer", lambda header, token: compared.append(token) or real(header, token))
+    assert caller_app().post("/speak", headers=bearer(CALLER)).status_code == 200
+    assert compared == [CALLER, MASK, COMPOSER]
 
 
 def test_without_consumers_a_named_token_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -81,6 +81,7 @@ __all__ = [
     "bearer",
     "check_bearer",
     "consumer_bearer",
+    "consumer_opt_out",
     "loopback_only",
     "published_on_loopback",
 ]
@@ -206,7 +207,9 @@ def loopback_only(listen_host: str | None) -> bool:
     opt-out needs. A container listening on ``0.0.0.0`` never qualifies, whatever it publishes, because every container
     on its network reaches it. An unknown *listen_host* (``None``, ``""``) doesn't either."""
     published = settings.get(PUBLISHED_BIND)
-    return bool(listen_host and published) and is_loopback_host(listen_host) and is_loopback_host(published)
+    if not listen_host or not published:
+        return False
+    return is_loopback_host(listen_host) and is_loopback_host(published)
 
 
 def published_on_loopback(listen_host: str | None) -> bool:
@@ -218,7 +221,7 @@ def published_on_loopback(listen_host: str | None) -> bool:
     never for a dev opt-out.
     """
     bind = settings.get(PUBLISHED_BIND) or listen_host
-    return bool(bind) and is_loopback_host(bind)
+    return is_loopback_host(bind) if bind else False
 
 
 # ── named consumers ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -227,6 +230,14 @@ def published_on_loopback(listen_host: str | None) -> bool:
 CONSUMER_TOKEN_MIN_LEN = 16
 _CONSUMER_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _OPT_OUT = frozenset({"1", "true", "yes"})
+
+
+def _utf8(token: str) -> bool:
+    try:
+        token.encode()
+    except UnicodeEncodeError:  # a byte the environment could not decode
+        return False
+    return True
 
 
 def _warn_skipped(variable: str, entry: int, reason: str) -> None:
@@ -259,6 +270,8 @@ class ConsumerTokens:
             name, _, token = entry.partition(":")
             if not _CONSUMER_NAME.fullmatch(name) or len(token) < CONSUMER_TOKEN_MIN_LEN:
                 reason = f"not name:token, with a lower-case name and a token of {CONSUMER_TOKEN_MIN_LEN}+ characters"
+            elif not _utf8(token):
+                reason = "its token is not valid UTF-8"
             elif token in taken:
                 reason = "its token is already another entry's"
             else:
@@ -281,7 +294,10 @@ class ConsumerTokens:
 
 
 class ConsumerCall(NamedTuple):
-    """One call to a :func:`consumer_bearer` route, for the service's log. It never holds a token."""
+    """One call to a :func:`consumer_bearer` route, for the service's log. It never holds a token.
+
+    *route* holds the decoded path the client sent, which may contain a newline: escape it (``%r``, JSON) in a log.
+    """
 
     outcome: Literal["allowed", "refused", "insecure"]  # insecure: the dev opt-out let it in
     route: str  # "DELETE /clones/abc"
@@ -297,7 +313,9 @@ def _log_call(call: ConsumerCall) -> None:
         _log.warning("%r is open: no consumer token is set and its dev opt-out is on", call.route)
 
 
-def _opted_out(insecure: str | Setting | None, listen_host: str | Callable[[], str | None] | None) -> bool:
+def consumer_opt_out(insecure: str | Setting | None, listen_host: str | Callable[[], str | None] | None) -> bool:
+    """Whether a :func:`consumer_bearer` route's dev opt-out applies now: the variable *insecure* is ``1``, ``true`` or
+    ``yes`` and :func:`loopback_only` holds. For a ``/health`` that says whether a token is needed."""
     if insecure is None or _token(insecure).lower() not in _OPT_OUT:
         return False
     return loopback_only(listen_host() if callable(listen_host) else listen_host)
@@ -319,9 +337,10 @@ def consumer_bearer(
     """
 
     async def require_consumer(conn: HTTPConnection) -> str | None:
-        route = f"{conn.scope.get('method', '')} {conn.url.path}"
+        # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.
+        route = f"{conn.scope.get('method', '')} {conn.scope['path']}"
         if not tokens.pairs():
-            if _opted_out(insecure, listen_host):
+            if consumer_opt_out(insecure, listen_host):
                 on_call(ConsumerCall("insecure", route, None))
                 return None
             raise HTTPException(status_code=503, detail=f"{tokens.name} is not configured, so this route is closed")
