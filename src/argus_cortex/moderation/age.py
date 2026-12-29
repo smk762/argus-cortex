@@ -87,9 +87,18 @@ class AgeReading(BaseModel):
     people: list[AgePerson] = Field(default_factory=list)
 
     def min_age(self) -> float | None:
-        """The lowest age estimate across every face and body, or ``None`` when nobody was found."""
+        """The lowest age estimate across every face and body, or ``None`` when nobody was found.
+
+        A person without an estimate counts by the face they are matched to. One matched to no face in the reading
+        has no known age, so this raises :class:`AgeUnavailable` rather than answer for the others, or ``None``.
+        :func:`parse_age_payload` never returns such a reading, but one can be built directly.
+        """
         ages = [f.age_estimate_years for f in self.faces]
-        ages.extend(p.age_estimate_years for p in self.people if p.age_estimate_years is not None)
+        for person in self.people:
+            if person.age_estimate_years is not None:
+                ages.append(person.age_estimate_years)
+            elif person.face_index is None or not 0 <= person.face_index < len(self.faces):
+                raise AgeUnavailable("a person was found without an age estimate")
         return min(ages) if ages else None
 
 
