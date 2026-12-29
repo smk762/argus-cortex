@@ -201,6 +201,7 @@ _ARCHIVE_ERRORS: tuple[type[Exception], ...] = (
     EOFError,
     RuntimeError,
     ValueError,
+    OverflowError,  # zipfile: a member offset of 2**63 or more
 )
 with contextlib.suppress(ImportError):  # a CPython built without liblzma: tarfile and zipfile import without it too
     from lzma import LZMAError

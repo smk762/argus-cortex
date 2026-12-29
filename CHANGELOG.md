@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (also on `api_token_required`) may be a callable read on every request. The defaults are unchanged.
 - `consent.consent_id_from`: check the form of a consent record id that a client sent.
 
+### Fixed
+
+- `limits.read_member` raises `BadInput`, not `OverflowError`, for a zip member whose offset is 2**63 or more. A server
+  that turns `ValueError` into a `4xx` answered `500` for one.
+
 ## [0.27.0] - 2026-12-29
 
 **Upgrading, in short:** the new helpers are opt-in. A service that uses `HostGuard` now refuses websockets from an
