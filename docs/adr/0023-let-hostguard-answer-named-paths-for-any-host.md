@@ -40,10 +40,11 @@ open paths and says why those two stay.
 ## Decision
 
 - `HostGuard(app, trusted_hosts=(), *, open_paths=())` skips the `Host` check for an HTTP request whose path is in
-  *open_paths*. The match is exact: no prefixes, and no trailing-slash or case folding.
+  *open_paths*, including when the `Host` header is missing. The match is exact: no prefixes, and no trailing-slash or
+  case folding.
 - A websocket is checked on every path, open or not.
 - A service opens only paths that hold nothing private, because a DNS-rebound page can read them.
-- A missing `Host` is still refused, and the refusal is still `403` `{"detail": "untrusted Host"}`.
+- Outside *open_paths*, a missing `Host` is still refused, and the refusal is still `403` `{"detail": "untrusted Host"}`.
 - Everything else in ADR-0016 stands. Checked by the `HostGuard` rows in INVARIANTS.md.
 
 ## Consequences
