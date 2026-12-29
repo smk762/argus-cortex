@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
+**Upgrading, in short:** the new helpers are opt-in. A service that uses `HostGuard` now refuses websockets from an
+untrusted `Host` (under Security): **if a client opens one by a DNS name, add that name to `trusted_hosts`.**
+
+### Added
+
+- **`@dragonhound/argus-cortex/sse`**, which reads server-sent events from a `fetch` response. It replaces the copies in
+  cull, safelight and studio, and has the fixes each of them lacked: a last event with no blank line after it isn't lost,
+  a handler that throws closes the connection, and an `error` event that isn't JSON is still reported (argus-ci#245).
+- `moderation.age` (`AgeClient`, `AgeReading`, `AgeFace`, `AgePerson`, `AgeStatus`, `AgeUnavailable`,
+  `parse_age_payload`, `min_age_from_payload`, `parse_age_years`, `ADULT_AGE`): fail-closed client for
+  argus-curator's `POST /faces?body=true` MiVOLO age check, replacing the overlapping copies in argus-puppet and
+  argus-darkroom (smk762/argus-puppet#59). It sends curator's token (`ARGUS_CURATOR_API_TOKEN`), and `sources` names
+  the estimators whose answer it accepts (`DEFAULT_SOURCES`: `mivolo`).
+- `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
+  leases at. argus-puppet and argus-darkroom each had a copy.
+- `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
+  same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
+  bytes. The default is unchanged.
+- `server.HostGuard(open_paths=...)`: exact paths that answer any `Host`, such as `/metrics` scraped by service name.
+  Empty by default, so nothing changes for current users. Websockets are always checked (#475, ADR-0023).
+
+### Security
+
+- `HostGuard` checks websockets too, and closes one from an untrusted `Host` with code 1008. It let every websocket through.
+- A `Host` with userinfo, a path, whitespace or a bad port is refused. `evil.example@localhost` was read as `localhost`.
+
+### Fixed
+
+- `@dragonhound/argus-cortex/opsec` reports an address whose local part, a domain label, or the number of labels is
+  past EMAIL's RFC caps. Those used to pass both the email rule and the `user@host` rule.
+- `limits.read_response` holds its deadline when the sender stalls. A read that was already waiting could run on to the
+  socket's own timeout; it is now cut to the time left. A shorter socket timeout still applies.
+- `SerialWorker` starts a new thread when a job kills the old one, instead of leaving the queued jobs waiting for ever.
+- `extract_tar` no longer fails with `ExtractError` when it drops a directory symlink that points outside the archive.
+
 ## [0.26.0] - 2026-12-28
 
 ### Added
@@ -838,7 +875,17 @@ file, where it switches every service that reads that file.
   `max_pixels` for that one header read, under a lock; caps at or below the default are unaffected.
 - **Vector: an int Qdrant refuses and the string that spells it no longer share a point.** `normalise_point_id(-1)`
   and `normalise_point_id("-1")` hashed to the same UUID. Hashed ints now have their own namespace. A point
-  stored under a negative or over-64-bit int id moves: re-upsert it. Ints in range and string keys are unchanged.
+  stored under a negative or over-64-bit int id moves: see **Migration** below.
+- **Vector: a key that is itself a canonical version-5 UUID is hashed**, in a namespace of its own. It used to pass
+  through as the point id, where it could land on another key's hashed id. A point stored under such a key moves too.
+  Ints in range, other UUIDs and other string keys are unchanged.
+- **Migration for both, if you stored points before 0.14.0:** nothing moves them for you. An upsert of the key writes a
+  second point and leaves the old one, and a search can return both. For each collection, scroll the points and take
+  those whose payload has a number (not a string) in `_point_id`, or whose own id is a version-5 UUID with no
+  `_point_id`. Upsert each again under its key (the `_point_id` value, or the point's id), then delete the old point by
+  its old id, unless that id is now the key's own (`normalise_point_id(key)`: the point was written by 0.14.0 or later).
+  Go by the keys in your own records for points written before 0.6.0, which carry no `_point_id` (a hashed string key
+  looks like a version-5 UUID key there), and for an int over 64 bits, which the payload may return as a rounded float.
 - **OCR: `normalize_text` keeps combining marks.** Vowel signs, viramas and tone marks (Devanagari, Thai, Arabic,
   uncommon Latin diacritics) were dropped as non-alphanumeric, so words differing only by a mark compared equal.
 - **Moderation: an integer score too large for a float is refused** as not a number, where it raised
@@ -1333,7 +1380,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0

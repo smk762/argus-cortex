@@ -41,8 +41,9 @@ Each GPU service's compose file mounts the directory at the same path and joins 
 
 Without `ARGUS_GPU_LEASE_PATH`, the lock is `/run/argus-gpu/argus-gpu.lock` when that directory exists, else
 `$XDG_RUNTIME_DIR/argus-gpu.lock` when that directory exists, else `<tempdir>/argus-gpu-<uid>.lock` (a fixed name in a
-shared tempdir would let another uid plant or hold the path). That tempdir path is not a lease a shared host should
-take: its directory is world-writable, and the next paragraph refuses a lease there. Shared hosts use
+shared tempdir would let another uid plant or hold the path). That tempdir path is refused by default because its
+directory is world-writable (see the rule below; it is only usable with `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR=1`, and is not a
+lease a shared host should take). Shared hosts use
 `/run/argus-gpu`, mode `3770`, group `argus`. The lease makes the file `0660` when it owns it, whatever
 the umask, and narrows a file an older cortex made `0666`. A file that stays open to other users (a pre-existing
 `0666` this process does not own, or a chmod that did not stick) is refused, not used. It still refuses a symlink

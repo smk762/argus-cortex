@@ -7,8 +7,9 @@ import asyncio
 import pytest
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse, StreamingResponse
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from argus_cortex.server import (
     FALSY,
@@ -316,6 +317,116 @@ def test_cross_site_allows_same_host_shorthand_and_trailing_dot() -> None:
     assert shorthand.post("/", headers={"Origin": "http://127.1:8100"}).status_code == 200
     dotted = TestClient(_app(cross_site_refuse([])), base_url="http://localhost.:8100")
     assert dotted.post("/", headers={"Origin": "http://localhost.:8100"}).status_code == 200
+
+
+@pytest.mark.parametrize("bad_host", [b"attacker.example@localhost", b"localhost/evil", b"localhost:99999"])
+def test_host_guard_refuses_userinfo_and_malformed_host(bad_host: bytes) -> None:
+    seen: list[str] = []
+
+    async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+        seen.append(scope["type"])
+
+    guard = HostGuard(inner)
+    scope = {"type": "http", "method": "GET", "path": "/", "headers": [(b"host", bad_host)]}
+
+    async def receive():  # noqa: ANN202
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    sent: list[dict] = []
+
+    async def send(message):  # noqa: ANN001,ANN202
+        sent.append(message)
+
+    asyncio.run(guard(scope, receive, send))
+    assert seen == []
+    assert sent[0]["status"] == 403
+
+    client = TestClient(_app(cross_site_refuse([])), base_url="http://127.0.0.1:8100")
+    resp = client.post(
+        "/",
+        headers={"Host": "attacker.example@localhost", "Origin": "http://attacker.example@localhost"},
+    )
+    assert resp.status_code == 403
+
+
+def test_host_guard_gates_websockets_and_passes_lifespan() -> None:
+    entered: list[str] = []
+
+    async def ws_endpoint(websocket):  # noqa: ANN001,ANN202
+        entered.append("ws")
+        await websocket.accept()
+        await websocket.send_text("ok")
+        await websocket.close()
+
+    def ws_app(trusted_hosts: tuple[str, ...] = ()) -> Starlette:
+        app = Starlette(routes=[WebSocketRoute("/ws", ws_endpoint)])
+        app.add_middleware(HostGuard, trusted_hosts=trusted_hosts)
+        return app
+
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        TestClient(ws_app()).websocket_connect("/ws", headers={"host": "rebind.example"}),
+    ):
+        pass
+    assert exc_info.value.code == 1008
+    assert entered == []
+
+    with TestClient(ws_app()).websocket_connect("/ws", headers={"host": "127.0.0.1:8100"}) as ws:
+        assert ws.receive_text() == "ok"
+
+    with TestClient(ws_app(("curator.lan",))).websocket_connect("/ws", headers={"host": "curator.lan"}) as ws:
+        assert ws.receive_text() == "ok"
+
+    seen: list[str] = []
+
+    async def inner(scope, receive, send):  # noqa: ANN001,ANN202
+        seen.append(scope["type"])
+
+    async def noop(*_args):  # noqa: ANN002,ANN202
+        return None
+
+    asyncio.run(HostGuard(inner)({"type": "lifespan"}, noop, noop))
+    assert seen == ["lifespan"]
+
+
+def _open_path_app(open_paths: tuple[str, ...] = ("/metrics",)) -> Starlette:
+    async def ws_endpoint(websocket):  # noqa: ANN001,ANN202
+        await websocket.accept()
+        await websocket.close()
+
+    paths = ("/", "/metrics", "/metrics/", "/metrics/private")
+    routes = [Route(path, _echo, methods=["GET"]) for path in paths]
+    app = Starlette(routes=[*routes, WebSocketRoute("/metrics", ws_endpoint)])
+    app.add_middleware(HostGuard, open_paths=open_paths)
+    return app
+
+
+def test_host_guard_open_paths_answer_any_host_and_nothing_else_does() -> None:
+    client = TestClient(_open_path_app(), base_url="http://scout:8400")
+    assert client.get("/metrics").status_code == 200
+    assert client.get("/metrics", headers={"Host": "a@b"}).status_code == 200
+    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "//metrics"):
+        assert client.get(path).status_code == 403, path
+
+
+def test_host_guard_opens_no_path_by_default() -> None:
+    client = TestClient(_open_path_app(()), base_url="http://scout:8400")
+    for path in ("/", "/health", "/metrics"):
+        assert client.get(path).status_code == 403, path
+
+
+def test_host_guard_checks_a_websocket_on_an_open_path() -> None:
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        TestClient(_open_path_app()).websocket_connect("/metrics", headers={"host": "rebind.example"}),
+    ):
+        pass
+    assert exc_info.value.code == 1008
+
+
+def test_host_guard_refuses_open_paths_given_as_one_string() -> None:
+    with pytest.raises(TypeError, match="open_paths"):
+        HostGuard(_open_path_app(), open_paths="/metrics")
 
 
 # ── BodyCap ──────────────────────────────────────────────────────────────────

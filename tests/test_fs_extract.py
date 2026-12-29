@@ -180,6 +180,22 @@ def test_a_link_the_data_filter_lets_through_is_still_refused(dest: Path, monkey
     assert not os.path.lexists(dest / "up")
 
 
+def test_an_escaping_directory_symlink_is_dropped_without_breaking_os_walk(
+    tmp_path: Path, dest: Path, monkeypatch
+) -> None:
+    """An escaping symlink to an existing directory appears in os.walk's dirnames; unlinking it must prune it."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setattr(tarfile, "data_filter", lambda member, path: member)
+    members = [("file", "ok.txt", ""), ("symlink", "escape_dir", str(outside))]
+    with archive(*members) as tar, pytest.raises(tarfile.ExtractError, match="links that lead out of the tree"):
+        extract_tar(tar, dest)
+    assert [p.name for p in dest.iterdir()] == ["kept.txt"]
+    with archive(*members) as tar:
+        assert extract_tar(tar, dest, drop_escaping_links=True) == ["escape_dir"]
+    assert (dest / "ok.txt").is_file() and not os.path.lexists(dest / "escape_dir")
+
+
 def _cross_device(monkeypatch) -> None:
     """Make every rename out of the staging tree fail with ``EXDEV``, including ``os.rename``."""
     real_path = Path.rename

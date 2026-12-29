@@ -38,8 +38,10 @@ import base64
 import binascii
 import contextlib
 import io
+import json
 import math
 import os
+import socket
 import stat
 import tarfile
 import time
@@ -59,6 +61,7 @@ __all__ = [
     "DEFAULT_SAMPLE_RATES",
     "Audio",
     "BadInput",
+    "TimeStretcher",
     "TooLarge",
     "decode_base64",
     "open_audio",
@@ -68,6 +71,8 @@ __all__ = [
     "read_member",
     "read_response",
     "read_upload",
+    "safetensors_metadata",
+    "time_stretch",
 ]
 
 CHUNK = 1024 * 1024
@@ -130,14 +135,22 @@ async def read_upload(upload: Any, max_bytes: int, *, what: str = "upload", chun
             raise TooLarge(what, max_bytes)
 
 
+def _socket_of(resp: Any) -> socket.socket | None:
+    """The socket under *resp*, an ``http.client.HTTPResponse``: ``None`` once its body has ended, or for any other
+    object. The standard library has no public way to it."""
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    return sock if isinstance(sock, socket.socket) else None
+
+
 def read_response(
     resp: Any, max_bytes: int, *, deadline: float | None = 120.0, what: str = "response body", chunk: int = 64 * 1024
 ) -> bytes:
     """The body of *resp* (``urlopen``'s answer, or any object with ``read1``), at most *max_bytes*, else
     :class:`TooLarge`. *deadline* defaults to ``120.0`` seconds (matching :func:`argus_cortex.net.fetch`); pass
-    ``None`` to disable it. Raises ``TimeoutError`` once that many seconds pass with the body unfinished; a
-    read already waiting can still take up to the socket's own timeout. A connection dropped before the declared
-    length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
+    ``None`` to disable it. Raises ``TimeoutError`` once that many seconds pass with the body unfinished: for
+    ``urlopen``'s answer each wait for data is cut to the time left (the socket's own timeout still applies when it is
+    shorter, and is put back at the end). Any other object's ``read1`` can hold the call for as long as it blocks. A
+    connection dropped before the declared length arrived is ``http.client.IncompleteRead``, as ``resp.read()`` raises.
 
     A declared ``Content-Length`` over the cap is refused before reading; a malformed one is :class:`BadInput`."""
     headers = getattr(resp, "headers", None)
@@ -145,21 +158,38 @@ def read_response(
     if declared is not None and declared > max_bytes:
         raise TooLarge(what, max_bytes)
     ends = None if deadline is None else time.monotonic() + deadline
+    late = f"{what} took longer than {deadline:g}s to arrive" if deadline is not None else ""
+    sock = None if ends is None else _socket_of(resp)
+    own = None if sock is None else sock.gettimeout()
     body = bytearray()
-    while True:
-        if ends is not None and time.monotonic() >= ends:
-            raise TimeoutError(f"{what} took longer than {deadline:g}s to arrive")
-        # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
-        part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
-        if not part:
-            # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
-            owed = getattr(resp, "length", None)
-            if isinstance(owed, int) and owed > 0:
-                raise IncompleteRead(bytes(body), owed)
-            return bytes(body)
-        body += part
-        if len(body) > max_bytes:
-            raise TooLarge(what, max_bytes)
+    try:
+        while True:
+            if ends is not None:
+                left = ends - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(late)
+                if sock is not None and _socket_of(resp) is sock:  # not once the body has ended: it may be closed
+                    sock.settimeout(left if own is None else min(own, left))
+            # read1, not read: read(n) waits for all n bytes, so a slow sender would hold it past the deadline
+            try:
+                part = resp.read1(min(chunk, max_bytes + 1 - len(body)))
+            except TimeoutError as exc:
+                if ends is not None and time.monotonic() >= ends:
+                    raise TimeoutError(late) from exc
+                raise
+            if not part:
+                # read1 ends quietly on a dropped connection; HTTPResponse.length is what it still owed (0 for a HEAD)
+                owed = getattr(resp, "length", None)
+                if isinstance(owed, int) and owed > 0:
+                    raise IncompleteRead(bytes(body), owed)
+                return bytes(body)
+            body += part
+            if len(body) > max_bytes:
+                raise TooLarge(what, max_bytes)
+    finally:
+        if sock is not None:
+            with contextlib.suppress(OSError):  # closed with the answer
+                sock.settimeout(own)
 
 
 # What reading a corrupt or unsupported member raises.
@@ -479,3 +509,158 @@ def open_audio(
     if mono:
         samples = samples.mean(axis=1, dtype=np.float32)
     return Audio(samples, rate)
+
+
+def safetensors_metadata(data: bytes, *, what: str = "safetensors") -> dict[str, str]:
+    """The ``__metadata__`` string map from a safetensors header, read as JSON (no tensors).
+
+    Raises :class:`BadInput` (a ``ValueError``) when *data* is truncated, its header is malformed or deeply nested,
+    or ``__metadata__`` does not map strings to strings.
+    """
+    if len(data) < 8:
+        raise BadInput(f"{what} is truncated")
+    header_len = int.from_bytes(data[:8], "little")
+    if header_len > len(data) - 8:
+        raise BadInput(f"{what} has a malformed header")
+    try:
+        header = json.loads(data[8 : 8 + header_len].decode("utf-8"))
+    except (ValueError, RecursionError) as exc:  # RecursionError: JSON nested past the parser's limit
+        raise BadInput(f"{what} has a malformed header: {exc}") from exc
+    if not isinstance(header, dict):
+        raise BadInput(f"{what} has a malformed header")
+    metadata = header.get("__metadata__") or {}
+    if not (isinstance(metadata, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items())):
+        raise BadInput(f"{what} metadata must map names to strings")
+    return metadata
+
+
+class TimeStretcher:
+    """Pitch-preserving time-stretch (WSOLA) that works on a stream.
+
+    Output frames of 40 ms are taken every 20 ms of output from input positions ``speed`` times as far apart, each
+    shifted by up to 10 ms to the offset that best continues the previous frame, and overlap-added under a Hann
+    window. Waveform-similarity overlap-add keeps the pitch and suits speech (no phase-vocoder phasiness), and needs
+    only a little look-ahead, so a stream can be stretched chunk by chunk. A frame is taken only once all the input it
+    may read has arrived, so the output does not depend on how the input was chunked: a stream's concatenated output
+    equals one ``push`` of the whole clip. The output is ``round(len(input) / speed)`` samples long.
+
+    Requires ``numpy`` (``pip install argus-cortex[audio]``).
+    """
+
+    def __init__(self, speed: float, sample_rate: int) -> None:
+        if not math.isfinite(speed) or speed <= 0:
+            raise ValueError("TimeStretcher: speed must be positive and finite")
+        if sample_rate < 1:
+            raise ValueError("TimeStretcher: sample_rate must be positive")
+        try:
+            import numpy as np
+        except ImportError as exc:  # pragma: no cover
+            raise ImportError("TimeStretcher requires numpy: pip install argus-cortex[audio]") from exc
+
+        self.speed = float(speed)
+        self._frame = max(4, 2 * (int(sample_rate * 0.02) // 2) * 2)  # 40 ms, even, so the hop is half of it
+        self._hop = self._frame // 2  # synthesis hop
+        self._tol = self._hop // 2  # search +-10 ms
+        n = np.arange(self._frame)
+        self._window = (0.5 - 0.5 * np.cos(2 * np.pi * n / self._frame)).astype(np.float64)  # periodic: sums to 1
+        self._in = np.zeros(0, dtype=np.float64)
+        self._in_base = 0  # absolute input index of self._in[0]
+        self._in_total = 0
+        # Output buffers grow geometrically (capacity past _out_len is zeros), so one push of a whole clip costs
+        # linear time, not a copy of the whole buffer per frame.
+        self._out = np.zeros(0, dtype=np.float64)
+        self._wsum = np.zeros(0, dtype=np.float64)
+        self._out_len = 0  # samples of self._out written to
+        self._out_base = 0  # absolute output index of self._out[0]
+        self._k = 0  # next frame
+        self._prev: int | None = None  # input position of the previous frame
+
+    def _available(self, end: int) -> bool:
+        return end <= self._in_base + self._in.size
+
+    def _take(self, start: int, length: int) -> np.ndarray:
+        lo = start - self._in_base
+        return self._in[lo : lo + length]
+
+    def _next_frame(self) -> bool:
+        """Overlap-add frame ``self._k`` if its input has arrived. False when it has to wait."""
+        import numpy as np
+
+        nominal = int(round(self._k * self._hop * self.speed))
+        if self._prev is None:
+            pos = nominal
+            if not self._available(pos + self._frame):
+                return False
+        else:
+            ref_start = self._prev + self._hop
+            lo = max(0, nominal - self._tol)
+            hi = nominal + self._tol
+            if not self._available(max(ref_start, hi) + self._frame):
+                return False
+            ref = self._take(ref_start, self._frame)
+            seg = self._take(lo, hi - lo + self._frame)
+            score = np.correlate(seg, ref, mode="valid")
+            pos = lo + int(np.argmax(score))
+        self._prev = pos
+        start = self._k * self._hop - self._out_base
+        end = start + self._frame
+        if end > self._out.size:
+            grown = max(end, 2 * self._out.size)
+            self._out = np.concatenate([self._out, np.zeros(grown - self._out.size)])
+            self._wsum = np.concatenate([self._wsum, np.zeros(grown - self._wsum.size)])
+        self._out_len = max(self._out_len, end)
+        self._out[start : start + self._frame] += self._window * self._take(pos, self._frame)
+        self._wsum[start : start + self._frame] += self._window
+        self._k += 1
+        return True
+
+    def _emit(self, upto: int) -> np.ndarray:
+        """Finished output up to absolute output index ``upto``, normalised by the window sum."""
+        import numpy as np
+
+        n = max(0, min(upto - self._out_base, self._out_len))
+        out, wsum = self._out[:n], self._wsum[:n]
+        done = np.divide(out, wsum, out=np.zeros_like(out), where=wsum > 1e-6).astype(np.float32)
+        self._out, self._wsum = self._out[n:], self._wsum[n:]
+        self._out_len -= n
+        self._out_base += n
+        # Input before the next frame's earliest read is never needed again.
+        keep_from = min(int(round(self._k * self._hop * self.speed)) - self._tol, (self._prev or 0) + self._hop)
+        drop = max(0, min(keep_from - self._in_base, self._in.size))
+        self._in = self._in[drop:]
+        self._in_base += drop
+        return done
+
+    def push(self, chunk: Any) -> np.ndarray:
+        """Stretch the next chunk of input; returns the output now final (possibly empty)."""
+        import numpy as np
+
+        arr = np.asarray(chunk, dtype=np.float64).reshape(-1)
+        self._in = np.concatenate([self._in, arr])
+        self._in_total += arr.size
+        while self._next_frame():
+            pass
+        # Samples before frame k's start have every contribution they will get.
+        return self._emit(self._k * self._hop)
+
+    def finish(self) -> np.ndarray:
+        """The rest of the output, once the input has ended."""
+        import numpy as np
+
+        total = int(round(self._in_total / self.speed))
+        self._in = np.concatenate([self._in, np.zeros(2 * self._frame + int(self._hop * self.speed) + 2)])
+        while self._k * self._hop < total and self._next_frame():
+            pass
+        return self._emit(total)
+
+
+def time_stretch(audio: Any, speed: float, sample_rate: int) -> Any:
+    """``audio`` played ``speed`` times as fast, pitch kept. Returns ``audio`` itself at 1.0."""
+    if speed == 1.0:
+        return audio
+    import numpy as np
+
+    stretcher = TimeStretcher(speed, sample_rate)
+    head = stretcher.push(audio)
+    tail = stretcher.finish()
+    return np.concatenate([head, tail])

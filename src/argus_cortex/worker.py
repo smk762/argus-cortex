@@ -79,23 +79,35 @@ class SerialWorker:
         _log.warning("%s: job %s crashed: %s: %s", self.name, job_id, type(exc).__name__, exc)
 
     def _run(self) -> None:
-        while True:
-            try:
-                job_id, work = self._jobs.get(timeout=self._idle_s)
-            except queue.Empty:
-                # Retire under submit()'s lock: a job queued while this thread was on its way out would otherwise
-                # find it alive and never be picked up.
-                with self._lock:
+        current = threading.current_thread()
+        try:
+            while True:
+                try:
+                    job_id, work = self._jobs.get(timeout=self._idle_s)
+                except queue.Empty:
+                    # Retire under submit()'s lock: a job queued while this thread was on its way out would otherwise
+                    # find it alive and never be picked up.
+                    with self._lock:
+                        if self._jobs.empty():
+                            self._thread = None
+                            return
+                    continue
+                try:
+                    work()
+                except Exception as exc:
+                    try:
+                        self._on_crash(job_id, exc)
+                    except Exception:
+                        _log.exception("%s: on_crash failed for job %s", self.name, job_id)
+                finally:
+                    self._discard(job_id)
+        finally:
+            # A BaseException (e.g. SystemExit) exits the loop without hitting the idle branch: retire under the
+            # lock and hand any remaining queued jobs to a replacement thread so nothing stays live forever.
+            with self._lock:
+                if self._thread is current:
                     if self._jobs.empty():
                         self._thread = None
-                        return
-                continue
-            try:
-                work()
-            except Exception as exc:
-                try:
-                    self._on_crash(job_id, exc)
-                except Exception:
-                    _log.exception("%s: on_crash failed for job %s", self.name, job_id)
-            finally:
-                self._discard(job_id)
+                    else:
+                        self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
+                        self._thread.start()

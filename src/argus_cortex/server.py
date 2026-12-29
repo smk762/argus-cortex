@@ -19,7 +19,8 @@ sends the attacker's name as ``Host``, and ADR-0012's token gates writes only.
 The ``Host`` must be an IP literal, ``localhost``, or a name in the same
 *trusted_hosts* list ``cross_site_refuse`` takes. A caller that reaches the
 service by a DNS name (a compose service name, a host name, a reverse proxy's
-forwarded ``Host``) lists that name.
+forwarded ``Host``) lists that name. *open_paths* names the few paths that answer
+any ``Host``, such as a metrics scrape by service name; it is empty by default.
 
 The guard is deliberately **pure ASGI**, not Starlette's ``BaseHTTPMiddleware``:
 ``BaseHTTPMiddleware`` runs the response through an anyio memory stream, which
@@ -53,8 +54,10 @@ Starlette ships with FastAPI, so this module lives behind the ``argus-cortex``
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex.auth import _token, bearer
@@ -79,6 +82,7 @@ __all__ = [
     "BodyCap",
     "HostGuard",
     "Refuse",
+    "UnreadyHealth",
     "WriteGuard",
     "api_token",
     "api_token_required",
@@ -236,6 +240,37 @@ class BodyCap:
             await self._refuse(scope, receive, send, cap)
 
 
+class UnreadyHealth:
+    """Pure-ASGI middleware that answers ``GET <path>`` with ``503`` (``Cache-Control: no-store``) while *check*
+    returns a non-``None`` JSON body.
+
+    Every other request, and ``<path>`` when *check* returns ``None``, goes on to the app untouched so streaming
+    endpoints are never buffered. *check* may be synchronous or asynchronous.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        check: Callable[[], Mapping[str, Any] | None | Awaitable[Mapping[str, Any] | None]],
+        *,
+        path: str = "/health",
+    ) -> None:
+        self.app = app
+        self._check = check
+        self._path = path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "GET" and scope.get("path") == self._path:
+            result = self._check()
+            body = await result if inspect.isawaitable(result) else result
+            if body is not None:
+                await JSONResponse(dict(body), status_code=503, headers={"Cache-Control": "no-store"})(
+                    scope, receive, send
+                )
+                return
+        await self.app(scope, receive, send)
+
+
 class WriteGuard:
     """Pure-ASGI gate on state-changing HTTP methods.
 
@@ -265,13 +300,20 @@ class WriteGuard:
 
 
 class HostGuard:
-    """Pure-ASGI gate on the ``Host`` of every HTTP request, reads included.
+    """Pure-ASGI gate on the ``Host`` of every HTTP and WebSocket request, reads included.
 
     ``WriteGuard`` sees only unsafe methods, so a page loaded from a DNS-rebound
-    name could still read a service bound on loopback or a LAN address. This
-    answers ``403`` ``{"detail": "untrusted Host"}`` unless the ``Host`` is an IP
-    literal, ``localhost``, or a name in *trusted_hosts* — the same list
+    name could still read a service bound on loopback or a LAN address or open a
+    WebSocket to it. This answers ``403`` ``{"detail": "untrusted Host"}`` (or
+    closes a WebSocket with code ``1008``) unless the ``Host`` is an IP literal,
+    ``localhost``, or a name in *trusted_hosts* — the same list
     :func:`cross_site_refuse` takes. A missing or unparseable ``Host`` is refused.
+    Non-HTTP/WebSocket scopes (such as ``lifespan``) pass through.
+
+    *open_paths* answer HTTP requests with any ``Host``, or none: exact paths, with
+    no prefix or trailing-slash matching (``/metrics`` does not open ``/metrics/``).
+    A DNS-rebound page can read them, so list only paths that hold nothing private,
+    such as ``/health`` or ``/metrics``. A WebSocket is always checked.
 
     Register it *after* ``WriteGuard`` and *before* ``CORSMiddleware``
     (``add_middleware`` inserts at the top of the stack, so the last added is
@@ -279,16 +321,25 @@ class HostGuard:
     is decided by the Host gate first.
     """
 
-    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = ()) -> None:
+    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = (), *, open_paths: Iterable[str] = ()) -> None:
+        if isinstance(open_paths, str):
+            # Iterated, "/metrics" would open "/".
+            raise TypeError("open_paths takes a collection of paths, not one string")
         self.app = app
         self.trusted = _trusted_host_set(trusted_hosts)
+        self.open_paths = frozenset(open_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
+        scope_type = scope["type"]
+        is_open = scope_type == "http" and scope.get("path") in self.open_paths
+        if scope_type in ("http", "websocket") and not is_open:
             host = Headers(scope=scope).get("host")
             name = _host_name(host) if host else None
             if name is None or (name not in self.trusted and not _rebind_proof(name)):
-                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+                if scope_type == "websocket":
+                    await send({"type": "websocket.close", "code": 1008, "reason": "untrusted Host"})
+                else:
+                    await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -316,12 +367,18 @@ def _host_name(hostport: str) -> str | None:
     """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased.
 
     Trailing DNS dots are stripped, so ``localhost.`` and ``curator.`` match the
-    same names as ``localhost`` and ``curator``.
+    same names as ``localhost`` and ``curator``. Values carrying userinfo, path,
+    query, fragment, whitespace or an invalid port are rejected (``None``).
     """
+    raw = hostport.strip()
+    if not raw or any(c in raw for c in "@/?#\\") or any(c.isspace() for c in raw):
+        return None
     try:
-        name = urlsplit("//" + hostport).hostname
+        parts = urlsplit("//" + raw)
+        _ = parts.port
     except ValueError:
         return None
+    name = parts.hostname
     return name.rstrip(".") if name else None
 
 
