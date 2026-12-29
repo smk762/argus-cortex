@@ -148,3 +148,27 @@ def test_no_job_is_stranded_by_a_worker_that_is_retiring() -> None:
     worker.submit("first", lambda: ran.append("first"))
     _until(lambda: len(ran) == 2)
     assert ran == ["first", "late"]
+
+
+def test_a_base_exception_retires_the_thread_and_runs_queued_jobs() -> None:
+    worker = SerialWorker("w")
+    started, release = threading.Event(), threading.Event()
+    ran: list[str] = []
+
+    class Boom(BaseException):
+        pass
+
+    def kill() -> None:
+        started.set()
+        release.wait(WAIT)
+        raise Boom("stop")
+
+    worker.submit("a", kill)
+    assert started.wait(WAIT)
+    worker.submit("b", lambda: ran.append("b"))
+    release.set()
+    _until(lambda: not worker.live())
+    assert ran == ["b"]
+    worker.submit("a", lambda: ran.append("a-again"))
+    _until(lambda: not worker.live())
+    assert ran == ["b", "a-again"]
