@@ -233,7 +233,11 @@ class AgeClient:
         sources: Iterable[str] = DEFAULT_SOURCES,
         token_env: tuple[str, ...] = (),
     ) -> None:
-        parts = urlsplit(base_url.strip())
+        try:
+            parts = urlsplit(base_url.strip())
+            port = parts.port
+        except ValueError:  # its message can quote part of a password, so it is neither repeated nor chained
+            raise ModerationConfigError("the age check URL is malformed") from None
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             raise ModerationConfigError("the age check URL must be an http(s) URL")
         base = base_url.strip().rstrip("/")
@@ -242,7 +246,7 @@ class AgeClient:
         self.token_env = token_env
         self.url = base + "/faces?body=true"
         self.health_url = base + "/health?checks=0"
-        port = parts.port or (443 if parts.scheme == "https" else 80)
+        port = port or (443 if parts.scheme == "https" else 80)
         host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
         self._allow = (f"{host}:{port}",)
         self.timeout = timeout
