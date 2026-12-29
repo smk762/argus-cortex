@@ -38,6 +38,7 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
+from argus_cortex import _http
 from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
     GpuCoordinator,
@@ -113,11 +114,7 @@ class _Unreachable(Exception):
 
 
 def _httpx() -> Any:
-    try:
-        import httpx  # noqa: PLC0415 - optional, behind the [remote] extra
-    except ImportError as exc:  # pragma: no cover - exercised only without the extra
-        raise RuntimeError("the 'broker' GPU coordinator needs: pip install argus-cortex[remote]") from exc
-    return httpx
+    return _http.require_httpx("the 'broker' GPU coordinator", error=RuntimeError)
 
 
 def _outcome(exc: BaseException) -> tuple[ReleaseOutcome, str]:

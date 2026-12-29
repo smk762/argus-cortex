@@ -178,13 +178,13 @@ def slug_id(value: str, *, fallback_prefix: str = "imported", max_len: int = 64)
     """A safe ASCII lowercase slug (matching :data:`SAFE_NAME`) derived from free text.
 
     Non-ASCII-alphanumeric runs collapse to a single ``-`` and leading/trailing dashes are stripped. When *value*
-    yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}"``.
+    yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"``.
     """
     s = (value or "").strip().lower()
     out = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in s).strip("-")
     while "--" in out:
         out = out.replace("--", "-")
-    return out[:max_len].strip("-") or f"{fallback_prefix}-{int(time.time())}"
+    return out[:max_len].strip("-") or f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"
 
 
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:

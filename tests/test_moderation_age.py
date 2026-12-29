@@ -270,17 +270,33 @@ def test_parse_age_payload_validates_sources_before_faces() -> None:
         parse_age_payload({}, sources="mivolo")
 
 
-def test_non_ascii_token_raises_age_unavailable_without_cause(monkeypatch) -> None:
+# Made-up values. A line break inside one reaches the HTTP client, whose error quotes the whole header.
+_UNSENDABLE_TOKENS = ["tökén", "made\nup", "made\rup", "made\x01up", "made\tup"]
+
+
+@pytest.mark.parametrize("token", _UNSENDABLE_TOKENS)
+def test_a_token_that_cannot_be_a_header_is_never_sent_or_shown(monkeypatch, token) -> None:
     monkeypatch.setenv("ARGUS_ENV_FILE", "off")
-    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "tökén")
-
-    def fake_fetch(target, **kwargs):
-        raise UnicodeEncodeError("ascii", kwargs["headers"]["Authorization"], 1, 2, "ordinal not in range(128)")
-
-    monkeypatch.setattr(net, "fetch", fake_fetch)
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", token)
+    fake = FakeFetch(_reply(200, {}))
+    monkeypatch.setattr(net, "fetch", fake)
     with pytest.raises(AgeUnavailable) as exc_info:
         AgeClient("http://localhost:8101").read(b"image")
+    assert not fake.calls
+    assert str(exc_info.value) == "the age check token is not printable ASCII"
     assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None
+
+
+@pytest.mark.parametrize("token", _UNSENDABLE_TOKENS)
+@pytest.mark.parametrize("needs_token", [{}, {"api_token_required": True}, {"api_token_required": False}])
+def test_status_unavailable_for_a_token_read_cannot_send(monkeypatch, needs_token, token) -> None:
+    monkeypatch.setenv("ARGUS_ENV_FILE", "off")
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", token)
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, **needs_token})))
+    st = AgeClient("http://localhost:8101").status()
+    assert not st.available
+    assert st.reason == "the age check token is not printable ASCII"
 
 
 def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
@@ -291,12 +307,17 @@ def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
 
     st = AgeClient("http://curator.lan:8101").status()
     assert not st.available
+    assert st.reason == "curator token is configured but will not be sent over plain http"
 
     monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": False})))
     st_open = AgeClient("http://curator.lan:8101").status()
     assert st_open.available
 
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
+    assert AgeClient("https://curator.lan:8101").status().available  # needed, and sent over https
+
     monkeypatch.delenv("ARGUS_CURATOR_API_TOKEN", raising=False)
     monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
     st2 = AgeClient("https://curator.lan:8101").status()
     assert not st2.available
+    assert st2.reason == "curator requires a token and none would be sent"
