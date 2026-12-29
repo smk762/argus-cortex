@@ -117,6 +117,11 @@ class TestSafetensorsMetadata:
         with pytest.raises(limits.BadInput):
             limits.safetensors_metadata(self._pack({"__metadata__": {"k": 123}}))
 
+    @pytest.mark.parametrize("bad", [[], "", 0, False, None])
+    def test_rejects_falsy_non_dict_metadata(self, bad: object) -> None:
+        with pytest.raises(limits.BadInput):
+            limits.safetensors_metadata(self._pack({"__metadata__": bad}))
+
 
 class TestTimeStretcher:
     def test_identity_at_one_and_expected_length(self) -> None:
@@ -161,6 +166,13 @@ class TestSlugId:
         assert len(fs.slug_id("a" * 100, max_len=32)) == 32
         fallback = fs.slug_id("!!!", fallback_prefix="clone")
         assert fallback.startswith("clone-")
+
+    def test_fallback_avoids_same_second_collisions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(fs.time, "time", lambda: 1_700_000_000.0)
+        first = fs.slug_id("!!!", fallback_prefix="clone")
+        second = fs.slug_id("!!!", fallback_prefix="clone")
+        assert first != second
+        assert fs.is_safe_name(first) and fs.is_safe_name(second)
 
 
 class TestS3Helpers:
