@@ -11,5 +11,3 @@
 /.cursor/rules/agent-coding-packs.mdc @smk762
 # The list of what enforces each rule.
 /INVARIANTS.md @smk762
-# The check that keeps main from getting ahead of dev.
-/scripts/check_branch_rules.py @smk762

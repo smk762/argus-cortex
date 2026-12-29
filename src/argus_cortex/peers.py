@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from argus_cortex import settings
+from argus_cortex import _http, settings
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 from argus_cortex.peer_names import PEER_NAME_PATTERN
 
@@ -190,11 +190,7 @@ def _cached(key: tuple[str, str]) -> tuple[bool, Peer | None]:
 
 
 def _httpx() -> Any:
-    try:
-        import httpx  # noqa: PLC0415 - optional, behind the [remote] extra
-    except ImportError as exc:
-        raise ImportError("peer discovery requires httpx: pip install argus-cortex[remote]") from exc
-    return httpx
+    return _http.require_httpx("peer discovery")
 
 
 def _client_kwargs(token: str) -> dict[str, Any]:

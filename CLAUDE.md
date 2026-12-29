@@ -37,10 +37,8 @@ banned import or API) belongs in argus-ci's `suite-rules/` catalogue rather than
   produces it; renaming or removing one is a new puppet major.
 - **GPU lease lock.** Moved to `argus_cortex.gpu`'s docstring: the host-wide `flock` then the NVML wait, the lock file
   on a volume every GPU container mounts, and a probe that can't run grants the lease.
-- **Read settings through `argus_cortex.settings.get`, not `os.environ`**, so the suite file works for every variable
-  cortex reads. The exceptions are a variable whose blank value means something (`ARGUS_GPU_ADMIN_TOKEN_ENV`) and
-  one that describes a single container (`ARGUS_BUILD`, `ARGUS_PEER`). Use made-up variable names in tests, because a
-  real one may be exported in the shell and a failed assert would print it.
+- **Use made-up variable names in tests**, because a real one may be exported in the shell and a failed assert would
+  print it.
 - The Hypothesis tests in `test_fs.py`, `test_net.py` and `test_limits.py` are the hostile-input spec: keep them
   passing when you change a rule.
 - **Versioning** comes from git tags (hatch-vcs). `src/argus_cortex/_version.py` is generated and gitignored; tag
