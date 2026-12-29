@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-29
+
+**Upgrading, in short:** the new helpers are opt-in. `AgeClient` now refuses a URL with `user:password@` in it, and a
+`token_env` given as one string, when it is built (under Changed).
+
 ### Added
 
 - `auth.consumer_bearer` and `auth.ConsumerTokens`: a dependency for routes that must know which service is calling. One
@@ -19,8 +24,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (also on `api_token_required`) may be a callable read on every request. The defaults are unchanged.
 - `consent.consent_id_from`: check the form of a consent record id that a client sent.
 
+### Changed
+
+- `moderation.age.AgeClient` raises `ModerationConfigError` for a URL that carries credentials; it used to accept one
+  and then fail every check. **Migration:** take `user:password@` out of the URL and set `ARGUS_CURATOR_API_TOKEN`.
+- `AgeClient(token_env=...)` raises `ModerationConfigError` for a single string, which was read letter by letter.
+  **Migration:** pass a tuple, `("MY_TOKEN",)`.
+
 ### Fixed
 
+- `AgeClient.status()` reports unavailable when curator needs a token and none would be sent, or when one is set but
+  withheld over plain HTTP, unless curator says it needs none (#474).
+- `AgeClient.read` raises `AgeUnavailable`, not `UnicodeEncodeError`, for a token with a non-ASCII character (#474).
+- `moderation.age.parse_age_payload` checks `sources` before the reply, so a bad value is always
+  `ModerationConfigError`.
 - `limits.read_member` raises `BadInput`, not `OverflowError`, for a zip member whose offset is 2**63 or more. A server
   that turns `ValueError` into a `4xx` answered `500` for one.
 
@@ -1397,7 +1414,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/smk762/argus-cortex/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
