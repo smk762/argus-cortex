@@ -389,3 +389,39 @@ def test_real_client_construction_uses_models_and_client() -> None:
     assert isinstance(store._client(), QdrantClient)
     assert store._models() is not None
     store.close()
+
+
+def test_concurrent_first_client_calls_build_only_one_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    entered = threading.Event()
+    created: list[object] = []
+
+    def make_client(**kwargs: object) -> object:
+        entered.set()
+        time.sleep(0.05)
+        obj = object()
+        created.append(obj)
+        return obj
+
+    monkeypatch.setattr(
+        "argus_cortex.store.vector.require_extra",
+        lambda *a, **k: SimpleNamespace(QdrantClient=make_client),
+    )
+    store = QdrantVectorStore("http://localhost:6333")
+    results: list[object] = []
+
+    def worker() -> None:
+        results.append(store._client())
+
+    t1 = threading.Thread(target=worker)
+    t2 = threading.Thread(target=worker)
+    t1.start()
+    assert entered.wait(2.0)
+    t2.start()
+    t1.join(2.0)
+    t2.join(2.0)
+    assert len(created) == 1
+    assert len(results) == 2 and results[0] is results[1]

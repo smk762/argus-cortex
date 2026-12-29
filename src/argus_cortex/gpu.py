@@ -107,6 +107,7 @@ from argus_cortex.gpu_lease import (
     NullCoordinator,
 )
 from argus_cortex.gpu_lease import GpuLeaseRefused as GpuLeaseRefused  # re-exported: argus_cortex.gpu.GpuLeaseRefused
+from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
 from argus_cortex.timestamps import utc_now_iso
 
 _log = logging.getLogger(__name__)
@@ -811,6 +812,26 @@ def lease_failure(exc: Exception) -> str:
     if isinstance(exc, GpuLeaseTimeout):
         return f"no GPU lease in time: {exc}"
     return f"the GPU broker could not be used: {exc}"
+
+
+PRIORITY_HEADER = "X-Argus-Priority"
+
+
+def parse_priority(
+    raw: str | None, *, default: PriorityClass = "interactive", highest: PriorityClass = "interactive"
+) -> PriorityClass:
+    """The priority class a caller asked for in :data:`PRIORITY_HEADER`; *default* when it asked for none.
+
+    A class above *highest* is lowered to it: most services never lease as ``realtime``. Raises :class:`ValueError`
+    for a name that is not a class."""
+    value = (raw or "").strip().lower()
+    if not value:
+        return default
+    if value not in PRIORITY_CLASSES:
+        raise ValueError(f"{PRIORITY_HEADER} must be one of {', '.join(PRIORITY_CLASSES)}, not {raw!r}")
+    if PRIORITY_CLASSES.index(value) < PRIORITY_CLASSES.index(highest):  # PRIORITY_CLASSES is highest first
+        return highest
+    return value  # type: ignore[return-value]
 
 
 @contextlib.contextmanager

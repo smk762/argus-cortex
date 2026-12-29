@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import io
+import threading
 from datetime import timedelta
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlparse
@@ -74,6 +75,25 @@ def _parse_endpoint(endpoint: str) -> tuple[str, bool]:
             "CORTEX_S3_ENDPOINT must not embed credentials — set CORTEX_S3_ACCESS_KEY / CORTEX_S3_SECRET_KEY instead"
         )
     return parsed.netloc, scheme == "https"
+
+
+def s3_public_url(public_url: str, endpoint_url: str, bucket: str) -> str:
+    """The public base URL for S3 objects: *public_url* when non-empty, else ``<endpoint_url>/<bucket>``."""
+    explicit = (public_url or "").strip().rstrip("/")
+    return explicit or f"{(endpoint_url or '').strip().rstrip('/')}/{(bucket or '').strip()}"
+
+
+def is_s3_not_found(exc: BaseException) -> bool:
+    """Whether *exc* is an S3 "no such object" error from either ``minio`` (``.code``) or ``botocore``
+    (``.response["Error"]["Code"]``)."""
+    code = getattr(exc, "code", None)
+    if code is None:
+        resp = getattr(exc, "response", None)
+        if isinstance(resp, dict):
+            err = resp.get("Error")
+            if isinstance(err, dict):
+                code = err.get("Code")
+    return str(code) in (*_NOT_FOUND_CODES, "404", "NotFound")
 
 
 def _is_not_found(exc: BaseException) -> bool:
@@ -191,21 +211,25 @@ class S3BlobStore:
         self.secret_key = secret_key
         self.region = region
         self._client_obj = client  # injectable minio client (tests)
+        self._client_lock = threading.Lock()
 
     # -- client ----------------------------------------------------------------
 
     def _client(self) -> Any:
-        if self._client_obj is None:
-            minio = require_extra("minio", "s3", feature="s3 blob store")
-            host, secure = _parse_endpoint(self.endpoint)
-            self._client_obj = minio.Minio(
-                host,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                secure=secure,
-                region=self.region,
-            )
-        return self._client_obj
+        with self._client_lock:
+            client = self._client_obj
+            if client is None:
+                minio = require_extra("minio", "s3", feature="s3 blob store")
+                host, secure = _parse_endpoint(self.endpoint)
+                client = minio.Minio(
+                    host,
+                    access_key=self.access_key,
+                    secret_key=self.secret_key,
+                    secure=secure,
+                    region=self.region,
+                )
+                self._client_obj = client
+            return client
 
     # -- operations ------------------------------------------------------------
 
@@ -290,11 +314,13 @@ class S3BlobStore:
     def close(self) -> None:
         # minio's client has no public close(), but an injected client (tests) may;
         # call it if present, mirroring the vector store.
-        if self._client_obj is not None:
-            close = getattr(self._client_obj, "close", None)
+        with self._client_lock:
+            client = self._client_obj
+            self._client_obj = None
+        if client is not None:
+            close = getattr(client, "close", None)
             if callable(close):
                 close()
-            self._client_obj = None
 
 
 def open_blob_store(config: StoreConfig | None = None) -> BlobStore:

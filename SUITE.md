@@ -59,12 +59,13 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 |---|---|---|
 | Generate, rework or inpaint an image, optionally posed | **darkroom** `POST /generate/stream` | Call ComfyUI directly. |
 | Check an image for nudity, or text/an image against a policy | `argus_cortex.moderation` `NudeNetClient`, `SingGuardClient`, pointed at **retina** | Define nudity or policy yourself. |
+| Estimate ages from faces and bodies (fail-closed) | **curator** `POST /faces?body=true` via `argus_cortex.moderation` `AgeClient` | Re-implement the `/faces` parser or HTTP call. |
 | Call a detector server of your own | `argus_cortex.moderation.transport` | Your own HTTP client. |
 | Read the text in an image | **retina** OCR via `argus_cortex.moderation` `OcrClient` | Ask a VLM to transcribe it. |
 | Detect watermarks, get a second nudity opinion (EraX), score whether an image looks generated, or read its C2PA manifest | **retina** `argus-retina-watermark` or `-erax` `POST /infer`, `-synthetic` `POST /synthetic`, `-c2pa` `POST /c2pa` | Import the detector, or treat a score as a verdict or a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Send `realtime` for bulk work. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, `parse_priority`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
 | Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int`, `env_flag`) | Copy the value into each repo's `.env`. |
@@ -110,6 +111,8 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | A new Python package, or CI | **argus-pkg-template**, **argus-ci** | Copy another repo's tooling by hand. |
 | Host a demo or static site | **argus-ci** `actions/pages-deploy`, pinned to a release's commit SHA (ADR-0018) | Deploy production from every `dev` commit. |
 | Verify a pinned CI action | **argus-ci** git-bolt `verify pins` (ADR-0013) | Trust a SHA-1 pin alone. |
+| Check published docs for private hosts, paths and names in a web UI's build | npm `@dragonhound/argus-cortex/opsec` (cortex `web/`) | Copy `opsec.mjs`. |
+| Read a server-sent event stream in a web UI | npm `@dragonhound/argus-cortex/sse` (cortex `web/`) | Copy `sse.ts`. |
 | A logo, favicon, README header or social preview | **cortex** `brand/` | Draw or recolour a mark. |
 
 ## Shared rules

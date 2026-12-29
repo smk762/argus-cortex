@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-09
 deciders: [smk762]
 supersedes: []
@@ -77,21 +77,17 @@ supersedes neither.
 
 ## Compliance today
 
-Status stays `proposed` on purpose. The directory half of the Decision (only `suite.env` in `/etc/argus`, with the
-neighbour warning) is already in force. The file-contents half is **not** yet satisfied on a typical host: `HF_TOKEN`
-still lives in `suite.env` and is readable by every argus container that mounts `/etc/argus`, including retina's
-`faces` and its model libraries. That is a known, accepted exception until `HF_TOKEN` moves into SingGuard's own
-environment in argus-retina (no dated deadline yet; owner: that move in argus-retina). Until that lands, treat the
-file-contents rule as aspirational, keep the HF token fine-grained and read-only, and do not treat this ADR as
-`accepted`. New single-service secrets must not be added to the suite file in the meantime.
+Both halves are in force on the maintainer's host. The directory holds only `suite.env`, with the neighbour warning.
+`HF_TOKEN`, the one value there that a single service needed, has moved out: argus-retina hands it to SingGuard from
+that repo's own `.env`, and its README says to keep it out of the suite file (argus-retina#68). SingGuard still reads
+the suite file as a fallback, so a host that keeps the token there exposes it to every argus container.
 
 ## Consequences
 
 - Good: no compose change anywhere; rotation keeps working.
 - Good: a second file in `/etc/argus` shows up in every service's log at startup, by name.
-- Bad: every container that mounts `/etc/argus` can read every value in `suite.env`, `HF_TOKEN` included. Accepted for
-  now as above; the first follow-up that can move this ADR to `accepted` is moving `HF_TOKEN` out of the suite file
-  into SingGuard's own environment in argus-retina.
+- Bad: every container that mounts `/etc/argus` can read every value in `suite.env`, so a single-service secret put
+  there by mistake reaches all of them.
 - Bad: the rule relies on operators; the warning reports drift, it does not prevent it, and it fires once per process,
   so a file added later shows at the next restart.
 
