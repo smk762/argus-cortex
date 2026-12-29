@@ -53,8 +53,10 @@ Starlette ships with FastAPI, so this module lives behind the ``argus-cortex``
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex.auth import _token, bearer
@@ -79,6 +81,7 @@ __all__ = [
     "BodyCap",
     "HostGuard",
     "Refuse",
+    "UnreadyHealth",
     "WriteGuard",
     "api_token",
     "api_token_required",
@@ -234,6 +237,37 @@ class BodyCap:
                 )
                 raise TooLarge(f"{self._what} (response already started)", cap)
             await self._refuse(scope, receive, send, cap)
+
+
+class UnreadyHealth:
+    """Pure-ASGI middleware that answers ``GET <path>`` with ``503`` (``Cache-Control: no-store``) while *check*
+    returns a non-``None`` JSON body.
+
+    Every other request, and ``<path>`` when *check* returns ``None``, goes on to the app untouched so streaming
+    endpoints are never buffered. *check* may be synchronous or asynchronous.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        check: Callable[[], Mapping[str, Any] | None | Awaitable[Mapping[str, Any] | None]],
+        *,
+        path: str = "/health",
+    ) -> None:
+        self.app = app
+        self._check = check
+        self._path = path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "GET" and scope.get("path") == self._path:
+            result = self._check()
+            body = await result if inspect.isawaitable(result) else result
+            if body is not None:
+                await JSONResponse(dict(body), status_code=503, headers={"Cache-Control": "no-store"})(
+                    scope, receive, send
+                )
+                return
+        await self.app(scope, receive, send)
 
 
 class WriteGuard:

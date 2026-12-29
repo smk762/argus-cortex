@@ -32,6 +32,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import time
 import zlib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -45,6 +46,7 @@ __all__ = [
     "safe_basename",
     "safe_join",
     "safe_name",
+    "slug_id",
     "write_atomic",
 ]
 
@@ -170,6 +172,19 @@ def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: i
     except PathRefused:
         return False
     return True
+
+
+def slug_id(value: str, *, fallback_prefix: str = "imported", max_len: int = 64) -> str:
+    """A safe ASCII lowercase slug (matching :data:`SAFE_NAME`) derived from free text.
+
+    Non-ASCII-alphanumeric runs collapse to a single ``-`` and leading/trailing dashes are stripped. When *value*
+    yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}"``.
+    """
+    s = (value or "").strip().lower()
+    out = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in s).strip("-")
+    while "--" in out:
+        out = out.replace("--", "-")
+    return out[:max_len].strip("-") or f"{fallback_prefix}-{int(time.time())}"
 
 
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:

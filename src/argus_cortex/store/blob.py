@@ -77,6 +77,25 @@ def _parse_endpoint(endpoint: str) -> tuple[str, bool]:
     return parsed.netloc, scheme == "https"
 
 
+def s3_public_url(public_url: str, endpoint_url: str, bucket: str) -> str:
+    """The public base URL for S3 objects: *public_url* when non-empty, else ``<endpoint_url>/<bucket>``."""
+    explicit = (public_url or "").strip().rstrip("/")
+    return explicit or f"{(endpoint_url or '').strip().rstrip('/')}/{(bucket or '').strip()}"
+
+
+def is_s3_not_found(exc: BaseException) -> bool:
+    """Whether *exc* is an S3 "no such object" error from either ``minio`` (``.code``) or ``botocore``
+    (``.response["Error"]["Code"]``)."""
+    code = getattr(exc, "code", None)
+    if code is None:
+        resp = getattr(exc, "response", None)
+        if isinstance(resp, dict):
+            err = resp.get("Error")
+            if isinstance(err, dict):
+                code = err.get("Code")
+    return str(code) in (*_NOT_FOUND_CODES, "404", "NotFound")
+
+
 def _is_not_found(exc: BaseException) -> bool:
     """Whether *exc* is an S3 "no such object/bucket" error (duck-typed on ``code``)."""
     return getattr(exc, "code", None) in _NOT_FOUND_CODES
