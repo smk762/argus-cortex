@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
+**Upgrading, in short:** the new helpers are opt-in. A service that uses `HostGuard` now refuses websockets from an
+untrusted `Host` (under Security): **if a client opens one by a DNS name, add that name to `trusted_hosts`.**
+
 ### Added
 
 - **`@dragonhound/argus-cortex/sse`**, which reads server-sent events from a `fetch` response. It replaces the copies in
@@ -1375,7 +1380,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-cortex/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-cortex/compare/v0.23.0...v0.24.0
