@@ -167,6 +167,13 @@ class TestSlugId:
         fallback = fs.slug_id("!!!", fallback_prefix="clone")
         assert fallback.startswith("clone-")
 
+    def test_fallback_avoids_same_second_collisions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(fs.time, "time", lambda: 1_700_000_000.0)
+        first = fs.slug_id("!!!", fallback_prefix="clone")
+        second = fs.slug_id("!!!", fallback_prefix="clone")
+        assert first != second
+        assert fs.is_safe_name(first) and fs.is_safe_name(second)
+
 
 class TestS3Helpers:
     def test_s3_public_url(self) -> None:
