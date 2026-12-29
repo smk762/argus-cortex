@@ -79,3 +79,4 @@ change, not the test. Add a row with every new check. CLAUDE.md keeps what no ch
 | `web/`'s opsec gate passing a row of its case table that it must refuse, printing a denylisted term, or running without the denylist in GitHub Actions | `web/test/opsec.test.ts` (`ci.yml` job `web`) |
 | A runtime dependency in the npm package, or `web/` shipping in the Python sdist | `test_web_package::test_the_npm_package_has_no_runtime_dependency`, `::test_web_stays_out_of_the_sdist` |
 | The npm upload gating the PyPI one, the GitHub Release or the stage rebuilds | `test_web_package::test_nothing_waits_for_npm` |
+| `net.download` leaving bytes under the real name that don't match the pinned digest, or a partial file behind | `test_net_download::test_a_failed_download_leaves_the_old_file_and_nothing_else` |

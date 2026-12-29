@@ -43,6 +43,7 @@ __all__ = [
     "fsync_dir",
     "is_safe_name",
     "is_within",
+    "process_umask",
     "safe_basename",
     "safe_join",
     "safe_name",
@@ -512,6 +513,23 @@ def fsync_dir(directory: Path | str) -> None:
         os.close(fd)
 
 
+def process_umask() -> int:
+    """The process umask, read without changing it: ``os.umask`` can only read by setting, and another thread may be
+    creating a file at that moment."""
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("Umask:"):
+                return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass  # no /proc: see what a create is left with
+    with tempfile.TemporaryDirectory(prefix="argus-umask-") as folder:
+        fd = os.open(Path(folder) / "probe", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777)
+        try:
+            return 0o777 & ~stat.S_IMODE(os.fstat(fd).st_mode)
+        finally:
+            os.close(fd)
+
+
 def write_atomic(
     path: Path | str,
     data: bytes | str,
@@ -519,6 +537,7 @@ def write_atomic(
     encoding: str = "utf-8",
     mode: int | None = None,
     preserve_mode: bool = False,
+    honour_umask: bool = False,
     dir_fsync: bool = True,
     tmp_prefix: str | None = None,
 ) -> Path:
@@ -530,8 +549,10 @@ def write_atomic(
     as it was.
 
     When *mode* is given it is applied to the temporary file before the replace. Otherwise
-    ``preserve_mode=True`` copies the permission bits of an existing *path*. With neither, the
-    temporary file's ``0o600`` stands. ``dir_fsync`` (the default) then fsyncs the directory so the
+    ``preserve_mode=True`` copies the permission bits of an existing *path*, and ``honour_umask=True``
+    gives the file what a plain ``open()`` would (``0o666`` less the umask), for a file other users
+    read. With both, the umask is for a new *path* only; *mode* with ``honour_umask`` is a
+    :class:`ValueError`. With none of them, the temporary file's ``0o600`` stands. ``dir_fsync`` (the default) then fsyncs the directory so the
     rename itself is durable.
 
     The temporary file is named ``.<name>.<random>.tmp``. *tmp_prefix* replaces ``.<name>.``, for a caller that finds
@@ -547,6 +568,8 @@ def write_atomic(
         payload = data
     else:
         raise TypeError("data must be bytes or str")
+    if honour_umask and mode is not None:
+        raise ValueError("pass mode or honour_umask, not both")
     target = Path(path)
     if tmp_prefix is None:
         tmp_prefix = f".{target.name}."
@@ -569,6 +592,8 @@ def write_atomic(
             os.chmod(tmp, mode)
         elif preserve_mode and target.exists():
             os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
+        elif honour_umask:
+            os.chmod(tmp, 0o666 & ~process_umask())
         os.replace(tmp, target)
         if dir_fsync:
             fsync_dir(target.parent)

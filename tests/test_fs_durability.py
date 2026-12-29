@@ -12,7 +12,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from argus_cortex.fs import fsync_dir, write_atomic
+from argus_cortex.fs import fsync_dir, process_umask, write_atomic
 
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 
@@ -415,3 +415,41 @@ def test_a_tmp_prefix_that_is_not_one_name_is_refused(tmp_path: Path, prefix: st
         write_atomic(tmp_path / "f", b"x", tmp_prefix=prefix)
     assert sorted(p.name for p in tmp_path.rglob("*")) == ["sub"]
     assert not any(tmp_path.parent.glob("x.*.tmp"))
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.parametrize("proc", [True, False], ids=["proc", "no-proc"])
+def test_the_umask_is_read_and_never_set(monkeypatch: pytest.MonkeyPatch, proc: bool) -> None:
+    before = os.umask(0o027)
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "umask", lambda _mask: pytest.fail("the umask was set, for every thread"))
+            if not proc:
+
+                def no_proc(*_args: object, **_kwargs: object) -> str:
+                    raise FileNotFoundError("/proc")
+
+                patched.setattr(Path, "read_text", no_proc)
+            assert process_umask() == 0o027
+    finally:
+        os.umask(before)
+
+
+def test_honour_umask_gives_a_new_file_the_mode_open_would(tmp_path: Path) -> None:
+    kept = tmp_path / "kept"
+    kept.write_bytes(b"old")
+    kept.chmod(0o604)
+    before = os.umask(0o027)
+    try:
+        assert _mode(write_atomic(tmp_path / "new", b"x", honour_umask=True)) == 0o640
+        assert _mode(write_atomic(kept, b"x", preserve_mode=True, honour_umask=True)) == 0o604
+        assert _mode(write_atomic(tmp_path / "both", b"x", preserve_mode=True, honour_umask=True)) == 0o640
+        assert _mode(write_atomic(kept, b"x")) == 0o600  # the default is unchanged
+    finally:
+        os.umask(before)
+    with pytest.raises(ValueError, match="not both"):
+        write_atomic(tmp_path / "never", b"x", mode=0o644, honour_umask=True)
+    assert not (tmp_path / "never").exists()
