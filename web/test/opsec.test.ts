@@ -22,6 +22,19 @@ describe("the case table", () => {
   }
 });
 
+describe("addresses EMAIL cannot fully match", () => {
+  it("still reports a long local part, a long label, and a many-label domain", () => {
+    const hidden = [
+      `${"a".repeat(65)}@realmail.net`,
+      `user@${"a".repeat(64)}.com`,
+      "x@a.b.c.d.e.f.g.h.i.test.corp.com",
+    ];
+    for (const text of hidden) {
+      assert.notDeepEqual(opsecFindings(text, []), [], text);
+    }
+  });
+});
+
 describe("the denylist", () => {
   it("is reported by entry number and line, never by term, once per line", () => {
     assert.deepEqual(opsecFindings("ok\nthe Secret-Host box, SECRET-HOST", ["other", "secret-host"]), [
