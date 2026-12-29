@@ -102,7 +102,7 @@ admin_insecure_refusal(listen_host) -> str | None             # why the opt-out 
 ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 ConsumerTokens(env_var, *, on_skipped=...)                    # "name:token" pairs; .pairs(), .consumer(header) -> name | None
 consumer_bearer(tokens, *, insecure=None, listen_host=None, on_call=...)  # a dependency returning the caller's name
-consumer_opt_out(insecure, listen_host) -> bool               # does that dev opt-out apply now, for /health
+consumer_token_required(tokens, *, insecure=None, listen_host=None) -> bool  # for /health
 loopback_only(listen_host) -> bool                            # listens on loopback and publishes on it: a dev opt-out's bind
 published_on_loopback(listen_host) -> bool                    # weaker: for api_token's open_without_token
 ```

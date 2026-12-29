@@ -168,6 +168,21 @@ def test_the_opt_out_opens_only_on_loopback(
     assert [call.outcome for call in calls] == (["insecure"] if opened else [])
 
 
+@pytest.mark.parametrize("pairs", [PAIRS, "argus-mask:short", None])
+@pytest.mark.parametrize("flag", ["1", "0", None])
+@pytest.mark.parametrize("listen", [LOOP, ANY])
+def test_health_reports_what_the_route_does(
+    monkeypatch: pytest.MonkeyPatch, pairs: str | None, flag: str | None, listen: str
+) -> None:
+    for name, value in ((VAR, pairs), (OPEN, flag), (PUBLISHED_BIND, LOOP)):
+        if value is not None:
+            monkeypatch.setenv(name, value)
+    for insecure in (OPEN, None):
+        status = make_app(insecure=insecure, listen=lambda: listen).delete("/clones/a").status_code
+        required = auth.consumer_token_required(ConsumerTokens(VAR), insecure=insecure, listen_host=listen)
+        assert required is (status != 200)
+
+
 def test_a_route_with_no_opt_out_never_opens(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(OPEN, "1")
     monkeypatch.setenv(PUBLISHED_BIND, LOOP)

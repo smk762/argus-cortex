@@ -81,7 +81,7 @@ __all__ = [
     "bearer",
     "check_bearer",
     "consumer_bearer",
-    "consumer_opt_out",
+    "consumer_token_required",
     "loopback_only",
     "published_on_loopback",
 ]
@@ -313,12 +313,17 @@ def _log_call(call: ConsumerCall) -> None:
         _log.warning("%r is open: no consumer token is set and its dev opt-out is on", call.route)
 
 
-def consumer_opt_out(insecure: str | Setting | None, listen_host: str | Callable[[], str | None] | None) -> bool:
-    """Whether a :func:`consumer_bearer` route's dev opt-out applies now: the variable *insecure* is ``1``, ``true`` or
-    ``yes`` and :func:`loopback_only` holds. For a ``/health`` that says whether a token is needed."""
-    if insecure is None or _token(insecure).lower() not in _OPT_OUT:
-        return False
-    return loopback_only(listen_host() if callable(listen_host) else listen_host)
+def consumer_token_required(
+    tokens: ConsumerTokens,
+    *,
+    insecure: str | Setting | None = None,
+    listen_host: str | Callable[[], str | None] | None = None,
+) -> bool:
+    """Whether a :func:`consumer_bearer` route with these arguments needs a consumer's token now: a usable one is
+    configured, or the dev opt-out doesn't apply. For a service to report on ``/health``."""
+    if tokens.pairs() or insecure is None or _token(insecure).lower() not in _OPT_OUT:
+        return True
+    return not loopback_only(listen_host() if callable(listen_host) else listen_host)
 
 
 def consumer_bearer(
@@ -340,7 +345,7 @@ def consumer_bearer(
         # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.
         route = f"{conn.scope.get('method', '')} {conn.scope['path']}"
         if not tokens.pairs():
-            if consumer_opt_out(insecure, listen_host):
+            if not consumer_token_required(tokens, insecure=insecure, listen_host=listen_host):
                 on_call(ConsumerCall("insecure", route, None))
                 return None
             raise HTTPException(status_code=503, detail=f"{tokens.name} is not configured, so this route is closed")

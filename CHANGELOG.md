@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `auth.consumer_bearer` and `auth.ConsumerTokens`: a dependency for routes that must know which service is calling. One
   variable lists `name:token` pairs and the route gets the caller's name; with none configured it answers `503`. It
-  replaces the guard argus-echo's Miso, Qwen and XTTS engines each copied (smk762/argus-echo#401). `auth.consumer_opt_out`
-  tells `/health` whether the route's dev opt-out applies.
+  replaces the guard argus-echo's Miso, Qwen and XTTS engines each copied (smk762/argus-echo#401).
+  `auth.consumer_token_required` is what `/health` reports for such a route.
 - `auth.loopback_only` and `auth.published_on_loopback`: the two questions a service asks about its bind, reading
   `ARGUS_PUBLISHED_BIND`.
 - `server.api_token(consumers=...)` accepts named consumers' tokens beside the service token, and `open_without_token`
