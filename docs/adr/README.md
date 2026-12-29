@@ -32,5 +32,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0020](0020-keep-a-services-own-credentials-out-of-the-suite-file.md) | Read a service's own credentials from its environment only, never the suite file | accepted | 2026-12-26 |
 | [0021](0021-share-typescript-through-an-npm-package-in-cortex.md) | Share TypeScript through an npm package in argus-cortex | accepted | 2026-12-28 |
 | [0022](0022-give-each-service-its-own-admin-token-outside-the-suite-file.md) | Give each service its own admin token, outside the suite file | proposed | 2026-12-28 |
+| [0023](0023-let-hostguard-answer-named-paths-for-any-host.md) | Let `HostGuard` answer named paths for any Host | proposed | 2026-12-29 |
 
 `0000-template.md` is the template, not a decision.

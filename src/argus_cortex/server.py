@@ -19,7 +19,8 @@ sends the attacker's name as ``Host``, and ADR-0012's token gates writes only.
 The ``Host`` must be an IP literal, ``localhost``, or a name in the same
 *trusted_hosts* list ``cross_site_refuse`` takes. A caller that reaches the
 service by a DNS name (a compose service name, a host name, a reverse proxy's
-forwarded ``Host``) lists that name.
+forwarded ``Host``) lists that name. *open_paths* names the few paths that answer
+any ``Host``, such as a metrics scrape by service name; it is empty by default.
 
 The guard is deliberately **pure ASGI**, not Starlette's ``BaseHTTPMiddleware``:
 ``BaseHTTPMiddleware`` runs the response through an anyio memory stream, which
@@ -309,19 +310,29 @@ class HostGuard:
     :func:`cross_site_refuse` takes. A missing or unparseable ``Host`` is refused.
     Non-HTTP/WebSocket scopes (such as ``lifespan``) pass through.
 
+    *open_paths* answer HTTP requests with any ``Host``, or none: exact paths, with
+    no prefix or trailing-slash matching (``/metrics`` does not open ``/metrics/``).
+    A DNS-rebound page can read them, so list only paths that hold nothing private,
+    such as ``/health`` or ``/metrics``. A WebSocket is always checked.
+
     Register it *after* ``WriteGuard`` and *before* ``CORSMiddleware``
     (``add_middleware`` inserts at the top of the stack, so the last added is
     outermost). A refused read then still gets CORS headers, and a refused write
     is decided by the Host gate first.
     """
 
-    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = ()) -> None:
+    def __init__(self, app: ASGIApp, trusted_hosts: Iterable[str] = (), *, open_paths: Iterable[str] = ()) -> None:
+        if isinstance(open_paths, str):
+            # Iterated, "/metrics" would open "/".
+            raise TypeError("open_paths takes a collection of paths, not one string")
         self.app = app
         self.trusted = _trusted_host_set(trusted_hosts)
+        self.open_paths = frozenset(open_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         scope_type = scope["type"]
-        if scope_type in ("http", "websocket"):
+        is_open = scope_type == "http" and scope.get("path") in self.open_paths
+        if scope_type in ("http", "websocket") and not is_open:
             host = Headers(scope=scope).get("host")
             name = _host_name(host) if host else None
             if name is None or (name not in self.trusted and not _rebind_proof(name)):

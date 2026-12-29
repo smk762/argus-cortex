@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
   same-size write within one clock tick keeps every part of the cache key, so the old digest can be served for new
   bytes. The default is unchanged.
+- `server.HostGuard(open_paths=...)`: exact paths that answer any `Host`, such as `/metrics` scraped by service name.
+  Empty by default, so nothing changes for current users. Websockets are always checked (#475, ADR-0023).
 
 ### Security
 
