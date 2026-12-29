@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from argus_cortex.moderation.transport import JSON_MAX_BYTES, CheckFailed, ModerationConfigError
-from argus_cortex.peers import peer_auth_headers
+from argus_cortex.peers import peer_auth_headers, peer_token
 
 __all__ = [
     "ADULT_AGE",
@@ -151,9 +151,9 @@ def parse_age_payload(
     cannot vouch. Set *require_bbox* to ``True`` when the caller needs bounding boxes for every face and unmatched person (for
     example, spatial overlap rules). Raises :class:`AgeUnavailable` on any malformed, partial or failed check.
     """
+    accepted = _sources(sources)
     if not isinstance(payload, dict) or not isinstance(payload.get("faces"), list):
         raise AgeUnavailable("the age check returned no faces list")
-    accepted = _sources(sources)
     source = payload.get("source")
     if not isinstance(source, str) or source not in accepted:
         raise AgeUnavailable(f"the age check's source was {source!r}, not {' or '.join(sorted(accepted))}")
@@ -227,10 +227,14 @@ class AgeClient:
         parts = urlsplit(base_url.strip())
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             raise ModerationConfigError("the age check URL must be an http(s) URL")
+        if parts.username is not None or parts.password is not None:
+            raise ModerationConfigError("the age check URL must not include credentials")
+        if isinstance(token_env, str):
+            raise ModerationConfigError("token_env must be a collection of variable names, not one string")
         base = base_url.strip().rstrip("/")
         self.base_url = base
         self.sources = _sources(sources)
-        self.token_env = token_env
+        self.token_env = tuple(token_env)
         self.url = base + "/faces?body=true"
         self.health_url = base + "/health?checks=0"
         port = parts.port or (443 if parts.scheme == "https" else 80)
@@ -263,6 +267,8 @@ class AgeClient:
             raise AgeUnavailable(f"the age check needs httpx (argus-cortex[remote]): {exc}") from exc
         except FetchFailed as exc:
             raise AgeUnavailable(f"the age check answered HTTP {exc.status}") from exc
+        except UnicodeEncodeError:
+            raise AgeUnavailable("the age check token could not be encoded as ASCII") from None
         except (UrlRefused, OSError) as exc:
             raise AgeUnavailable(f"the age check could not be reached: {exc}") from exc
         if 300 <= reply.status < 400:
@@ -278,7 +284,11 @@ class AgeClient:
         return self.read(data, require_bbox=False).min_age()
 
     def status(self, *, timeout: float = PROBE_TIMEOUT_S) -> AgeStatus:
-        """Probe ``GET /health?checks=0`` to see whether curator reports ``faces`` or one of :attr:`sources`."""
+        """Probe ``GET /health?checks=0`` to see whether curator reports ``faces`` or one of :attr:`sources`.
+
+        Because ``/health`` does not report which estimator curator runs, this can report available while :meth:`read`
+        refuses a mismatched ``source``.
+        """
         try:
             from argus_cortex.net import UrlRefused, fetch
 
@@ -304,6 +314,18 @@ class AgeClient:
         if not isinstance(body, dict):
             return AgeStatus(available=False, reason="age check /health was not curator faces")
         if body.get("faces") is True or any(body.get(s) is True for s in self.sources):
+            has_token = bool(peer_token("curator", *self.token_env))
+            would_send = bool(peer_auth_headers("curator", self.url, *self.token_env))
+            if has_token and not would_send:
+                return AgeStatus(
+                    available=False,
+                    reason="curator token is configured but will not be sent over plain http",
+                )
+            if (body.get("auth_required") is True or body.get("auth") is True) and not would_send:
+                return AgeStatus(
+                    available=False,
+                    reason="curator requires a token and none would be sent",
+                )
             return AgeStatus(available=True)
         if "faces" in body or any(s in body for s in self.sources):
             return AgeStatus(available=False, reason="curator reports faces unavailable")
