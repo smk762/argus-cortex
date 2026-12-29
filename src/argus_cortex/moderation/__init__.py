@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from argus_cortex.moderation.age import (
     ADULT_AGE,
+    DEFAULT_SOURCES,
     AgeClient,
     AgeFace,
     AgePerson,
@@ -58,6 +59,7 @@ from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError
 
 __all__ = [
     "ADULT_AGE",
+    "DEFAULT_SOURCES",
     "CONTENT_RATINGS",
     "DEFAULT_EXPOSED_LABELS",
     "INPUT_ROLES",
