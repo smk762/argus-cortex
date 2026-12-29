@@ -204,6 +204,18 @@ def test_age_client_url_validation() -> None:
     assert AgeClient("https://[::1]/")._allow == ("[::1]:443",)
 
 
+@pytest.mark.parametrize(
+    "url",
+    ["http://user:hunter2/x@curator:8101", "http://curator:81o1", "http://curator:99999", "http://[::1"],
+)
+def test_client_refuses_a_malformed_url_without_quoting_it(url: str) -> None:
+    with pytest.raises(ModerationConfigError) as caught:
+        AgeClient(url)
+    assert str(caught.value) == "the age check URL is malformed"
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
 def test_another_estimator_vouches_only_when_it_is_listed() -> None:
     payload = {**answer([face(25.0)]), "source": "newmodel"}
     with pytest.raises(AgeUnavailable):
