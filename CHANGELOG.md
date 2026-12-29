@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A header value that cannot be sent (a line break or other control character, a non-ASCII character, or a space at
+  either end) is refused before the HTTP client sees it, whose error quoted it, token included (#495).
+  `RemoteBackend` raises `BackendError` naming the header. The GPU broker client logs a warning naming the variable,
+  then uses the fallback coordinator (broker token) or registers without it (admin token). `net.fetch`, `afetch` and
+  `download` raise `UrlRefused`. The moderation transport raises `ModerationConfigError` for a character past
+  Latin-1. An OTLP header like this is skipped.
+- `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`.
+
 ### Added
 
 - `net.download`: stream a URL to a file under `net.fetch`'s rules and keep it only when its SHA-256 is the pinned one.

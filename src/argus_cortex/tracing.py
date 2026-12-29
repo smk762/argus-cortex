@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from argus_cortex import settings
+from argus_cortex._headers import sendable
 
 GENAI_SEMCONV = "1.37.0"
 """The OpenTelemetry semantic-conventions release the ``gen_ai.*`` attribute names follow. They are still marked
@@ -72,8 +73,8 @@ def _headers(raw: str | None) -> dict[str, str]:
     out: dict[str, str] = {}
     for pair in (raw or "").split(","):
         key, sep, value = pair.partition("=")
-        if sep and key.strip():
-            out[key.strip()] = unquote(value.strip())
+        if sep and key.strip() and sendable(decoded := unquote(value.strip())):
+            out[key.strip()] = decoded
     return out
 
 

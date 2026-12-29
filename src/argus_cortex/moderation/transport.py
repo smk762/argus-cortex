@@ -221,6 +221,8 @@ def request_json(
     :func:`post_json`."""
     if any("\r" in text or "\n" in text for item in headers.items() for text in item):
         raise ModerationConfigError(f"a {service} request header name or value contains a line break")
+    if any(ord(char) > 0xFF for value in headers.values() for char in value):  # http.client's error holds the value
+        raise ModerationConfigError(f"a {service} request header value has a character a header cannot carry")
     if urlsplit(url).scheme not in {"http", "https"}:
         raise ModerationConfigError(f"the {service} URL must be an http(s) URL")
     url, auth = _split_credentials(url)

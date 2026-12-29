@@ -1,0 +1,93 @@
+"""A header value no client can send is refused before the client, so its error cannot quote a token."""
+
+from __future__ import annotations
+
+import logging
+import traceback
+
+import pytest
+
+from argus_cortex import net, tracing
+from argus_cortex._headers import sendable
+from argus_cortex.backends import BackendError, RemoteBackend
+from argus_cortex.gpu_broker import BrokerCoordinator
+from argus_cortex.moderation.age import AgeClient, AgeUnavailable
+from argus_cortex.moderation.transport import CheckFailed, ModerationConfigError, request_json
+
+URL = "http://127.0.0.1:9"  # never reached: each value is refused first
+# Made-up values, each of which a client's error would otherwise quote.
+BAD = ["made\nSECRET", "made\rSECRET", "made\x00SECRET", "SECRET\u2603", "SECRET "]
+
+
+def shown(exc: BaseException) -> str:
+    """Everything a logged traceback could reach, a UnicodeError's ``object`` included."""
+    text = "".join(traceback.format_exception(exc))
+    link: BaseException | None = exc
+    while link is not None:
+        text += repr(getattr(link, "object", ""))
+        link = link.__cause__ or link.__context__
+    return text
+
+
+def test_what_is_sendable() -> None:
+    assert sendable("Bearer made-up") and sendable("a\tb") and sendable(b"made-up") and sendable("")
+    assert not any(sendable(f"Bearer {value}") for value in BAD)
+    assert not sendable(" made-up") and not sendable(b"made\nup")
+
+
+@pytest.mark.parametrize("token", BAD)
+def test_remote_backend_names_the_header_and_not_the_token(token: str) -> None:
+    backend = RemoteBackend(URL, api_key=token)
+    with pytest.raises(BackendError, match="Authorization header") as caught:
+        backend.post_json("/x", {})
+    assert "SECRET" not in shown(caught.value)
+
+
+@pytest.mark.parametrize("token", BAD)
+def test_the_broker_token_is_neither_sent_nor_logged(token: str, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    coordinator = BrokerCoordinator(URL, tenant="t", token=token, detect_container=False)
+    with coordinator.lease(caller="c", min_vram_mb=1) as handle:
+        assert handle.via == "fallback"
+    assert "not printable ASCII" in caplog.text
+    assert "SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize("token", BAD)
+def test_a_bad_admin_token_is_dropped_without_being_logged(token: str, caplog: pytest.LogCaptureFixture) -> None:
+    coordinator = BrokerCoordinator(URL, tenant="t", admin_token=token, detect_container=False)
+    assert coordinator._admin_token is None
+    assert "ARGUS_GPU_ADMIN_TOKEN" in caplog.text
+    assert "SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize("token", BAD)
+def test_fetch_refuses_the_header(token: str) -> None:
+    with pytest.raises(net.UrlRefused, match="Authorization request header") as caught:
+        net.fetch(URL, headers={"Authorization": f"Bearer {token}"}, allow_hosts=["127.0.0.1:9"])
+    assert "SECRET" not in shown(caught.value)
+
+
+@pytest.mark.parametrize("token", BAD)
+async def test_afetch_refuses_the_header(token: str) -> None:
+    with pytest.raises(net.UrlRefused, match="Authorization request header") as caught:
+        await net.afetch(URL, headers={"Authorization": f"Bearer {token}"}, allow_hosts=["127.0.0.1:9"])
+    assert "SECRET" not in shown(caught.value)
+
+
+@pytest.mark.parametrize("token", ["made\nSECRET", "SECRET\u2603"])
+def test_moderation_refuses_a_header_http_client_would_quote(token: str) -> None:
+    with pytest.raises(ModerationConfigError) as caught:
+        request_json("GET", URL, None, {"Authorization": f"Bearer {token}"}, 1, "OCR", CheckFailed)
+    assert "SECRET" not in shown(caught.value)
+
+
+def test_a_tracing_header_that_cannot_be_sent_is_skipped() -> None:
+    assert tracing._headers("a=made%0ASECRET,b=ok") == {"b": "ok"}
+
+
+def test_an_age_url_that_cannot_be_encoded_is_unavailable_not_a_crash() -> None:
+    client = AgeClient("http://127.0.0.1:9/\udcff")
+    with pytest.raises(AgeUnavailable):
+        client.read(b"image")
+    assert not client.status().available
