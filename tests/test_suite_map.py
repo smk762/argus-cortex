@@ -56,6 +56,12 @@ def test_the_fail_open_rule_covers_optional_integrations_only() -> None:
     assert "Guards, consent checks, admin auth and GPU leases fail closed" in rules
 
 
+def test_the_shared_rules_cite_no_issue() -> None:
+    """An issue closes and the table goes on citing it. Name the check, or say UNENFORCED."""
+    cited = re.findall(r"[\w-]*#\d+|/issues/\d+", "\n".join(_section("Shared rules")))
+    assert not cited, cited
+
+
 def test_the_map_fits_its_budget() -> None:
     size = len(SUITE.read_bytes())
     assert size <= BUDGET, (

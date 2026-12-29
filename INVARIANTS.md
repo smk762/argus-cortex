@@ -79,3 +79,5 @@ change, not the test. Add a row with every new check. CLAUDE.md keeps what no ch
 | `web/`'s opsec gate passing a row of its case table that it must refuse, printing a denylisted term, or running without the denylist in GitHub Actions | `web/test/opsec.test.ts` (`ci.yml` job `web`) |
 | A runtime dependency in the npm package, or `web/` shipping in the Python sdist | `test_web_package::test_the_npm_package_has_no_runtime_dependency`, `::test_web_stays_out_of_the_sdist` |
 | The npm upload gating the PyPI one, the GitHub Release or the stage rebuilds | `test_web_package::test_nothing_waits_for_npm` |
+| cortex reading a variable from `os.environ` instead of `argus_cortex.settings.get`, which skips the suite file, unless it is listed with its reason | `test_rules::test_only_listed_variables_bypass_the_suite_file` |
+| A PR into `main` that isn't the release PR from `dev`, `main` ahead of `dev`, or a branch carrying a commit only `main` has | argus-ci's `branch-rules.yml` (`.github/workflows/branch-rules.yml`) |
