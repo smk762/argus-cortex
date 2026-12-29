@@ -61,7 +61,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from argus_cortex import settings
-from argus_cortex.fs import fsync_dir, process_umask
+from argus_cortex.fs import _process_umask, fsync_dir
 from argus_cortex.hashing import sha256_file
 
 __all__ = [
@@ -804,7 +804,7 @@ def download(
             os.fsync(fh.fileno())
         if digest.hexdigest() != pinned:
             raise DigestMismatch(f"{target.name}: sha256 {digest.hexdigest()} is not the pinned {pinned}")
-        os.chmod(tmp, 0o666 & ~process_umask())  # mkstemp's 0600 would keep other users of a shared cache out
+        os.chmod(tmp, 0o666 & ~_process_umask())  # mkstemp's 0600 would keep other users of a shared cache out
         os.replace(tmp, target)
         fsync_dir(target.parent)
     except BaseException:

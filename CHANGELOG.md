@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `net.download`: stream a URL to a file under `net.fetch`'s rules and keep it only when its SHA-256 is the pinned one.
   It replaces argus-curator's `fetch_pinned` and argus-lens's `stream_download` (#447).
-- `fs.write_atomic(honour_umask=True)` gives the file the mode a plain `open()` would, in place of `0o600`, and
-  `fs.process_umask` reads the umask without setting it (#447).
+- `fs.write_atomic(honour_umask=True)` gives the file the mode a plain `open()` would, in place of `0o600`. The umask is
+  read without setting it (#447).
 
 ## [0.28.0] - 2026-12-29
 

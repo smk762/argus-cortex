@@ -43,7 +43,6 @@ __all__ = [
     "fsync_dir",
     "is_safe_name",
     "is_within",
-    "process_umask",
     "safe_basename",
     "safe_join",
     "safe_name",
@@ -513,7 +512,7 @@ def fsync_dir(directory: Path | str) -> None:
         os.close(fd)
 
 
-def process_umask() -> int:
+def _process_umask() -> int:
     """The process umask, read without changing it: ``os.umask`` can only read by setting, and another thread may be
     creating a file at that moment."""
     try:
@@ -593,7 +592,7 @@ def write_atomic(
         elif preserve_mode and target.exists():
             os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
         elif honour_umask:
-            os.chmod(tmp, 0o666 & ~process_umask())
+            os.chmod(tmp, 0o666 & ~_process_umask())
         os.replace(tmp, target)
         if dir_fsync:
             fsync_dir(target.parent)

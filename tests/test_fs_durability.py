@@ -12,7 +12,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from argus_cortex.fs import fsync_dir, process_umask, write_atomic
+from argus_cortex.fs import _process_umask, fsync_dir, write_atomic
 
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 
@@ -433,7 +433,7 @@ def test_the_umask_is_read_and_never_set(monkeypatch: pytest.MonkeyPatch, proc: 
                     raise FileNotFoundError("/proc")
 
                 patched.setattr(Path, "read_text", no_proc)
-            assert process_umask() == 0o027
+            assert _process_umask() == 0o027
     finally:
         os.umask(before)
 
