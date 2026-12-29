@@ -174,3 +174,44 @@ def test_age_client_url_validation() -> None:
         with pytest.raises(ModerationConfigError):
             AgeClient(bad)
     assert AgeClient("https://[::1]/")._allow == ("[::1]:443",)
+
+
+def test_another_estimator_vouches_only_when_it_is_listed() -> None:
+    payload = {**answer([face(25.0)]), "source": "newmodel"}
+    with pytest.raises(AgeUnavailable):
+        parse_age_payload(payload)
+    assert min_age_from_payload(payload, sources=("mivolo", "newmodel")) == 25.0
+    with pytest.raises(AgeUnavailable):
+        min_age_from_payload(answer([face(25.0)]), sources=("newmodel",))
+
+
+@pytest.mark.parametrize("source", [None, ["mivolo"], {"name": "mivolo"}])
+def test_a_source_that_is_not_a_name_never_vouches(source) -> None:
+    with pytest.raises(AgeUnavailable):
+        parse_age_payload({**answer([face(25.0)]), "source": source})
+
+
+@pytest.mark.parametrize("sources", [(), "mivolo", ("",), (None,)])
+def test_sources_must_name_an_estimator(sources) -> None:
+    with pytest.raises(ModerationConfigError):
+        AgeClient("http://localhost:8101", sources=sources)
+
+
+@pytest.mark.parametrize(
+    ("url", "sent"),
+    [("http://localhost:8101", "Bearer made-up-token"), ("http://curator.lan:8101", None)],
+)
+def test_the_curator_token_is_sent_but_not_in_the_clear(monkeypatch, url, sent) -> None:
+    monkeypatch.setenv("ARGUS_ENV_FILE", "off")
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "made-up-token")
+    seen: list[dict] = []
+
+    def fake_fetch(target, **kwargs):
+        seen.append(kwargs["headers"])
+        raise net.UrlRefused("stop here")
+
+    monkeypatch.setattr(net, "fetch", fake_fetch)
+    with pytest.raises(AgeUnavailable):
+        AgeClient(url).read(b"image")
+    assert seen[0].get("Authorization") == sent

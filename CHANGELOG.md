@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `moderation.age` (`AgeClient`, `AgeReading`, `AgeFace`, `AgePerson`, `AgeStatus`, `AgeUnavailable`,
   `parse_age_payload`, `min_age_from_payload`, `parse_age_years`, `ADULT_AGE`): fail-closed client for
   argus-curator's `POST /faces?body=true` MiVOLO age check, replacing the overlapping copies in argus-puppet and
-  argus-darkroom (smk762/argus-puppet#59).
+  argus-darkroom (smk762/argus-puppet#59). It sends curator's token (`ARGUS_CURATOR_API_TOKEN`), and `sources` names
+  the estimators whose answer it accepts (`DEFAULT_SOURCES`: `mivolo`).
 - `gpu.parse_priority` and `gpu.PRIORITY_HEADER`: read `X-Argus-Priority`, lowered to the highest class a service
   leases at. argus-puppet and argus-darkroom each had a copy.
 - `hashing.sha256_cached(path, settled=True)`: don't trust a memo of a file changed in the last 100 ms. A second
