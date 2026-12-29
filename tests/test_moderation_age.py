@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from argus_cortex import net
 from argus_cortex.moderation import (
     ADULT_AGE,
     AgeClient,
+    AgeFace,
+    AgePerson,
     AgeUnavailable,
     ModerationConfigError,
     min_age_from_payload,
@@ -32,6 +35,15 @@ def test_parse_age_years_rejects_non_finite_bool_and_negative() -> None:
     assert parse_age_years(24.5) == 24.5
     for bad in (None, True, False, "25", -0.1, float("nan"), float("inf"), float("-inf"), 10**400):
         assert parse_age_years(bad) is None
+
+
+@pytest.mark.parametrize("model", [AgeFace, AgePerson])
+@pytest.mark.parametrize("years", [float("nan"), float("inf"), float("-inf"), -0.1])
+def test_the_models_refuse_an_age_no_gate_can_compare(model: type[AgeFace | AgePerson], years: float) -> None:
+    """A model built without the parser must not hold a NaN either: ``NaN < 18`` is ``False``."""
+    with pytest.raises(ValidationError):
+        model(age_estimate_years=years)
+    assert model(age_estimate_years=0).age_estimate_years == 0.0
 
 
 def test_the_youngest_face_or_body_counts() -> None:

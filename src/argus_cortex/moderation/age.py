@@ -66,9 +66,9 @@ class AgeUnavailable(CheckFailed):
 
 
 class AgeFace(BaseModel):
-    """One detected face's MiVOLO estimate."""
+    """One detected face's MiVOLO estimate: finite and non-negative, because ``NaN < 18`` is ``False``."""
 
-    age_estimate_years: float
+    age_estimate_years: float = Field(ge=0, allow_inf_nan=False)
     bbox: tuple[float, float, float, float] | None = None
 
 
@@ -76,7 +76,7 @@ class AgePerson(BaseModel):
     """One person from curator's body pass, optionally linked to a face by ``face_index``."""
 
     bbox: tuple[float, float, float, float] | None = None
-    age_estimate_years: float | None = None
+    age_estimate_years: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     face_index: int | None = None
 
 
