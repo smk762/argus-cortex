@@ -252,7 +252,11 @@ def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
     st = AgeClient("http://curator.lan:8101").status()
     assert not st.available
 
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": False})))
+    st_open = AgeClient("http://curator.lan:8101").status()
+    assert st_open.available
+
     monkeypatch.delenv("ARGUS_CURATOR_API_TOKEN", raising=False)
-    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "auth_required": True})))
+    monkeypatch.setattr(net, "fetch", FakeFetch(_reply(200, {"faces": True, "api_token_required": True})))
     st2 = AgeClient("https://curator.lan:8101").status()
     assert not st2.available

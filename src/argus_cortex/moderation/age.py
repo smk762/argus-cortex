@@ -316,12 +316,13 @@ class AgeClient:
         if body.get("faces") is True or any(body.get(s) is True for s in self.sources):
             has_token = bool(peer_token("curator", *self.token_env))
             would_send = bool(peer_auth_headers("curator", self.url, *self.token_env))
-            if has_token and not would_send:
+            needs_token = body.get("api_token_required")
+            if needs_token is not False and has_token and not would_send:
                 return AgeStatus(
                     available=False,
                     reason="curator token is configured but will not be sent over plain http",
                 )
-            if (body.get("auth_required") is True or body.get("auth") is True) and not would_send:
+            if needs_token is True and not would_send:
                 return AgeStatus(
                     available=False,
                     reason="curator requires a token and none would be sent",
