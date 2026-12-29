@@ -100,6 +100,10 @@ check_bearer(header, token) -> bool                           # the constant-tim
 admin_bearer(env_var="ARGUS_ADMIN_TOKEN", *, listen_host: str | Callable[[], str | None] | None)  # bearer + the suite's one dev opt-out
 admin_insecure_refusal(listen_host) -> str | None             # why the opt-out is off now (None: it applies)
 ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
+ConsumerTokens(env_var, *, on_skipped=...)                    # "name:token" pairs; .pairs(), .consumer(header) -> name | None
+consumer_bearer(tokens, *, insecure=None, listen_host=None, on_call=...)  # a dependency returning the caller's name
+loopback_only(listen_host) -> bool                            # listens on loopback and publishes on it: a dev opt-out's bind
+published_on_loopback(listen_host) -> bool                    # weaker: for api_token's open_without_token
 ```
 
 | Question | Decision | Why |
@@ -118,6 +122,10 @@ ADMIN_INSECURE = "ARGUS_ADMIN_INSECURE"; PUBLISHED_BIND = "ARGUS_PUBLISHED_BIND"
 | A container | The opt-out never applies when the server listens on `0.0.0.0` | Every container on its network reaches it, whatever compose publishes, so in compose the token is required |
 | Neither token nor opt-out | `503` naming the token variable and what the opt-out still lacks; never a value | "Closed" should say how to open it, so nobody reaches for `open_when_unset=True` instead |
 | `open_when_unset` | Stays public, unchanged | Owner decision (ai-code-auditor#771). The suite rule flags a literal `True` outside cortex, so new uses go through `admin_bearer` |
+| A route that must know who is calling | `consumer_bearer`: one variable of `name:token` pairs, one token per service, and the dependency returns the name. No usable pair is `503`; a missing or unknown token is `401` | A shared token can't say who deleted something, and rotating it means changing every caller at once (argus-echo's voice clones, smk762/argus-echo#401) |
+| A bad entry in that list | Skipped, and reported once by its position: a malformed name, a token under 16 characters, or a token an earlier entry has | One typo must not close the route to everyone else or give one token two names. The entry is never logged: it may hold a token |
+| Its dev opt-out | Only if the route names one (`insecure=`), only while no usable pair is set, and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
+| Its log | `on_call` gets the outcome, the route and the consumer's name, never a token | Each service keeps its own event names |
 
 #### Migrating a hand-written admin check
 
@@ -142,7 +150,7 @@ a hand-written "token unset, let it through" branch, and the old flag name.
 ```python
 server.DEFAULT_BIND = "127.0.0.1"
 server.is_loopback_host(host) -> bool                       # net's; nothing resolved
-server.api_token(env_var, *, open_without_token=False, exempt_paths=())  # one app-wide dependency
+server.api_token(env_var, *, open_without_token=False, exempt_paths=(), consumers=None)  # one app-wide dependency
 server.api_token_required(env_var, open_without_token=False) -> bool     # for /health
 peers.peer_token_env(name) -> str                           # "lens" -> ARGUS_LENS_API_TOKEN
 peers.peer_token(name, *env) -> str | None                  # the caller's names, then ARGUS_<PEER>_API_TOKEN
@@ -156,6 +164,8 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
 | Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
 | Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes, as `is_loopback_host(bind)` | `api_token` takes no bind address, so it trusts the flag: pass a computed value, never a literal `True` (argus-ci `admin-fail-open` flags one). A local `serve` needs no setup |
+| A container's bind | `open_without_token` may be a callable, read per request: `lambda: published_on_loopback(host)`. It opens a port published on `127.0.0.1`, which other containers on the same network still reach | The process listens on `0.0.0.0` inside, so its own bind says nothing. A route that must stay closed to those containers uses `bearer` or `consumer_bearer` |
+| Callers with a named token | `consumers=` accepts them wherever the service token is required | A request has one `Authorization` header, so a caller of a `consumer_bearer` route could not also send the service token |
 | Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
 | The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
 | Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |

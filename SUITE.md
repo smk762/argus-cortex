@@ -80,7 +80,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
 | Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | Use your own client. |
 | Tell if a host is self-hosted | `argus_cortex.net` `is_self_hosted_host` | |
-| Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer` | |
+| Protect an admin route with a token | `argus_cortex.auth` `bearer`; a dev opt-out only via `admin_bearer`; per-caller tokens: `consumer_bearer` | |
 | Read body, upload, archive, file, base64, image, audio or `urllib` | `argus_cortex.limits` `read_body`, `read_member`, `read_file_capped`, `read_response`, `open_audio` | Uncapped read or trust header length. |
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |

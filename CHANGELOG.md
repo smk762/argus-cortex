@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `auth.consumer_bearer` and `auth.ConsumerTokens`: a dependency for routes that must know which service is calling. One
+  variable lists `name:token` pairs and the route gets the caller's name; with none configured it answers `503`. It
+  replaces the guard argus-echo's Miso, Qwen and XTTS engines each copied (smk762/argus-echo#401).
+- `auth.loopback_only` and `auth.published_on_loopback`: the two questions a service asks about its bind, reading
+  `ARGUS_PUBLISHED_BIND`.
+- `server.api_token(consumers=...)` accepts named consumers' tokens beside the service token, and `open_without_token`
+  (also on `api_token_required`) may be a callable read on every request. The defaults are unchanged.
+- `consent.consent_id_from`: check the form of a consent record id that a client sent.
+
 ## [0.27.0] - 2026-12-29
 
 **Upgrading, in short:** the new helpers are opt-in. A service that uses `HostGuard` now refuses websockets from an
