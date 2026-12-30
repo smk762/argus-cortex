@@ -102,6 +102,22 @@ def test_committed_schema_matches_taxonomy() -> None:
     assert SCHEMA_FILE.read_text() == taxonomy_schema(), "taxonomy-schema.json is stale; run `make schema`"
 
 
+@pytest.mark.parametrize(
+    ("modality", "branch", "categories"), [("speech", "then", SPEECH_CATEGORIES), ("image", "else", TARGET_CATEGORIES)]
+)
+def test_schema_defaults_are_the_models_for_each_modality(modality, branch, categories) -> None:
+    profile = json.loads(taxonomy_schema())["$defs"]["TargetProfile"]
+    assert profile["if"] == {"properties": {"modality": {"const": "speech"}}, "required": ["modality"]}
+    assert profile[branch]["properties"]["target_category"]["enum"] == list(categories)
+    base, conditional = (
+        {name: field["default"] for name, field in part["properties"].items() if "default" in field}
+        for part in (profile, profile[branch])
+    )
+    assert not base.keys() & conditional.keys()  # a client that reads only the properties fills in neither
+    defaults = {**base, **conditional, "modality": modality}
+    assert defaults == TargetProfile(modality=modality).model_dump()
+
+
 def test_schema_lists_every_literal() -> None:
     defs = json.loads(taxonomy_schema())["$defs"]["TargetProfile"]["properties"]
     categories = [v for branch in defs["target_category"]["anyOf"] for v in branch["enum"]]
