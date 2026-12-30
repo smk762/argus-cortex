@@ -314,7 +314,7 @@ class BrokerCoordinator:
         if admin_token and not sendable(admin_token):
             _log.warning(
                 "GPU admin token is not printable ASCII: registering without it, so the broker at %s can't unload this "
-                "service's models; fix ARGUS_GPU_ADMIN_TOKEN",
+                "service's models; fix the variable ARGUS_GPU_ADMIN_TOKEN_ENV names (default ARGUS_ADMIN_TOKEN)",
                 self.url,
             )
             admin_token = None

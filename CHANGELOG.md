@@ -20,7 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file name that is not a header name, is skipped.
   A caller that caught `UnicodeEncodeError` from `net.fetch` or `afetch` for a non-ASCII header gets `UrlRefused`
   instead, naming the header and not the variable it came from (argus-puppet tests for the variable name).
-- `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`.
+- `net.open_peer` raises `UrlRefused`, and `QdrantVectorStore` raises `StoreError`, for a header value or `api_key` like
+  that. Their client's error quoted it too (#499).
+- `tracing` also refuses an environment header whose name cannot be sent once decoded, and warns when it skips a header
+  from the suite file (#499).
+- `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`. `net.fetch`, `afetch`,
+  `download` and `open_peer` raise `UrlRefused` for one.
 
 ### Added
 

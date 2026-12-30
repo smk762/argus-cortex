@@ -80,20 +80,29 @@ def enabled() -> bool:
 
 
 def _headers(raw: str | None) -> dict[str, str]:
-    """``OTEL_EXPORTER_OTLP_HEADERS`` (``k=v,k2=v2``, values URL-encoded) as a dict. A malformed pair is skipped."""
+    """``OTEL_EXPORTER_OTLP_HEADERS`` (``k=v,k2=v2``, values URL-encoded) as a dict. A malformed pair is skipped, with
+    a warning that gives its position: its name can be part of a token too (``Authorization: Basic ...=``)."""
     out: dict[str, str] = {}
-    for pair in (raw or "").split(","):
+    for position, pair in enumerate((raw or "").split(","), 1):
         key, sep, value = pair.partition("=")
-        if sep and _NAME.fullmatch(key.strip()) and sendable(decoded := unquote(value.strip())):
+        if sep and _NAME.fullmatch(key.strip()) and sendable(decoded := unquote(value).strip()):
             out[key.strip()] = decoded
+        elif pair.strip():
+            _log.warning("skipping header %d in %s: it cannot be sent (want name=value)", position, _HEADERS)
     return out
 
 
 def _exporter_takes(pair: str) -> bool:
     """Whether the exporter can read one ``name=value`` of the environment variable and send it."""
     name, sep, value = pair.partition("=")
-    value = value.strip(" \t")
-    return bool(sep and _NAME.fullmatch(name.strip()) and _VALUE.fullmatch(value) and sendable(unquote(value).strip()))
+    name, value = name.strip(" \t"), value.strip(" \t")
+    return bool(
+        sep
+        and _NAME.fullmatch(name)
+        and _NAME.fullmatch(unquote(name).strip())  # the exporter decodes the name too
+        and _VALUE.fullmatch(value)
+        and sendable(unquote(value).strip())
+    )
 
 
 def _unsendable_env_headers() -> str | None:
@@ -121,7 +130,9 @@ def setup(service: str, *, version: str | None = None, exporter: Any = None) -> 
         return False
     if exporter is None and (variable := _unsendable_env_headers()):
         _log.warning(
-            "tracing is off: a header value in %s cannot be sent (want name=value pairs, percent-encoded)", variable
+            "tracing is off: a header value in %s cannot be sent (want name=value pairs, percent-encoded: "
+            'a ";", a quote or a backslash too)',
+            variable,
         )
         return False
     try:
