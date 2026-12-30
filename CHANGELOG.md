@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `taxonomy-schema.json` no longer gives a speech profile the image defaults (`identity`, `sdxl`). The defaults of
+  `target_category` and `target_backend`, and the categories each modality takes, are now on `if`/`then`/`else` branches
+  (#496). **Migration:** a client that reads either default from `properties` reads it from the branch instead.
 - `AgeClient` refuses a curator token that is not printable ASCII (a non-ASCII character, or a line break or other
   control character inside it) before sending anything. `status()` reports it unavailable, and `read()`'s
   `AgeUnavailable` no longer carries the token in its exception chain (#486, argus-puppet#75).

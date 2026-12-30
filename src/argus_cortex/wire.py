@@ -130,7 +130,12 @@ def render_schema(models: Iterable[type[BaseModel]], *, title: str) -> str:
     Used by both ``schema`` (write) and ``schema --check`` (compare) so the two
     can never disagree about formatting.
     """
-    return json.dumps(wire_schema(models, title=title), indent=2, sort_keys=True) + "\n"
+    return render(wire_schema(models, title=title))
+
+
+def render(schema: dict) -> str:
+    """:func:`render_schema`'s formatting, for a :func:`wire_schema` the caller has adjusted."""
+    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
 class SchemaSync(NamedTuple):
