@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import traceback
 
+import httpx
 import pytest
 
 from argus_cortex import net, tracing
@@ -46,9 +47,18 @@ def test_remote_backend_names_the_header_and_not_the_token(token: str) -> None:
 @pytest.mark.parametrize("token", BAD)
 def test_the_broker_token_is_neither_sent_nor_logged(token: str, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
-    coordinator = BrokerCoordinator(URL, tenant="t", token=token, detect_container=False)
+    requests: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(500)
+
+    coordinator = BrokerCoordinator(
+        URL, tenant="t", token=token, detect_container=False, transport=httpx.MockTransport(record)
+    )
     with coordinator.lease(caller="c", min_vram_mb=1) as handle:
         assert handle.via == "fallback"
+    assert not requests
     assert "not printable ASCII" in caplog.text
     assert "SECRET" not in caplog.text
 
