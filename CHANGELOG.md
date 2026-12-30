@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
+**Upgrading, in short:** the new helpers are opt-in. A header or token that cannot be sent is now refused with the
+module's own error (under Security), and `taxonomy-schema.json` keeps two defaults in a different place (under Fixed).
+
 ### Security
 
 - A header value that cannot be sent (a line break or other control character, a non-ASCII character, or a space at
@@ -42,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AgeClient` refuses a curator token that is not printable ASCII (a non-ASCII character, or a line break or other
   control character inside it) before sending anything. `status()` reports it unavailable, and `read()`'s
   `AgeUnavailable` no longer carries the token in its exception chain (#486, argus-puppet#75).
+- `fs.slug_id` adds a random suffix to the name it makes up for text with no usable characters. Two in the same second
+  used to get the same name.
+- `limits.safetensors_metadata` raises `BadInput` for a `__metadata__` that is not an object, such as `null` or `[]`. It
+  read an empty one as no metadata.
 
 ## [0.28.0] - 2026-12-29
 
@@ -1450,7 +1459,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/smk762/argus-cortex/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-cortex/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
