@@ -86,6 +86,28 @@ def test_a_tracing_header_that_cannot_be_sent_is_skipped() -> None:
     assert tracing._headers("a=made%0ASECRET,b=ok") == {"b": "ok"}
 
 
+@pytest.mark.parametrize("variable", ["OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"])
+@pytest.mark.parametrize("value", ["made%0ASECRET", "made\nSECRET", "made\rSECRET", "SECRET\u2603"])
+def test_tracing_is_not_started_on_an_env_header_the_exporter_would_log(
+    variable: str, value: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pytest.importorskip("opentelemetry.trace")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", URL)
+    monkeypatch.delenv("ARGUS_TRACING", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
+    monkeypatch.setenv(variable, f"a=ok,authorization=Bearer {value}")
+    caplog.set_level(logging.DEBUG)
+    assert not tracing.setup("svc")
+    assert f"header value in {variable} " in caplog.text
+    assert "SECRET" not in caplog.text
+
+
+def test_env_headers_the_exporter_can_send_are_not_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20made-up%0A, x-tenant = suite,broken\n")
+    assert tracing._unsendable_env_headers() is None
+
+
 def test_an_age_url_that_cannot_be_encoded_is_unavailable_not_a_crash() -> None:
     client = AgeClient("http://127.0.0.1:9/\udcff")
     with pytest.raises(AgeUnavailable):

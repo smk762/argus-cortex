@@ -24,6 +24,8 @@ Without the ``[otel]`` extra every function here is a no-op; ``import argus_cort
 from __future__ import annotations
 
 import contextlib
+import logging
+import os
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import Any
@@ -31,6 +33,8 @@ from urllib.parse import unquote, urlsplit
 
 from argus_cortex import settings
 from argus_cortex._headers import sendable
+
+_log = logging.getLogger(__name__)
 
 GENAI_SEMCONV = "1.37.0"
 """The OpenTelemetry semantic-conventions release the ``gen_ai.*`` attribute names follow. They are still marked
@@ -41,6 +45,7 @@ INSTRUMENTATION = "argus_cortex"
 _ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
 _TRACES_ENDPOINT = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 _HEADERS = "OTEL_EXPORTER_OTLP_HEADERS"
+_TRACES_HEADERS = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
 _SWITCH = "ARGUS_TRACING"  # "off" turns tracing off even with an endpoint set
 
 
@@ -78,14 +83,31 @@ def _headers(raw: str | None) -> dict[str, str]:
     return out
 
 
+def _unsendable_env_headers() -> str | None:
+    """The variable holding a header value the OTLP exporter cannot send, or ``None``.
+
+    The exporter reads the environment itself, under the ``headers`` it is given, and logs such a value: leaving the
+    pair out of ``headers`` does not keep it from the exporter.
+    """
+    for name in (_TRACES_HEADERS, _HEADERS):
+        if raw := os.environ.get(name):  # the exporter reads the first one set, only
+            values = (pair.partition("=")[2].strip() for pair in raw.split(","))
+            return None if all(sendable(unquote(value).strip()) for value in values) else name
+    return None
+
+
 def setup(service: str, *, version: str | None = None, exporter: Any = None) -> bool:  # noqa: ANN401
     """Export this process's spans to the configured OTLP collector; ``False`` (and nothing set up) when none is.
 
     *service* becomes ``service.name``; *version* ``service.version``. *exporter* replaces the OTLP exporter (tests,
     or a console exporter while debugging). Needs ``argus-cortex[otel]``. Sets the global tracer provider, so call it
     once, before the first span. A real provider already set is left alone: this returns ``False`` and starts nothing.
+    So does a header value in the environment that the OTLP exporter cannot send, with a warning naming the variable.
     """
     if exporter is None and not enabled():
+        return False
+    if exporter is None and (variable := _unsendable_env_headers()):
+        _log.warning("tracing is off: a header value in %s is not printable ASCII", variable)
         return False
     try:
         from opentelemetry import trace  # noqa: PLC0415
