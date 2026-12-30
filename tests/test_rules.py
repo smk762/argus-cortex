@@ -165,11 +165,17 @@ _ENVIRON = {"environ", "environb", "getenv", "getenvb"}
 def _environment_reads(tree: ast.Module) -> list[str]:
     """What each use of ``os.environ`` or ``os.getenv`` in *tree* reads, or the line it is on when that isn't plain."""
     parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    os_names = {"os"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    os_names.add(alias.asname or alias.name)
     reads = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "os":
             reads += [f"from os import {a.name}" for a in node.names if a.name in _ENVIRON]
-        if not (isinstance(node, ast.Attribute) and node.attr in _ENVIRON and ast.unparse(node.value) == "os"):
+        if not (isinstance(node, ast.Attribute) and node.attr in _ENVIRON and ast.unparse(node.value) in os_names):
             continue
         callee: ast.AST = node
         use = parent[node]
@@ -214,6 +220,8 @@ def test_only_listed_variables_bypass_the_suite_file() -> None:
         ("f(os.environ.get)", "line 1"),
         ("'A' in os.environ", "line 1"),
         ("from os import environ", "from os import environ"),
+        ("import os as _os\n_os.environ['A']", "'A'"),
+        ("import os as _os\n_os.getenv('A')", "'A'"),
     ],
 )
 def test_the_environment_scan_sees_every_way_to_read_it(code: str, read: str) -> None:
