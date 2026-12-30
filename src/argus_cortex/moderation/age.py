@@ -286,7 +286,7 @@ class AgeClient:
             raise AgeUnavailable(f"the age check needs httpx (argus-cortex[remote]): {exc}") from exc
         except FetchFailed as exc:
             raise AgeUnavailable(f"the age check answered HTTP {exc.status}") from exc
-        except (UrlRefused, OSError) as exc:
+        except (UrlRefused, OSError, UnicodeError) as exc:  # UnicodeError: a URL that cannot be encoded
             raise AgeUnavailable(f"the age check could not be reached: {exc}") from exc
         if 300 <= reply.status < 400:
             raise AgeUnavailable(f"the age check answered a redirect (HTTP {reply.status}); it is not followed")
@@ -320,7 +320,7 @@ class AgeClient:
             )
         except ImportError as exc:  # pragma: no cover - httpx comes with argus-cortex[remote]
             return AgeStatus(available=False, reason=f"the age check needs httpx (argus-cortex[remote]): {exc}")
-        except (UrlRefused, OSError):
+        except (UrlRefused, OSError, UnicodeError):
             return AgeStatus(available=False, reason="age check did not answer")
         if reply.status >= 500:
             return AgeStatus(available=False, reason=f"age check /health returned HTTP {reply.status}")

@@ -33,6 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from argus_cortex import _http, tracing
+from argus_cortex._headers import unsendable
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
@@ -353,6 +354,9 @@ class RemoteBackend(Backend):
         target = _checked_target(base_url) if base_url else None
         if target is None and not self.base_url:
             raise BackendError("remote backend has no base_url")
+        # Before the client is built: it takes self.headers, and its errors quote the value.
+        if name := unsendable({**self.headers, **(kwargs.get("headers") or {})}):
+            raise BackendError(f"{method} {path} failed: the {name} header is not printable ASCII")
         client = self._client()
         trace_headers = tracing.note_request(target or self.base_url)
         if trace_headers and self.provider not in _HOSTED_PROVIDERS:  # a hosted API gets no suite trace context

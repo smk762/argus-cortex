@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from argus_cortex import _http
+from argus_cortex._headers import sendable
 from argus_cortex.gpu_lease import (
     DEFAULT_TIMEOUT_S,
     GpuCoordinator,
@@ -302,11 +303,28 @@ class BrokerCoordinator:
         self.poll_wait_s = poll_wait_s
         self.min_poll_s = min_poll_s
         self.request_timeout_s = request_timeout_s
-        self._headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # A token no header can carry is treated like one kept off plain http: never given to the client.
+        unsendable_token = bool(token) and not sendable(f"Bearer {token}")
+        if unsendable_token:
+            _log.warning(
+                "GPU broker token is not printable ASCII: not sending it to %s, leases use the fallback coordinator; "
+                "fix ARGUS_GPU_BROKER_TOKEN",
+                self.url,
+            )
+        if admin_token and not sendable(admin_token):
+            _log.warning(
+                "GPU admin token is not printable ASCII: registering without it, so the broker at %s can't unload this "
+                "service's models; fix ARGUS_GPU_ADMIN_TOKEN",
+                self.url,
+            )
+            admin_token = None
+        self._headers = {"Authorization": f"Bearer {token}"} if token and not unsendable_token else {}
         # A token over plain http to a host nobody allowed: never sent. With a broker token the broker counts as
         # unreachable (every lease falls back); with only an admin token, registrations go without it.
         plaintext = plaintext_credential_host(self.url) if token or admin_token else None
-        self._plaintext_refused = plaintext if token else None
+        self._refusal: str | None = f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}"
+        if not (plaintext and token):
+            self._refusal = "the token is not printable ASCII" if unsendable_token else None
         if plaintext and not token:
             _log.warning(
                 "GPU broker at %s is plain http: registering without this service's admin token, so the broker can't "
@@ -715,12 +733,12 @@ class BrokerCoordinator:
                     lease_id = handle.lease_id
                 self._release(client, lease_id, outcome, handle.peak_vram_mb, detail)
 
-    def _refuse_plaintext(self) -> None:
-        if self._plaintext_refused:
-            raise _Unreachable(f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}")
+    def _refuse_unsent_token(self) -> None:
+        if self._refusal:
+            raise _Unreachable(self._refusal)
 
     def _send(self, call: Any, *args: Any, **kwargs: Any) -> Any:
-        self._refuse_plaintext()
+        self._refuse_unsent_token()
         try:
             return call(*args, **kwargs)
         except self._transport_errors() as exc:
@@ -953,7 +971,7 @@ class BrokerCoordinator:
                     raise asyncio.CancelledError
 
     async def _asend(self, call: Any, *args: Any, **kwargs: Any) -> Any:
-        self._refuse_plaintext()
+        self._refuse_unsent_token()
         try:
             return await call(*args, **kwargs)
         except self._transport_errors() as exc:

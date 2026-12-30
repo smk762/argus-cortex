@@ -153,11 +153,13 @@ def test_an_age_check_cannot_hold_the_id(field: str) -> None:
 
 
 # Read from the process environment on purpose: a blank value means something (the admin token's name), it describes
-# one container (``service._own``: ARGUS_BUILD and ARGUS_PEER), or the login session sets it (XDG_RUNTIME_DIR).
+# one container (``service._own``: ARGUS_BUILD and ARGUS_PEER), the login session sets it (XDG_RUNTIME_DIR), or a
+# library reads the environment itself and this checks what it will see (``tracing``: the OTLP exporter's headers).
 ENVIRONMENT_READS = {
     "gpu.py: 'ARGUS_GPU_ADMIN_TOKEN_ENV'",
     "gpu.py: 'XDG_RUNTIME_DIR'",
     "service.py: name",
+    "tracing.py: name",
 }
 _ENVIRON = {"environ", "environb", "getenv", "getenvb"}
 

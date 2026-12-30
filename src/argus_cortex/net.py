@@ -61,6 +61,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from argus_cortex import settings
+from argus_cortex._headers import unsendable
 from argus_cortex.fs import _process_umask, fsync_dir
 from argus_cortex.hashing import sha256_file
 
@@ -685,6 +686,8 @@ def _fetch(
 
     method = method.upper()
     allow_hosts = list(allow_hosts)
+    if name := unsendable(headers or {}):  # httpx's error would hold the value, which may be a token
+        raise UrlRefused(f"the {name} request header is not printable ASCII")
     end = time.monotonic() + deadline
     current, hops, origin = url, [], None
     base = httpx.Headers({"Accept-Encoding": "gzip, deflate"})
@@ -832,6 +835,8 @@ async def afetch(
 
     method = method.upper()
     allow_hosts = list(allow_hosts)
+    if name := unsendable(headers or {}):  # httpx's error would hold the value, which may be a token
+        raise UrlRefused(f"the {name} request header is not printable ASCII")
     end = time.monotonic() + deadline
     current, hops, origin = url, [], None
     base = httpx.Headers({"Accept-Encoding": "gzip, deflate"})
