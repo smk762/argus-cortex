@@ -152,6 +152,85 @@ def test_an_age_check_cannot_hold_the_id(field: str) -> None:
     assert set(AgeCheck.model_fields) == {"checked_by", "checked_on"}
 
 
+# Read from the process environment on purpose: a blank value means something (the admin token's name), it describes
+# one container (``service._own``: ARGUS_BUILD and ARGUS_PEER), the login session sets it (XDG_RUNTIME_DIR), or a
+# library reads the environment itself and this checks what it will see (``tracing``: the OTLP exporter's headers).
+ENVIRONMENT_READS = {
+    "gpu.py: 'ARGUS_GPU_ADMIN_TOKEN_ENV'",
+    "gpu.py: 'XDG_RUNTIME_DIR'",
+    "service.py: name",
+    "tracing.py: name",
+}
+_ENVIRON = {"environ", "environb", "getenv", "getenvb"}
+
+
+def _environment_reads(tree: ast.Module) -> list[str]:
+    """What each use of ``os.environ`` or ``os.getenv`` in *tree* reads, or the line it is on when that isn't plain."""
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    os_names = {"os"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    os_names.add(alias.asname or alias.name)
+    reads = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            reads += [f"from os import {a.name}" for a in node.names if a.name in _ENVIRON]
+        if not (isinstance(node, ast.Attribute) and node.attr in _ENVIRON and ast.unparse(node.value) in os_names):
+            continue
+        callee: ast.AST = node
+        use = parent[node]
+        if isinstance(use, ast.Attribute) and use.value is node and use.attr == "get":  # os.environ.get(...)
+            callee = use
+            use = parent[use]
+        if isinstance(use, ast.Subscript) and use.value is node:
+            reads.append(ast.unparse(use.slice))
+        elif isinstance(use, ast.Call) and use.func is callee and use.args:
+            reads.append(ast.unparse(use.args[0]))
+        else:
+            reads.append(f"line {node.lineno}")
+    return reads
+
+
+def test_only_listed_variables_bypass_the_suite_file() -> None:
+    """A variable read from ``os.environ`` ignores the suite file: read it through ``argus_cortex.settings.get``."""
+    found = {
+        f"{p.relative_to(SRC)}: {read}"
+        for p, tree in _modules()
+        if p.relative_to(SRC).parts[0] != "settings"
+        for read in _environment_reads(tree)
+    }
+    assert found == ENVIRONMENT_READS, sorted(found ^ ENVIRONMENT_READS)
+    service = ast.parse((SRC / "service.py").read_text(encoding="utf-8"))
+    own = {
+        ast.unparse(n.args[0])
+        for n in ast.walk(service)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_own"
+    }
+    assert own == {"BUILD_ENV", "PEER_ENV"}, own
+
+
+@pytest.mark.parametrize(
+    ("code", "read"),
+    [
+        ("os.environ['A']", "'A'"),
+        ("os.environ.get('A', '')", "'A'"),
+        ("os.getenv('A')", "'A'"),
+        ("dict(os.environ)", "line 1"),
+        ("json.dumps(os.environ.copy())", "line 1"),
+        ("f(os.environ.get)", "line 1"),
+        ("'A' in os.environ", "line 1"),
+        ("from os import environ", "from os import environ"),
+        ("import os as _os\n_os.environ['A']", "'A'"),
+        ("import os as _os\n_os.getenv('A')", "'A'"),
+    ],
+)
+def test_the_environment_scan_sees_every_way_to_read_it(code: str, read: str) -> None:
+    assert _environment_reads(ast.parse(code)) == [read]
+    assert _environment_reads(ast.parse("settings.environ['A']")) == []  # the mapping with the suite file behind it
+
+
 def test_a_release_rerun_does_not_fail_on_files_pypi_already_has() -> None:
     """Without ``skip-existing`` a re-run's upload fails, and github-release and dispatch-stages (gated on the
     upload's success) are skipped: a release whose last step failed could never be finished."""

@@ -17,6 +17,7 @@ When a URL comes from outside (a request, a manifest, a third-party catalogue), 
   reading). gzip/deflate bodies are inflated here, at most up to the cap, so a compression bomb
   never expands in memory; any other ``Content-Encoding`` is refused. The whole fetch has a *deadline* across every hop and the body (*timeout* alone is
   per read, so a slow drip would never end).
+* :func:`download` streams a file to disk under the same rules and keeps it only when its SHA-256 is the pinned one.
 * ``http``/``https`` only, no ``user:password@`` in the URL, and environment proxies are ignored.
 * An *allow_hosts* entry lets an internal service by name skip the global-address rule; it is
   still resolved and pinned. ``host`` admits that host on any scheme and port, ``host:port`` on
@@ -43,9 +44,12 @@ but never a resolved address. Design: ``docs/paved-roads.md``. httpx is behind `
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
+import os
 import re
 import socket
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -53,20 +57,26 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from argus_cortex import settings
+from argus_cortex._headers import unsendable
+from argus_cortex.fs import _process_umask, fsync_dir
+from argus_cortex.hashing import sha256_file
 
 __all__ = [
     "MAX_BYTES",
     "PLAIN_HTTP_KEY_HOSTS_VAR",
     "SAME_ORIGIN",
     "CheckedUrl",
+    "DigestMismatch",
     "FetchFailed",
     "Reply",
     "UrlRefused",
     "afetch",
     "check_url",
+    "download",
     "fetch",
     "is_loopback_host",
     "is_public_ip",
@@ -78,6 +88,7 @@ __all__ = [
 MAX_BYTES = 50 * 1024 * 1024
 TIMEOUT_S = 30.0
 DEADLINE_S = 120.0
+DOWNLOAD_DEADLINE_S = 3600.0
 MAX_REDIRECTS = 5
 _PORTS = {"http": 80, "https": 443}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -89,6 +100,7 @@ _PLAIN_NAME = re.compile(r"[a-z0-9._-]+")
 # Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
 # A DNS name cannot match: every label is digits or ``0x`` hex.
 _NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _FOLLOW = {"GET", "HEAD"}
 _CREDENTIALS = ("authorization", "cookie", "proxy-authorization")
 
@@ -98,6 +110,10 @@ Resolver = Callable[[str, int], list[str]]
 
 class UrlRefused(ValueError):
     """The URL, or a redirect hop, is not one that may be fetched."""
+
+
+class DigestMismatch(UrlRefused):
+    """A downloaded file's SHA-256 is not the pinned one. Nothing was written under its name."""
 
 
 class FetchFailed(RuntimeError):
@@ -342,6 +358,8 @@ def plaintext_credential_host(url: str) -> str | None:
 def _parse(url: str) -> tuple[str, str, int]:
     if not isinstance(url, str) or not url.strip():
         raise UrlRefused("no URL")
+    if any("\ud800" <= char <= "\udfff" for char in url):  # a lone surrogate; the encoding error would hold the URL
+        raise UrlRefused("the URL cannot be encoded")
     try:
         parts = urlsplit(url.strip())
         hostname = parts.hostname
@@ -461,12 +479,19 @@ def open_peer(request: str | urllib.request.Request, *, timeout: float, follow: 
 
     Opens http(s) only and ignores environment proxies. The address may be private, so a URL that came from outside
     goes through :func:`fetch` instead. A URL with another scheme, no host or ``user:password@`` is
-    :class:`UrlRefused` before anything is sent.
+    :class:`UrlRefused` before anything is sent, and so is a request header that is not printable ASCII.
 
     A redirect is an ``HTTPError`` with its 3xx code unless *follow* admits the target: :data:`SAME_ORIGIN`, or an entry
     written as in *allow_hosts* (``https://host`` admits that origin only). Even then only a GET or HEAD is followed,
     never from https to http, and a hop to another origin keeps no request header but ``Accept`` and ``User-Agent``."""
-    _parse(request.full_url if isinstance(request, urllib.request.Request) else request)
+    if isinstance(request, urllib.request.Request):
+        _parse(request.full_url)
+        sent = {**request.headers, **request.unredirected_hdrs}
+        # http.client's error would hold the value, which may be a token. It takes an int too.
+        if name := unsendable({k: v if isinstance(v, bytes) else str(v) for k, v in sent.items()}):
+            raise UrlRefused(f"the {name} request header is not printable ASCII")
+    else:
+        _parse(request)
     opener = urllib.request.OpenerDirector()
     # build_opener's handlers, less file:, ftp:, data: and the environment's proxies
     for handler in (
@@ -514,9 +539,18 @@ class _Body:
     """A response body read from the raw stream, capped at *max_bytes* after decoding.
 
     httpx inflates a whole network chunk at once, so a few KB of gzip can become gigabytes before
-    any cap is checked; here gzip/deflate are inflated at most up to the cap."""
+    any cap is checked; here gzip/deflate are inflated at most up to the cap.
 
-    def __init__(self, encoding: str, max_bytes: int, end: float, deadline: float) -> None:
+    With *write*, each decoded part goes to it and none is kept, so a large file never sits in memory."""
+
+    def __init__(
+        self,
+        encoding: str,
+        max_bytes: int,
+        end: float,
+        deadline: float,
+        write: Callable[[bytes], object] | None = None,
+    ) -> None:
         enc = encoding.strip().lower()
         self._gzip = enc in ("gzip", "x-gzip")
         self._deflate = enc == "deflate"
@@ -529,13 +563,16 @@ class _Body:
         else:
             raise UrlRefused(f"the response has an unsupported content encoding ({enc})")
         self.data = bytearray()
+        self.size = 0  # decoded bytes so far, kept or written
+        self._write = write or self.data.extend
         self._fed = False  # any encoded bytes at all (a HEAD or 304 says gzip and sends none)
         self._max, self._end, self._deadline = max_bytes, end, deadline
 
     def _add(self, chunk: bytes) -> None:
-        self.data += chunk
-        if len(self.data) > self._max:
+        self.size += len(chunk)
+        if self.size > self._max:
             raise UrlRefused(f"the response is larger than {self._max} bytes")
+        self._write(chunk)
 
     def feed(self, chunk: bytes) -> None:
         self._fed = self._fed or bool(chunk)
@@ -552,7 +589,7 @@ class _Body:
                 self._inflate(chunk)
             except zlib.error as exc:
                 # Some servers send Content-Encoding: deflate as raw RFC 1951, with no zlib wrapper.
-                if self._deflate and not self._raw_deflate and not self.data:
+                if self._deflate and not self._raw_deflate and not self.size:
                     self._raw_deflate = True
                     self._z = zlib.decompressobj(-zlib.MAX_WBITS)
                     try:
@@ -563,7 +600,7 @@ class _Body:
                 else:
                     raise UrlRefused("the response body could not be decoded") from exc
             else:
-                if self._deflate and self.data:
+                if self._deflate and self.size:
                     self._encoded.clear()
         if time.monotonic() > self._end:
             raise UrlRefused(f"the fetch took longer than {self._deadline:g}s")
@@ -581,7 +618,7 @@ class _Body:
                     break
                 decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)  # a gzip header only
                 self._z = decoder
-            self._add(decoder.decompress(chunk, self._max + 1 - len(self.data)))
+            self._add(decoder.decompress(chunk, self._max + 1 - self.size))
             chunk = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
             if time.monotonic() > self._end:
                 break  # many tiny members in one chunk: refused below
@@ -591,7 +628,7 @@ class _Body:
             try:
                 self._add(self._z.flush())
             except zlib.error as exc:
-                if self._deflate and not self._raw_deflate and not self.data and self._encoded:
+                if self._deflate and not self._raw_deflate and not self.size and self._encoded:
                     self._raw_deflate = True
                     self._z = zlib.decompressobj(-zlib.MAX_WBITS)
                     try:
@@ -622,10 +659,44 @@ def fetch(
 ) -> Reply:
     """Fetch *url* under the SSRF policy. Returns a :class:`Reply` (call ``raise_for_status()`` to
     turn a 4xx/5xx into :class:`FetchFailed`); refusals raise :class:`UrlRefused`."""
+    return _fetch(
+        url,
+        method=method,
+        content=content,
+        headers=headers,
+        allow_hosts=allow_hosts,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        max_redirects=max_redirects,
+        deadline=deadline,
+        resolve=resolve,
+        transport=transport,
+    )
+
+
+def _fetch(
+    url: str,
+    *,
+    method: str,
+    content: bytes | None,
+    headers: Mapping[str, str] | None,
+    allow_hosts: Iterable[str],
+    timeout: float,
+    max_bytes: int,
+    max_redirects: int,
+    deadline: float,
+    resolve: Resolver | None,
+    transport,
+    write: Callable[[bytes], object] | None = None,
+) -> Reply:
+    """:func:`fetch`. With *write*, a ``200``'s body goes there instead of into the reply, and any other final status
+    is :class:`FetchFailed` before a byte of it is read."""
     import httpx
 
     method = method.upper()
     allow_hosts = list(allow_hosts)
+    if name := unsendable(headers or {}):  # httpx's error would hold the value, which may be a token
+        raise UrlRefused(f"the {name} request header is not printable ASCII")
     end = time.monotonic() + deadline
     current, hops, origin = url, [], None
     base = httpx.Headers({"Accept-Encoding": "gzip, deflate"})
@@ -664,11 +735,14 @@ def fetch(
                     hops.append(current)
                     current = urljoin(current, location)
                     continue
+                if write is not None and resp.status_code != 200:
+                    raise FetchFailed(resp.status_code, checked.host)
                 if _too_big(resp, max_bytes):
                     raise UrlRefused(f"the response is larger than {max_bytes} bytes")
                 # A transport that hands back a body already read (httpx.MockTransport) has decoded it.
                 preread = resp.is_stream_consumed
-                body = _Body("" if preread else resp.headers.get("content-encoding", ""), max_bytes, end, deadline)
+                encoding = "" if preread else resp.headers.get("content-encoding", "")
+                body = _Body(encoding, max_bytes, end, deadline, write)
                 if preread:
                     body.feed(resp.content)
                 else:
@@ -681,6 +755,74 @@ def fetch(
             finally:
                 resp.close()
     raise UrlRefused(f"more than {max_redirects} redirects")
+
+
+def download(
+    url: str,
+    dest: str | os.PathLike[str],
+    *,
+    sha256: str,
+    max_bytes: int,
+    headers: Mapping[str, str] | None = None,
+    allow_hosts: Iterable[str] = (),
+    timeout: float = TIMEOUT_S,
+    max_redirects: int = MAX_REDIRECTS,
+    deadline: float = DOWNLOAD_DEADLINE_S,
+    resolve: Resolver | None = None,
+    transport=None,
+) -> Path:
+    """Stream *url* to *dest* under :func:`fetch`'s policy, and keep it only when its digest is *sha256* (64 hex digits).
+
+    A *dest* that already has that digest is returned without a request. Otherwise the body goes to a temporary file
+    beside *dest* (whose directory is created), is hashed as it arrives, fsynced, given the mode a plain ``open()``
+    would, and renamed into place. On any failure the temporary file is removed and *dest* is as it was, so two
+    downloads at once, or one cut short, never leave a partial file under the real name.
+
+    Raises :class:`DigestMismatch` (an :class:`UrlRefused`) for other bytes, :class:`FetchFailed` for a final status
+    that isn't ``200``, and :class:`UrlRefused` for what the policy refuses, a body over *max_bytes* included.
+    """
+    pinned = sha256.strip().lower()
+    if not _SHA256.fullmatch(pinned):
+        raise ValueError("sha256 must be 64 hex digits")
+    target = Path(dest)
+    if target.is_file() and sha256_file(target) == pinned:
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    tmp = Path(name)
+    try:
+        digest = hashlib.sha256()
+        with os.fdopen(fd, "wb") as fh:
+
+            def write(part: bytes) -> None:
+                fh.write(part)
+                digest.update(part)
+
+            _fetch(
+                url,
+                method="GET",
+                content=None,
+                headers=headers,
+                allow_hosts=allow_hosts,
+                timeout=timeout,
+                max_bytes=max_bytes,
+                max_redirects=max_redirects,
+                deadline=deadline,
+                resolve=resolve,
+                transport=transport,
+                write=write,
+            )
+            fh.flush()
+            os.fsync(fh.fileno())
+        if digest.hexdigest() != pinned:
+            raise DigestMismatch(f"{target.name}: sha256 {digest.hexdigest()} is not the pinned {pinned}")
+        os.chmod(tmp, 0o666 & ~_process_umask())  # mkstemp's 0600 would keep other users of a shared cache out
+        os.replace(tmp, target)
+        fsync_dir(target.parent)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return target
 
 
 async def afetch(
@@ -702,6 +844,8 @@ async def afetch(
 
     method = method.upper()
     allow_hosts = list(allow_hosts)
+    if name := unsendable(headers or {}):  # httpx's error would hold the value, which may be a token
+        raise UrlRefused(f"the {name} request header is not printable ASCII")
     end = time.monotonic() + deadline
     current, hops, origin = url, [], None
     base = httpx.Headers({"Accept-Encoding": "gzip, deflate"})

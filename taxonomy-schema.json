@@ -2,6 +2,33 @@
   "$defs": {
     "TargetProfile": {
       "description": "What a dataset was curated for \u2014 shared verbatim across the suite.\n\nInherited unchanged from stage to stage (curator \u2192 lens \u2192 forge \u2192 proof) so\na decision made once at curation time is honoured everywhere downstream; no\nstage remaps the taxonomy.\n\n``modality`` defaults to ``image``, so a profile without it reads exactly as\nbefore. A ``speech`` profile pairs with a :data:`SpeechCategory` (default\n``voice``) and an image profile with a :data:`TargetCategory`; a mismatch is\nrefused. For speech, ``target_backend`` names a TTS model family\n(``qwen3-tts``, ``xtts-v2``) and defaults to ``None`` rather than ``sdxl``,\nand ``target_style`` is ignored. Per-clip language and accent labels belong\nin the stage's manifest rows, not here.",
+      "else": {
+        "properties": {
+          "target_backend": {
+            "default": "sdxl"
+          },
+          "target_category": {
+            "default": "identity",
+            "enum": [
+              "identity",
+              "wardrobe",
+              "pose_composition",
+              "setting",
+              "concept"
+            ]
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "modality": {
+            "const": "speech"
+          }
+        },
+        "required": [
+          "modality"
+        ]
+      },
       "properties": {
         "checkpoint": {
           "anyOf": [
@@ -33,7 +60,6 @@
               "type": "null"
             }
           ],
-          "default": "sdxl",
           "title": "Target Backend"
         },
         "target_category": {
@@ -58,7 +84,6 @@
               "type": "string"
             }
           ],
-          "default": "identity",
           "title": "Target Category"
         },
         "target_style": {
@@ -69,6 +94,22 @@
           ],
           "title": "Target Style",
           "type": "string"
+        }
+      },
+      "then": {
+        "properties": {
+          "target_backend": {
+            "default": null
+          },
+          "target_category": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "accent",
+              "language",
+              "speaking_style"
+            ]
+          }
         }
       },
       "title": "TargetProfile",

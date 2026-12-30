@@ -19,6 +19,7 @@ import uuid
 from typing import TypeGuard
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from argus_cortex import _http
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 
 __all__ = [
@@ -35,19 +36,15 @@ __all__ = [
     "unreachable",
 ]
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 # A detector's JSON answer is small; a body past this is refused before it is decoded.
 JSON_MAX_BYTES = 1024 * 1024
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
-    parts = urlsplit(url)
-    scheme = parts.scheme.lower()
     try:
-        port = parts.port
+        return _http.origin(url)
     except ValueError:  # a port that is not a number: no origin a request was sent to
-        return scheme, "", None
-    return scheme, (parts.hostname or "").lower(), port if port is not None else _DEFAULT_PORTS.get(scheme)
+        return urlsplit(url).scheme.lower(), "", None
 
 
 class _OriginBoundRedirects(urllib.request.HTTPRedirectHandler):
@@ -224,6 +221,8 @@ def request_json(
     :func:`post_json`."""
     if any("\r" in text or "\n" in text for item in headers.items() for text in item):
         raise ModerationConfigError(f"a {service} request header name or value contains a line break")
+    if any(ord(char) > 0xFF for value in headers.values() for char in value):  # http.client's error holds the value
+        raise ModerationConfigError(f"a {service} request header value has a character a header cannot carry")
     if urlsplit(url).scheme not in {"http", "https"}:
         raise ModerationConfigError(f"the {service} URL must be an http(s) URL")
     url, auth = _split_credentials(url)

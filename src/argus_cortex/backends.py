@@ -32,7 +32,8 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
-from argus_cortex import tracing
+from argus_cortex import _http, tracing
+from argus_cortex._headers import unsendable
 from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from argus_cortex.net import plaintext_credential_host as _plaintext_host
 
@@ -163,20 +164,16 @@ REMOTE_PROVIDER_URLS: dict[RemoteProvider, str | None] = {
 
 
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 _log = logging.getLogger(__name__)
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
-    parts = urlsplit(url)
-    scheme = parts.scheme.lower()
     try:
-        port = parts.port  # raises on a non-numeric or out-of-range port
+        return _http.origin(url)
     except ValueError:
         raise BackendError("a base_url has a port that is not a number in 0-65535") from None
-    return scheme, (parts.hostname or "").lower(), port if port is not None else _DEFAULT_PORTS.get(scheme)
 
 
 def _checked_target(url: str) -> str:
@@ -357,6 +354,9 @@ class RemoteBackend(Backend):
         target = _checked_target(base_url) if base_url else None
         if target is None and not self.base_url:
             raise BackendError("remote backend has no base_url")
+        # Before the client is built: it takes self.headers, and its errors quote the value.
+        if name := unsendable({**self.headers, **(kwargs.get("headers") or {})}):
+            raise BackendError(f"{method} {path} failed: the {name} header is not printable ASCII")
         client = self._client()
         trace_headers = tracing.note_request(target or self.base_url)
         if trace_headers and self.provider not in _HOSTED_PROVIDERS:  # a hosted API gets no suite trace context

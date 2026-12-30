@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, model_validator
 
-from argus_cortex.wire import render_schema
+from argus_cortex.wire import render, wire_schema
 
 TargetStyle = Literal["photo", "anime"]
 
@@ -101,5 +101,21 @@ def taxonomy_schema() -> str:
     Non-Python clients (argus-studio) generate their types from that file instead
     of hand-copying the literals. ``tests/test_taxonomy.py`` fails if the
     committed file and this module drift; regenerate it with ``make schema``.
+
+    ``target_category`` and ``target_backend`` default by modality, so their
+    defaults (and the categories each modality takes) are on ``if``/``then``/``else``
+    branches: a default on the property itself would fill a speech profile with image values.
     """
-    return render_schema([TargetProfile], title=TAXONOMY_SCHEMA_TITLE)
+    schema = wire_schema([TargetProfile], title=TAXONOMY_SCHEMA_TITLE)
+    profile = schema["$defs"]["TargetProfile"]
+    image = {name: profile["properties"][name].pop("default") for name in _SPEECH_DEFAULTS}
+
+    def branch(defaults: dict[str, Any], categories: tuple[str, ...]) -> dict[str, Any]:
+        properties: dict[str, dict[str, Any]] = {name: {"default": value} for name, value in defaults.items()}
+        properties["target_category"]["enum"] = list(categories)
+        return {"properties": properties}
+
+    profile["if"] = {"properties": {"modality": {"const": "speech"}}, "required": ["modality"]}
+    profile["then"] = branch(_SPEECH_DEFAULTS, SPEECH_CATEGORIES)
+    profile["else"] = branch(image, TARGET_CATEGORIES)
+    return render(schema)

@@ -77,6 +77,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Version a wire payload, commit its schema | `argus_cortex.wire` `make_versioned_base`, or `version_check` in a class body for mypy | Ship an unversioned contract. |
 | Guard writes, Host, body, or read-only | `argus_cortex.server` `WriteGuard`, `HostGuard`, `BodyCap` | `BaseHTTPMiddleware`. |
 | Join a request path to a directory, name a file from an id, unpack a tar | `argus_cortex.fs` `safe_join`, `safe_name`, `extract_tar` | |
+| Download a file pinned by its sha256 | `argus_cortex.net.download` | Stream it to disk yourself. |
 | Write a file a crash can't leave half-written | `argus_cortex.fs.write_atomic` | Write in place. |
 | Fetch a URL from a request, manifest or another service | `argus_cortex.net` `fetch`; a configured peer: `open_peer` | Use your own client. |
 | Tell if a host is self-hosted | `argus_cortex.net` `is_self_hosted_host` | |

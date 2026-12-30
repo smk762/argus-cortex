@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
+**Upgrading, in short:** the new helpers are opt-in. A header or token that cannot be sent is now refused with the
+module's own error (under Security), and `taxonomy-schema.json` keeps two defaults in a different place (under Fixed).
+
+### Security
+
+- A header value that cannot be sent (a line break or other control character, a non-ASCII character, or a space at
+  either end) is refused before the HTTP client sees it, whose error quoted it, token included (#495).
+  `RemoteBackend` raises `BackendError` naming the header. The GPU broker client logs a warning naming the variable,
+  then uses the fallback coordinator (broker token) or registers without it (admin token). `net.fetch`, `afetch` and
+  `download` raise `UrlRefused`. The moderation transport raises `ModerationConfigError` for a character past
+  Latin-1. `tracing.setup` starts nothing, with a warning naming the variable, when `OTEL_EXPORTER_OTLP_HEADERS` or
+  `OTEL_EXPORTER_OTLP_TRACES_HEADERS` in the environment holds one, or a pair the exporter cannot read (a quoted
+  value, `Authorization: ...`), since the exporter reads them itself and logs it; one from the suite file, or a suite
+  file name that is not a header name, is skipped.
+  A caller that caught `UnicodeEncodeError` from `net.fetch` or `afetch` for a non-ASCII header gets `UrlRefused`
+  instead, naming the header and not the variable it came from (argus-puppet tests for the variable name).
+- `net.open_peer` raises `UrlRefused`, and `QdrantVectorStore` raises `StoreError`, for a header value or `api_key` like
+  that. Their client's error quoted it too (#499).
+- `tracing` also refuses an environment header whose name cannot be sent once decoded, and warns when it skips a header
+  from the suite file (#499).
+- `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`. `net.fetch`, `afetch`,
+  `download` and `open_peer` raise `UrlRefused` for one.
+
+### Added
+
+- `net.download`: stream a URL to a file under `net.fetch`'s rules and keep it only when its SHA-256 is the pinned one.
+  It replaces argus-curator's `fetch_pinned` and argus-lens's `stream_download` (#447).
+- `fs.write_atomic(honour_umask=True)` gives the file the mode a plain `open()` would, in place of `0o600`. The umask is
+  read without setting it (#447).
+
+### Fixed
+
+- `taxonomy-schema.json` no longer gives a speech profile the image defaults (`identity`, `sdxl`). The defaults of
+  `target_category` and `target_backend`, and the categories each modality takes, are now on `if`/`then`/`else` branches
+  (#496). **Migration:** a client that reads either default from `properties` reads it from the branch instead.
+- `AgeClient` refuses a curator token that is not printable ASCII (a non-ASCII character, or a line break or other
+  control character inside it) before sending anything. `status()` reports it unavailable, and `read()`'s
+  `AgeUnavailable` no longer carries the token in its exception chain (#486, argus-puppet#75).
+- `fs.slug_id` adds a random suffix to the name it makes up for text with no usable characters. Two in the same second
+  used to get the same name.
+- `limits.safetensors_metadata` raises `BadInput` for a `__metadata__` that is not an object, such as `null` or `[]`. It
+  read an empty one as no metadata.
+
 ## [0.28.0] - 2026-12-29
 
 **Upgrading, in short:** the new helpers are opt-in. `AgeClient` now refuses a URL with `user:password@` in it, and a
@@ -1414,7 +1459,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/smk762/argus-cortex/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-cortex/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-cortex/compare/v0.25.0...v0.26.0
