@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then uses the fallback coordinator (broker token) or registers without it (admin token). `net.fetch`, `afetch` and
   `download` raise `UrlRefused`. The moderation transport raises `ModerationConfigError` for a character past
   Latin-1. `tracing.setup` starts nothing, with a warning naming the variable, when `OTEL_EXPORTER_OTLP_HEADERS` or
-  `OTEL_EXPORTER_OTLP_TRACES_HEADERS` in the environment holds one, since the exporter reads them itself and logs it;
-  one from the suite file is skipped.
+  `OTEL_EXPORTER_OTLP_TRACES_HEADERS` in the environment holds one, or a pair the exporter cannot read (a quoted
+  value, `Authorization: ...`), since the exporter reads them itself and logs it; one from the suite file, or a suite
+  file name that is not a header name, is skipped.
 - `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`.
 
 ### Added

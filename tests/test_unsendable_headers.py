@@ -112,9 +112,41 @@ def test_tracing_is_not_started_on_an_env_header_the_exporter_would_log(
     assert "SECRET" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        'authorization="Bearer madeSECRET"',
+        "Authorization: Bearer madeSECRET",
+        "Authorization: Basic madeSECRET=",
+        "authorization=Bearer made,SECRET",
+        "authorization=Bearer madeSECRET;x",
+        "authorization=Bearer made\tSECRET",
+        "madeSECRET",
+    ],
+)
+def test_tracing_is_not_started_on_an_env_pair_the_exporter_cannot_read(
+    raw: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pytest.importorskip("opentelemetry.trace")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", URL)
+    monkeypatch.delenv("ARGUS_TRACING", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", raw)
+    assert not tracing.setup("svc")
+    assert "header value in OTEL_EXPORTER_OTLP_HEADERS " in caplog.text
+    assert "SECRET" not in caplog.text
+
+
+def test_a_tracing_header_name_that_http_refuses_is_skipped() -> None:
+    # Written HTTP-style with a padded credential, the whole line would otherwise become the header's name.
+    assert tracing._headers("Authorization: Basic madeSECRET=,b=ok") == {"b": "ok"}
+
+
 def test_env_headers_the_exporter_can_send_are_not_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20made-up%0A, x-tenant = suite,broken\n")
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20made-up%0A, x-tenant = suite, b=Basic made==,\n"
+    )
     assert tracing._unsendable_env_headers() is None
 
 

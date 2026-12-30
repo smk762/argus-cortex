@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import Any
@@ -47,6 +48,11 @@ _TRACES_ENDPOINT = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 _HEADERS = "OTEL_EXPORTER_OTLP_HEADERS"
 _TRACES_HEADERS = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
 _SWITCH = "ARGUS_TRACING"  # "off" turns tracing off even with an endpoint set
+
+# The header names and environment values the OTLP exporter's parser accepts (``opentelemetry.util.re``). It logs any
+# other pair whole, and a name HTTP refuses is quoted in the export error: either can hold the token.
+_NAME = re.compile(r"[!#-'*+\-.0-9A-Z^-z|~]+")
+_VALUE = re.compile(r"[ !#-+\--:<-\[\]-~]*")
 
 
 def _trace() -> Any:  # noqa: ANN401 - the opentelemetry.trace module, or None
@@ -78,21 +84,28 @@ def _headers(raw: str | None) -> dict[str, str]:
     out: dict[str, str] = {}
     for pair in (raw or "").split(","):
         key, sep, value = pair.partition("=")
-        if sep and key.strip() and sendable(decoded := unquote(value.strip())):
+        if sep and _NAME.fullmatch(key.strip()) and sendable(decoded := unquote(value.strip())):
             out[key.strip()] = decoded
     return out
 
 
-def _unsendable_env_headers() -> str | None:
-    """The variable holding a header value the OTLP exporter cannot send, or ``None``.
+def _exporter_takes(pair: str) -> bool:
+    """Whether the exporter can read one ``name=value`` of the environment variable and send it."""
+    name, sep, value = pair.partition("=")
+    value = value.strip(" \t")
+    return bool(sep and _NAME.fullmatch(name.strip()) and _VALUE.fullmatch(value) and sendable(unquote(value).strip()))
 
-    The exporter reads the environment itself, under the ``headers`` it is given, and logs such a value: leaving the
-    pair out of ``headers`` does not keep it from the exporter.
+
+def _unsendable_env_headers() -> str | None:
+    """The variable holding a header the OTLP exporter cannot read or send, or ``None``.
+
+    The exporter reads the environment itself, under the ``headers`` it is given, and logs such a pair: leaving it
+    out of ``headers`` does not keep it from the exporter.
     """
     for name in (_TRACES_HEADERS, _HEADERS):
         if raw := os.environ.get(name):  # the exporter reads the first one set, only
-            values = (pair.partition("=")[2].strip() for pair in raw.split(","))
-            return None if all(sendable(unquote(value).strip()) for value in values) else name
+            pairs = (pair.strip() for pair in raw.split(","))
+            return None if all(_exporter_takes(pair) for pair in pairs if pair) else name
     return None
 
 
@@ -102,12 +115,14 @@ def setup(service: str, *, version: str | None = None, exporter: Any = None) -> 
     *service* becomes ``service.name``; *version* ``service.version``. *exporter* replaces the OTLP exporter (tests,
     or a console exporter while debugging). Needs ``argus-cortex[otel]``. Sets the global tracer provider, so call it
     once, before the first span. A real provider already set is left alone: this returns ``False`` and starts nothing.
-    So does a header value in the environment that the OTLP exporter cannot send, with a warning naming the variable.
+    So does a header in the environment that the OTLP exporter cannot read or send, with a warning naming the variable.
     """
     if exporter is None and not enabled():
         return False
     if exporter is None and (variable := _unsendable_env_headers()):
-        _log.warning("tracing is off: a header value in %s is not printable ASCII", variable)
+        _log.warning(
+            "tracing is off: a header value in %s cannot be sent (want name=value pairs, percent-encoded)", variable
+        )
         return False
     try:
         from opentelemetry import trace  # noqa: PLC0415
