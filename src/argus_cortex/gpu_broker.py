@@ -322,7 +322,7 @@ class BrokerCoordinator:
         # A token over plain http to a host nobody allowed: never sent. With a broker token the broker counts as
         # unreachable (every lease falls back); with only an admin token, registrations go without it.
         plaintext = plaintext_credential_host(self.url) if token or admin_token else None
-        self._refusal = f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}"
+        self._refusal: str | None = f"plain http with a token; use https or list it in {PLAIN_HTTP_KEY_HOSTS_VAR}"
         if not (plaintext and token):
             self._refusal = "the token is not printable ASCII" if unsendable_token else None
         if plaintext and not token:

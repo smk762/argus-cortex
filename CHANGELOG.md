@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OTEL_EXPORTER_OTLP_TRACES_HEADERS` in the environment holds one, or a pair the exporter cannot read (a quoted
   value, `Authorization: ...`), since the exporter reads them itself and logs it; one from the suite file, or a suite
   file name that is not a header name, is skipped.
+  A caller that caught `UnicodeEncodeError` from `net.fetch` or `afetch` for a non-ASCII header gets `UrlRefused`
+  instead, naming the header and not the variable it came from (argus-puppet tests for the variable name).
 - `AgeClient` reports a URL that cannot be encoded as unavailable, not as a `UnicodeEncodeError`.
 
 ### Added
