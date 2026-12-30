@@ -358,6 +358,8 @@ def plaintext_credential_host(url: str) -> str | None:
 def _parse(url: str) -> tuple[str, str, int]:
     if not isinstance(url, str) or not url.strip():
         raise UrlRefused("no URL")
+    if any("\ud800" <= char <= "\udfff" for char in url):  # a lone surrogate; the encoding error would hold the URL
+        raise UrlRefused("the URL cannot be encoded")
     try:
         parts = urlsplit(url.strip())
         hostname = parts.hostname
@@ -477,12 +479,19 @@ def open_peer(request: str | urllib.request.Request, *, timeout: float, follow: 
 
     Opens http(s) only and ignores environment proxies. The address may be private, so a URL that came from outside
     goes through :func:`fetch` instead. A URL with another scheme, no host or ``user:password@`` is
-    :class:`UrlRefused` before anything is sent.
+    :class:`UrlRefused` before anything is sent, and so is a request header that is not printable ASCII.
 
     A redirect is an ``HTTPError`` with its 3xx code unless *follow* admits the target: :data:`SAME_ORIGIN`, or an entry
     written as in *allow_hosts* (``https://host`` admits that origin only). Even then only a GET or HEAD is followed,
     never from https to http, and a hop to another origin keeps no request header but ``Accept`` and ``User-Agent``."""
-    _parse(request.full_url if isinstance(request, urllib.request.Request) else request)
+    if isinstance(request, urllib.request.Request):
+        _parse(request.full_url)
+        sent = {**request.headers, **request.unredirected_hdrs}
+        # http.client's error would hold the value, which may be a token. It takes an int too.
+        if name := unsendable({k: v if isinstance(v, bytes) else str(v) for k, v in sent.items()}):
+            raise UrlRefused(f"the {name} request header is not printable ASCII")
+    else:
+        _parse(request)
     opener = urllib.request.OpenerDirector()
     # build_opener's handlers, less file:, ftp:, data: and the environment's proxies
     for handler in (

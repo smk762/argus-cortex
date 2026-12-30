@@ -32,8 +32,9 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from argus_cortex._headers import sendable
 from argus_cortex.store.config import StoreConfig
-from argus_cortex.store.errors import require_extra, resolve_error_types, wrap_errors
+from argus_cortex.store.errors import StoreError, require_extra, resolve_error_types, wrap_errors
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -243,6 +244,8 @@ class QdrantVectorStore:
                 qc = require_extra("qdrant_client", "qdrant", feature="qdrant vector store")
                 kwargs: dict[str, Any] = {}
                 if self.api_key:
+                    if not sendable(self.api_key):  # the client's error would quote it
+                        raise StoreError("the Qdrant api_key is not printable ASCII")
                     kwargs["api_key"] = self.api_key
                 if self.timeout is not None:
                     kwargs["timeout"] = self.timeout
