@@ -7,7 +7,7 @@ dependencies, Node 22 or newer. Each module is its own import; there is no root 
 npm install --save-dev @dragonhound/argus-cortex
 ```
 
-Leave out `--save-dev` when the app itself imports it (`sse`), not only its scripts and tests.
+Leave out `--save-dev` when the app itself imports it (`sse`, `theme`), not only its scripts and tests.
 
 ## `@dragonhound/argus-cortex/opsec`
 
@@ -75,6 +75,32 @@ await readSse(response.body, ({ event, data }) => {
 | A last frame with no blank line dropped (cull, safelight) | Delivered |
 | Connection left open when the handler throws (cull, safelight) | Closed |
 | A non-JSON `error` skipped (safelight, studio) | Delivered as `{ detail: text }` |
+
+## `@dragonhound/argus-cortex/theme`
+
+Reads the light/dark scheme that `dh-theme.js` keeps, for a label or a canvas that has to know it. The app still vendors
+and loads that script, which owns the choice, `data-theme` and each toggle's `aria-pressed`.
+
+```tsx
+import { effectiveScheme, serverScheme, subscribeScheme } from "@dragonhound/argus-cortex/theme";
+
+const dark = useSyncExternalStore(subscribeScheme, effectiveScheme, serverScheme) === "dark";
+```
+
+- **It works without the script.** If `dh-theme.js` didn't load, it reads `data-theme`, then the system's scheme, and
+  follows changes to the system's.
+- **It never writes the theme.** To change it, use a `[data-dh-theme-toggle]` button or `window.dhTheme.set()`, which this
+  module types.
+- **`effectiveScheme` and `subscribeScheme` need a browser.** On a server, use `serverScheme`, which is always light.
+
+### Moving from a repo's own `theme.ts`
+
+| Was | Now |
+|---|---|
+| `subscribeTheme` (sightline) | `subscribeScheme` |
+| Without the script, a change to the system's scheme missed (handbook, safelight, quarry, proof) | Reported |
+| Without the script, `data-theme` ignored (all but sightline) | Read before the system's scheme |
+| Without `matchMedia`, throws (all but safelight, quarry, proof) | Light |
 
 ## Develop
 
