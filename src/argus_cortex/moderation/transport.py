@@ -205,6 +205,9 @@ def get_json(url: str, timeout: float, service: str, failed: type[CheckFailed], 
     return request_json("GET", url, None, {}, timeout, service, failed, missing_ok=missing_ok)
 
 
+_HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+
+
 def request_json(
     method: str,
     url: str,
@@ -222,6 +225,8 @@ def request_json(
     :func:`post_json`."""
     if any("\r" in text or "\n" in text for item in headers.items() for text in item):
         raise ModerationConfigError(f"a {service} request header name or value contains a line break")
+    if any(not _HEADER_NAME.fullmatch(name) for name in headers):
+        raise ModerationConfigError(f"a {service} request header name has a character a header cannot carry")
     if any(ord(char) > 0xFF for value in headers.values() for char in value):  # http.client's error holds the value
         raise ModerationConfigError(f"a {service} request header value has a character a header cannot carry")
     if urlsplit(url).scheme not in {"http", "https"}:
@@ -231,9 +236,6 @@ def request_json(
     try:
         with _OPENER.open(req, timeout=timeout) as resp:  # noqa: S310 - caller-configured URL
             raw = resp.read(JSON_MAX_BYTES + 1)
-            if len(raw) > JSON_MAX_BYTES:
-                raise failed(f"{service} returned a body larger than {JSON_MAX_BYTES} bytes")
-            return json.loads(raw)
     except urllib.error.HTTPError as exc:
         exc.close()  # the exception outlives the request as __cause__; its socket need not
         if missing_ok and exc.code == 404:
@@ -241,6 +243,10 @@ def request_json(
         raise failed(f"{service} returned HTTP {exc.code}") from exc
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise failed(f"{service} request failed: {exc}") from exc
+    if len(raw) > JSON_MAX_BYTES:
+        raise failed(f"{service} returned a body larger than {JSON_MAX_BYTES} bytes")
+    try:
+        return json.loads(raw)
     except ValueError as exc:
         raise failed(f"{service} returned a body that is not JSON") from exc
 

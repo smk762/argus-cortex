@@ -95,6 +95,13 @@ def test_moderation_refuses_a_header_http_client_would_quote(token: str) -> None
     assert "SECRET" not in shown(caught.value)
 
 
+@pytest.mark.parametrize("name", ["X-Bad\u2603SECRET", "Bad SECRET", ""])
+def test_moderation_refuses_unsendable_header_name_without_misclassifying_as_json(name: str) -> None:
+    with pytest.raises(ModerationConfigError) as caught:
+        request_json("GET", URL, None, {name: "ok"}, 1, "OCR", CheckFailed)
+    assert "SECRET" not in shown(caught.value)
+
+
 @pytest.mark.parametrize("token", BAD)
 @pytest.mark.parametrize("add", ["add_header", "add_unredirected_header"])
 def test_open_peer_refuses_the_header(add: str, token: str) -> None:
