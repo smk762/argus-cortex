@@ -125,6 +125,12 @@
           "title": "Kind",
           "type": "string"
         },
+        "licence": {
+          "default": "",
+          "description": "Accepted spelling alias for `license`; read as `license`.",
+          "title": "Licence",
+          "type": "string"
+        },
         "license": {
           "default": "",
           "title": "License",
@@ -172,8 +178,7 @@
       },
       "required": [
         "kind",
-        "source",
-        "cleared"
+        "source"
       ],
       "title": "Provenance",
       "type": "object"
