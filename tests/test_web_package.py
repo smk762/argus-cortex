@@ -28,3 +28,9 @@ def test_nothing_waits_for_npm() -> None:
     for name, job in jobs.items():
         needs = job.get("needs", [])
         assert "publish-npm" not in ([needs] if isinstance(needs, str) else needs), f"{name} waits for npm"
+
+
+def test_the_npm_job_holds_its_own_oidc_permission() -> None:
+    """A template update may drop the workflow-level ``id-token: write``; npm trusted publishing must not depend on it."""
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))["jobs"]
+    assert jobs["publish-npm"].get("permissions") == {"contents": "read", "id-token": "write"}
