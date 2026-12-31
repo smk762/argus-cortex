@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`@dragonhound/argus-cortex/theme`**, which reads the light/dark scheme `dh-theme.js` keeps. It replaces the copies in
   eight web UIs. When that script didn't load, it follows the system's scheme, which four of them missed (argus-ci#245).
+- **`@dragonhound/argus-cortex/demo-strip`**, the family bar on the hosted demos, as a React component. It replaces the
+  copies in eight web UIs. React is an optional peer dependency: the other modules don't need it (argus-ci#245).
 
 ## [0.29.0] - 2026-12-30
 

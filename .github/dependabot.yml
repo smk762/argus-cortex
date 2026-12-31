@@ -9,7 +9,7 @@ updates:
     # Wait a week after a release before proposing it: a hijacked or broken action version is usually yanked by then.
     cooldown:
       default-days: 7
-  # web/: dev tools only (TypeScript, Node's types). The published package has no dependencies.
+  # web/: dev tools only (TypeScript, types, React for the tests). The published package has no dependencies.
   - package-ecosystem: npm
     directory: /web
     schedule:

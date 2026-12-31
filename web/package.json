@@ -11,6 +11,10 @@
   },
   "homepage": "https://github.com/smk762/argus-cortex/tree/dev/web#readme",
   "exports": {
+    "./demo-strip": {
+      "types": "./dist/demo-strip.d.ts",
+      "default": "./dist/demo-strip.js"
+    },
     "./opsec": {
       "types": "./dist/opsec.d.ts",
       "default": "./dist/opsec.js"
@@ -40,8 +44,20 @@
     "test": "npm run build && npm run typecheck && node --test \"test/*.test.ts\"",
     "prepack": "npm run build && node -e \"fs.copyFileSync('../LICENSE', 'LICENSE')\""
   },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "26",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "typescript": "7.1.2"
   }
 }

@@ -1,13 +1,13 @@
 # @dragonhound/argus-cortex
 
 Shared TypeScript for the [Argus suite](https://github.com/smk762/argus-cortex)'s web UIs. ES modules with types, no
-dependencies, Node 22 or newer. Each module is its own import; there is no root export.
+dependencies, Node 22 or newer. Each module is its own import; there is no root export. Only `demo-strip` needs React.
 
 ```bash
 npm install --save-dev @dragonhound/argus-cortex
 ```
 
-Leave out `--save-dev` when the app itself imports it (`sse`, `theme`), not only its scripts and tests.
+Leave out `--save-dev` when the app itself imports it (`sse`, `theme`, `demo-strip`), not only its scripts and tests.
 
 ## `@dragonhound/argus-cortex/opsec`
 
@@ -101,6 +101,32 @@ const dark = useSyncExternalStore(subscribeScheme, effectiveScheme, serverScheme
 | Without the script, a change to the system's scheme missed (handbook, safelight, quarry, proof) | Reported |
 | Without the script, `data-theme` ignored (all but sightline) | Read before the system's scheme |
 | Without `matchMedia`, throws (all but safelight, quarry, proof) | Light |
+
+## `@dragonhound/argus-cortex/demo-strip`
+
+The Dragonhound Labs family bar that the hosted demos carry, as a React 19 component. It has no hooks or handlers, so it
+works in server components.
+
+```tsx
+import { DemoStrip } from "@dragonhound/argus-cortex/demo-strip";
+import { strip } from "../../vendor/dh/dh-strip.mjs";
+
+<DemoStrip strip={strip} current="cull" />
+```
+
+- **The app passes its own vendored `strip`**, and loads `dh-strip.css`. A re-sync of those changes the links and labels
+  with no release of this package.
+- **`current` and `label` are checked** against the strip's own sites and labels.
+- **`label`** picks another suffix: `label="browser"` for a demo that computes in the visitor's browser.
+- **Whether to show it is the app's decision.** Only the hosted demo should.
+
+### Moving from a repo's own `DemoStrip.tsx`
+
+| Was | Now |
+|---|---|
+| `current` defaulting to the app's own site | Required. A thin `DemoStrip.tsx` in the app can hold it with `strip` and `label` |
+| `strip.labelSuffixes.browser` in the markup (assay) | `label="browser"` |
+| `HostedDemoStrip` (lightbox) | Stays in lightbox |
 
 ## Develop
 
