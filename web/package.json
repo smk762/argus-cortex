@@ -18,6 +18,10 @@
     "./sse": {
       "types": "./dist/sse.d.ts",
       "default": "./dist/sse.js"
+    },
+    "./theme": {
+      "types": "./dist/theme.d.ts",
+      "default": "./dist/theme.js"
     }
   },
   "files": [
