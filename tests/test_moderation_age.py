@@ -321,3 +321,17 @@ def test_status_unavailable_when_token_missing_or_withheld(monkeypatch) -> None:
     st2 = AgeClient("https://curator.lan:8101").status()
     assert not st2.available
     assert st2.reason == "curator requires a token and none would be sent"
+
+
+@pytest.mark.parametrize("value", ["Bearer secret ", " Bearer secret", "Bearer "])
+def test_sendable_rejects_leading_or_trailing_spaces(monkeypatch, value: str) -> None:
+    from argus_cortex.moderation import age  # noqa: PLC0415
+
+    assert not age._sendable({"Authorization": value})
+    monkeypatch.setattr(age, "peer_auth_headers", lambda *_args, **_kwargs: {"Authorization": value})
+    fake = FakeFetch(_reply(200, {}))
+    monkeypatch.setattr(net, "fetch", fake)
+    with pytest.raises(AgeUnavailable) as exc_info:
+        AgeClient("http://localhost:8101").read(b"image")
+    assert not fake.calls
+    assert str(exc_info.value) == "the age check token is not printable ASCII"

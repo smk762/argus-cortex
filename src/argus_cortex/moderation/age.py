@@ -144,7 +144,7 @@ def _box(bbox: object) -> tuple[float, float, float, float] | None:
 
 def _sendable(headers: dict[str, str]) -> bool:
     """Whether every value can go in a header. The HTTP client's error for one that cannot holds the value."""
-    return all(value.isascii() and value.isprintable() for value in headers.values())
+    return all(value.isascii() and value.isprintable() and value == value.strip() for value in headers.values())
 
 
 def _sources(sources: Iterable[str]) -> frozenset[str]:
