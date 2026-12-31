@@ -43,8 +43,9 @@ JSON_MAX_BYTES = 1024 * 1024
 def _origin(url: str) -> tuple[str, str, int | None]:
     try:
         return _http.origin(url)
-    except ValueError:  # a port that is not a number: no origin a request was sent to
-        return urlsplit(url).scheme.lower(), "", None
+    except ValueError:  # a malformed host or non-numeric port: no origin a request was sent to
+        scheme, sep, _ = url.partition(":")
+        return (scheme.lower() if sep else ""), "", None
 
 
 class _OriginBoundRedirects(urllib.request.HTTPRedirectHandler):
