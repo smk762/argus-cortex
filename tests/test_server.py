@@ -402,11 +402,44 @@ def _open_path_app(open_paths: tuple[str, ...] = ("/metrics",)) -> Starlette:
 
 
 def test_host_guard_open_paths_answer_any_host_and_nothing_else_does() -> None:
-    client = TestClient(_open_path_app(), base_url="http://scout:8400")
+    import asyncio  # noqa: PLC0415
+
+    app = _open_path_app()
+    client = TestClient(app, base_url="http://scout:8400")
     assert client.get("/metrics").status_code == 200
     assert client.get("/metrics", headers={"Host": "a@b"}).status_code == 200
-    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "//metrics"):
+    for path in ("/", "/metrics/", "/metrics/private", "/METRICS"):
         assert client.get(path).status_code == 403, path
+
+    # client.get("//metrics") resolves as a scheme-relative URL (http://metrics/), so send a literal //metrics ASGI scope.
+    async def _raw_get(path: str) -> int:
+        status = 0
+
+        async def receive() -> dict[str, object]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, object]) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])  # type: ignore[arg-type]
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": b"",
+            "headers": [(b"host", b"scout:8400")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("scout", 8400),
+        }
+        await app(scope, receive, send)
+        return status
+
+    assert asyncio.run(_raw_get("//metrics")) == 403
 
 
 def test_host_guard_opens_no_path_by_default() -> None:
