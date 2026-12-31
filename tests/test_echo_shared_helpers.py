@@ -174,6 +174,20 @@ class TestSlugId:
         assert first != second
         assert fs.is_safe_name(first) and fs.is_safe_name(second)
 
+    def test_fallback_respects_max_len_and_slug_rules(self) -> None:
+        short = fs.slug_id("", max_len=12)
+        assert len(short) <= 12
+        assert fs.is_safe_name(short, max_len=12)
+
+        sanitised = fs.slug_id("!!!", fallback_prefix="../Bad Prefix!!", max_len=32)
+        assert len(sanitised) <= 32
+        assert fs.is_safe_name(sanitised, max_len=32)
+        assert sanitised.startswith("bad-prefix-")
+
+        empty_prefix = fs.slug_id("   ", fallback_prefix="!!!", max_len=16)
+        assert len(empty_prefix) <= 16
+        assert fs.is_safe_name(empty_prefix, max_len=16)
+
 
 class TestS3Helpers:
     def test_s3_public_url(self) -> None:

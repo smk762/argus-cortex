@@ -174,17 +174,28 @@ def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: i
     return True
 
 
+def _slugify(text: str) -> str:
+    s = text.strip().lower()
+    out = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in s).strip("-")
+    while "--" in out:
+        out = out.replace("--", "-")
+    return out
+
+
 def slug_id(value: str, *, fallback_prefix: str = "imported", max_len: int = 64) -> str:
     """A safe ASCII lowercase slug (matching :data:`SAFE_NAME`) derived from free text.
 
     Non-ASCII-alphanumeric runs collapse to a single ``-`` and leading/trailing dashes are stripped. When *value*
-    yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"``.
+    yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"``,
+    slugified and capped to *max_len* so every return value matches :data:`SAFE_NAME`.
     """
-    s = (value or "").strip().lower()
-    out = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in s).strip("-")
-    while "--" in out:
-        out = out.replace("--", "-")
-    return out[:max_len].strip("-") or f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"
+    out = _slugify(value or "")[:max_len].strip("-")
+    if out:
+        return out
+    prefix = _slugify(fallback_prefix or "")
+    suffix = f"{int(time.time())}-{secrets.token_hex(4)}"
+    raw = f"{prefix}-{suffix}" if prefix else suffix
+    return raw[:max_len].strip("-")
 
 
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:
