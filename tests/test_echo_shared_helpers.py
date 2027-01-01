@@ -188,6 +188,15 @@ class TestSlugId:
         assert len(empty_prefix) <= 16
         assert fs.is_safe_name(empty_prefix, max_len=16)
 
+    @pytest.mark.parametrize(("prefix", "max_len"), [("imported", 12), ("imported", 20), ("x" * 80, 64)])
+    def test_capped_fallback_keeps_the_random_token(
+        self, monkeypatch: pytest.MonkeyPatch, prefix: str, max_len: int
+    ) -> None:
+        monkeypatch.setattr(fs.time, "time", lambda: 1_700_000_000)
+        first, second = (fs.slug_id("", fallback_prefix=prefix, max_len=max_len) for _ in range(2))
+        assert first != second
+        assert fs.is_safe_name(first, max_len=max_len)
+
 
 class TestS3Helpers:
     def test_s3_public_url(self) -> None:

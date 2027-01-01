@@ -187,15 +187,15 @@ def slug_id(value: str, *, fallback_prefix: str = "imported", max_len: int = 64)
 
     Non-ASCII-alphanumeric runs collapse to a single ``-`` and leading/trailing dashes are stripped. When *value*
     yields nothing, falls back to ``f"{fallback_prefix}-{int(time.time())}-{secrets.token_hex(4)}"``,
-    slugified and capped to *max_len* so every return value matches :data:`SAFE_NAME`.
+    slugified and capped to *max_len*. The prefix is cut first, then the timestamp, so the random token that keeps
+    two ids apart goes last.
     """
     out = _slugify(value or "")[:max_len].strip("-")
     if out:
         return out
-    prefix = _slugify(fallback_prefix or "")
     suffix = f"{int(time.time())}-{secrets.token_hex(4)}"
-    raw = f"{prefix}-{suffix}" if prefix else suffix
-    return raw[:max_len].strip("-")
+    prefix = _slugify(fallback_prefix or "")[: max(0, max_len - len(suffix) - 1)].strip("-")
+    return f"{prefix}-{suffix}" if prefix else suffix[-max_len:].strip("-")
 
 
 def safe_basename(filename: str, *, max_len: int = 255, label: str = "filename") -> str:
