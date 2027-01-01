@@ -55,7 +55,9 @@ Starlette ships with FastAPI, so this module lives behind the ``argus-cortex``
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -364,17 +366,28 @@ def _trusted_host_set(trusted_hosts: Iterable[str]) -> set[str]:
     return {h.strip().lower().rstrip(".") for h in trusted_hosts if h.strip()}
 
 
+# ``[`` ... ``]`` and an optional port, with nothing before, between or after them.
+_BRACKETED_HOST = re.compile(r"\[([^\[\]]*)\](?::[0-9]*)?")
+
+
 def _host_name(hostport: str) -> str | None:
     """The host of a ``Host``-style *hostport* (``h``, ``h:80``, ``[::1]:80``), lower-cased.
 
     Trailing DNS dots are stripped, so ``localhost.`` and ``curator.`` match the
     same names as ``localhost`` and ``curator``. Values carrying userinfo, path,
-    query, fragment, whitespace or an invalid port are rejected (``None``).
+    query, fragment, whitespace or an invalid port are rejected (``None``). So are
+    brackets around anything but one IPv6 address: ``urlsplit`` takes ``[v1.lan]``
+    for the name ``v1.lan``, and before Python 3.12.9 ``evil[::1]`` for ``::1``.
     """
     raw = hostport.strip()
     if not raw or any(c in raw for c in "@/?#\\") or any(c.isspace() for c in raw):
         return None
     try:
+        if "[" in raw or "]" in raw:
+            bracketed = _BRACKETED_HOST.fullmatch(raw)
+            if bracketed is None:
+                return None
+            ipaddress.IPv6Address(bracketed[1])
         parts = urlsplit("//" + raw)
         _ = parts.port
     except ValueError:

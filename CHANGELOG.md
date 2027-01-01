@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `HostGuard` and `cross_site_refuse` refuse a `Host` with brackets around anything but one IPv6 address. `[v1.lan]`
+  matched a trusted `v1.lan`, and before Python 3.12.9 `evil.example[::1]` passed as `::1`.
+
 ### Added
 
 - **`@dragonhound/argus-cortex/theme`**, which reads the light/dark scheme `dh-theme.js` keeps. It replaces the copies in
