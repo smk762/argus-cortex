@@ -1,7 +1,7 @@
 # @dragonhound/argus-cortex
 
 Shared TypeScript for the [Argus suite](https://github.com/smk762/argus-cortex)'s web UIs. ES modules with types, no
-dependencies, Node 22 or newer. Each module is its own import; there is no root export. Only `demo-strip` needs React.
+dependencies, Node 22.18 or newer. Each module is its own import; there is no root export. Only `demo-strip` needs React.
 
 ```bash
 npm install --save-dev @dragonhound/argus-cortex
