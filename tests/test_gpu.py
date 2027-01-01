@@ -153,25 +153,21 @@ def test_a_lock_directory_every_user_can_write_is_refused(tmp_path: Path) -> Non
         pass
 
 
-def test_an_open_lock_directory_is_allowed_only_with_the_cutover_flag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_the_removed_cutover_flag_does_not_open_a_world_writable_lock_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ARGUS_GPU_ALLOW_OPEN_LOCK_DIR keeps the old path during cutover, with one warning."""
+    """ADR-0024: a host that still sets ARGUS_GPU_ALLOW_OPEN_LOCK_DIR is refused like any other."""
     shared = tmp_path / "open"
     shared.mkdir()
     shared.chmod(0o1777)
     monkeypatch.setenv("ARGUS_GPU_ALLOW_OPEN_LOCK_DIR", "1")
     coordinator = gpu.LeaseCoordinator(lock_path=str(shared / "gpu.lock"), timeout_s=1, probe=lambda device: None)
-    with caplog.at_level("WARNING", logger="argus_cortex.gpu"):
-        for _ in range(2):
-            with coordinator.lease(caller="a", min_vram_mb=0):
-                pass
-    warnings = [r for r in caplog.records if "writable by every local user" in r.getMessage()]
-    assert len(warnings) == 1 and gpu.TMPFILES_LINE in warnings[0].getMessage()
-    caplog.clear()
-    with caplog.at_level("WARNING", logger="argus_cortex.gpu"), _lease(tmp_path).lease(caller="a", min_vram_mb=0):
+    with (
+        pytest.raises(RuntimeError, match="writable by every local user") as caught,
+        coordinator.lease(caller="a", min_vram_mb=0),
+    ):
         pass
-    assert "writable by every local user" not in caplog.text
+    assert gpu.TMPFILES_LINE in str(caught.value) and "ALLOW_OPEN" not in str(caught.value)
 
 
 def test_lock_path_symlink_is_refused_and_its_target_left_alone(tmp_path: Path) -> None:
