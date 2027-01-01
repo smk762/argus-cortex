@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-28
 deciders: [smk762]
 supersedes: []
@@ -30,7 +30,7 @@ audit raised the gap (pack `pack-argus-cortex-62ed8b7300`).
 
 ## Considered options
 
-1. **One token per service, in that service's own environment.** Proposed.
+1. **One token per service, in that service's own environment.** Chosen.
 2. **Keep one shared token in the suite file and accept the risk.** One line to set and rotate, but any container that
    mounts the directory can then unload or wake every service's models.
 3. **Have cortex ignore a suite-file `ARGUS_ADMIN_TOKEN` now.** Not proposed as the first step: hosts that follow
