@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2027-01-01
+
+**Upgrading, in short:** the two new npm modules are opt-in, and the npm package asks for Node 22.18 or newer. A
+malformed `Host` is newly refused (under Security).
+
+### Security
+
+- `HostGuard` and `cross_site_refuse` refuse a `Host` with brackets around anything but one IPv6 address. `[v1.lan]`
+  matched a trusted `v1.lan`, and before Python 3.12.9 `evil.example[::1]` passed as `::1`.
+
+### Added
+
+- **`@dragonhound/argus-cortex/theme`**, which reads the light/dark scheme `dh-theme.js` keeps. It replaces the copies in
+  eight web UIs. When that script didn't load, it follows the system's scheme, which four of them missed (argus-ci#245).
+- **`@dragonhound/argus-cortex/demo-strip`**, the family bar on the hosted demos, as a React component. It replaces the
+  copies in eight web UIs. React is an optional peer dependency: the other modules don't need it (argus-ci#245).
+
+### Changed
+
+- `@dragonhound/argus-cortex` declares Node 22.18 or newer, up from 22, the first 22.x that runs its TypeScript tests
+  without a flag. npm warns on an older one (#512).
+
+### Fixed
+
+- `moderation.transport.request_json` no longer reports a request that could not be made as "a body that is not JSON".
+  A URL, or a redirect's, that cannot be parsed or encoded raises the caller's `CheckFailed`, without quoting the URL. A
+  header name that cannot be sent raises `ModerationConfigError` (#511).
+- `fs.slug_id` keeps the name it makes up within `max_len`, and slugifies `fallback_prefix`. The prefix is cut first, so
+  the random suffix stays (#512).
+
 ## [0.29.0] - 2026-12-30
 
 **Upgrading, in short:** the new helpers are opt-in. A header or token that cannot be sent is now refused with the

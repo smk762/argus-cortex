@@ -283,6 +283,35 @@ def test_host_guard_allows_a_listed_dns_name_with_or_without_a_trailing_dot() ->
     assert listed.get("/").status_code == 200
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "[v1.lan]",
+        "[v1.lan]:8100",
+        "[v1.lan.]",
+        "evil.example[::1]",
+        "[::1]evil.example",
+        "[::1]evil.example:8100",
+        "evil.example[::1]:8100",
+        "[localhost]evil.example",
+        "[127.0.0.1]",
+        "[::1",
+        "::1]",
+    ],
+    ids=lambda host: host.translate(str.maketrans("[]", "()")),  # pytest puts an id in brackets of its own
+)
+def test_host_guard_refuses_brackets_around_anything_but_one_ipv6_address(host: str) -> None:
+    """``urlsplit`` reads a host out of these that the header does not name: ``[v1.lan]`` as the listed ``v1.lan``
+    on every Python, and ``evil.example[::1]`` as ``::1`` before 3.12.9."""
+    trusted = ("v1.lan",)
+    client = TestClient(_host_app(trusted), base_url="http://127.0.0.1")
+    assert client.get("/", headers={"Host": "v1.lan:8100"}).status_code == 200
+    assert client.get("/", headers={"Host": host}).status_code == 403
+
+    write = TestClient(_app(cross_site_refuse([], trusted_hosts=trusted)), base_url="http://127.0.0.1")
+    assert write.post("/", headers={"Host": host, "Origin": f"http://{host}"}).status_code == 403
+
+
 def test_host_guard_leaves_streaming_reads_intact() -> None:
     client = TestClient(_host_app(), base_url="http://127.0.0.1")
     with client.stream("GET", "/stream") as resp:
@@ -405,8 +434,11 @@ def test_host_guard_open_paths_answer_any_host_and_nothing_else_does() -> None:
     client = TestClient(_open_path_app(), base_url="http://scout:8400")
     assert client.get("/metrics").status_code == 200
     assert client.get("/metrics", headers={"Host": "a@b"}).status_code == 200
-    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "//metrics"):
-        assert client.get(path).status_code == 403, path
+    # The last is absolute because the client joins a bare "//metrics" to its base URL as "/".
+    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "http://scout:8400//metrics"):
+        response = client.get(path)
+        assert response.status_code == 403, path
+    assert response.request.url.raw_path == b"//metrics"
 
 
 def test_host_guard_opens_no_path_by_default() -> None:

@@ -1,13 +1,13 @@
 # @dragonhound/argus-cortex
 
 Shared TypeScript for the [Argus suite](https://github.com/smk762/argus-cortex)'s web UIs. ES modules with types, no
-dependencies, Node 22 or newer. Each module is its own import; there is no root export.
+dependencies, Node 22.18 or newer. Each module is its own import; there is no root export. Only `demo-strip` needs React.
 
 ```bash
 npm install --save-dev @dragonhound/argus-cortex
 ```
 
-Leave out `--save-dev` when the app itself imports it (`sse`), not only its scripts and tests.
+Leave out `--save-dev` when the app itself imports it (`sse`, `theme`, `demo-strip`), not only its scripts and tests.
 
 ## `@dragonhound/argus-cortex/opsec`
 
@@ -75,6 +75,58 @@ await readSse(response.body, ({ event, data }) => {
 | A last frame with no blank line dropped (cull, safelight) | Delivered |
 | Connection left open when the handler throws (cull, safelight) | Closed |
 | A non-JSON `error` skipped (safelight, studio) | Delivered as `{ detail: text }` |
+
+## `@dragonhound/argus-cortex/theme`
+
+Reads the light/dark scheme that `dh-theme.js` keeps, for a label or a canvas that has to know it. The app still vendors
+and loads that script, which owns the choice, `data-theme` and each toggle's `aria-pressed`.
+
+```tsx
+import { effectiveScheme, serverScheme, subscribeScheme } from "@dragonhound/argus-cortex/theme";
+
+const dark = useSyncExternalStore(subscribeScheme, effectiveScheme, serverScheme) === "dark";
+```
+
+- **It works without the script.** If `dh-theme.js` didn't load, it reads `data-theme`, then the system's scheme, and
+  follows changes to the system's.
+- **It never writes the theme.** To change it, use a `[data-dh-theme-toggle]` button or `window.dhTheme.set()`, which this
+  module types.
+- **`effectiveScheme` and `subscribeScheme` need a browser.** On a server, use `serverScheme`, which is always light.
+
+### Moving from a repo's own `theme.ts`
+
+| Was | Now |
+|---|---|
+| `subscribeTheme` (sightline) | `subscribeScheme` |
+| Without the script, a change to the system's scheme missed (handbook, safelight, quarry, proof) | Reported |
+| Without the script, `data-theme` ignored (all but sightline) | Read before the system's scheme |
+| Without `matchMedia`, throws (all but safelight, quarry, proof) | Light |
+
+## `@dragonhound/argus-cortex/demo-strip`
+
+The Dragonhound Labs family bar that the hosted demos carry, as a React 19 component. It has no hooks or handlers, so it
+works in server components.
+
+```tsx
+import { DemoStrip } from "@dragonhound/argus-cortex/demo-strip";
+import { strip } from "../../vendor/dh/dh-strip.mjs";
+
+<DemoStrip strip={strip} current="cull" />
+```
+
+- **The app passes its own vendored `strip`**, and loads `dh-strip.css`. A re-sync of those changes the links and labels
+  with no release of this package.
+- **`current` and `label` are checked** against the strip's own sites and labels.
+- **`label`** picks another suffix: `label="browser"` for a demo that computes in the visitor's browser.
+- **Whether to show it is the app's decision.** Only the hosted demo should.
+
+### Moving from a repo's own `DemoStrip.tsx`
+
+| Was | Now |
+|---|---|
+| `current` defaulting to the app's own site | Required. A thin `DemoStrip.tsx` in the app can hold it with `strip` and `label` |
+| `strip.labelSuffixes.browser` in the markup (assay) | `label="browser"` |
+| `HostedDemoStrip` (lightbox) | Stays in lightbox |
 
 ## Develop
 

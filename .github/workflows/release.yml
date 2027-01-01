@@ -110,6 +110,11 @@ jobs:
     timeout-minutes: 10
     needs: test-install
     environment: npm
+    # Its own grant: argus-pkg-template gives id-token: write only to the PyPI jobs, so a `copier update` that drops the
+    # workflow-level one would leave npm publish with no OIDC token.
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: web

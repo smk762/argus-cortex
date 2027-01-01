@@ -961,6 +961,16 @@ def test_a_redirect_from_https_down_to_http_is_refused() -> None:
     assert handler.redirect_request(req, None, 302, "Found", {}, "https://other.test/infer").headers == {}
 
 
+def test_origin_and_redirect_handle_malformed_bracketed_host() -> None:
+    import urllib.request  # noqa: PLC0415
+
+    assert transport._origin("http://[::1/path") == ("http", "", None)
+    assert transport._origin("http://[bad]/") == ("http", "", None)
+    handler = transport._OriginBoundRedirects()
+    req = urllib.request.Request("http://guard.test/infer", headers={"Authorization": "Basic x"})
+    assert handler.redirect_request(req, None, 302, "Found", {}, "http://[::1/path").headers == {}
+
+
 def test_service_url_appends_a_path_that_is_only_a_string_suffix() -> None:
     """Without a leading slash, ``/recheck``.endswith(``check``) is true and the path was left unappended."""
     assert transport.service_url("https://host/recheck", "check", "SingGuard") == "https://host/recheck/check"
