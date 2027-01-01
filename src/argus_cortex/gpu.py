@@ -66,9 +66,8 @@ so another user cannot pre-create the lock file in a shared tempdir); ``ARGUS_GP
 default outside :data:`LOCK_DIR` is logged once, with its path: a lease only excludes
 processes that lock the same file. A lock
 directory every user can write to (the old ``/tmp/argus-gpu``, ``1777``,
-or a world-writable temp dir) is refused: any local user could hold the lock forever.
-Set :data:`ALLOW_OPEN_LOCK_DIR_VAR` to keep that path during cutover (one warning per
-coordinator). ``flock`` works across containers on one host kernel. NVML is behind the
+or a world-writable temp dir) is refused, with no switch to allow it (ADR-0024): any
+local user could hold the lock forever. ``flock`` works across containers on one host kernel. NVML is behind the
 ``[gpu]`` extra (``nvidia-ml-py``) and imported only when probed.
 
 How long a holder keeps it (ADR-0014): ``flock`` has no expiry and no stealing, so the
@@ -275,8 +274,6 @@ LOCK_FILE_MODE = 0o660
 LOCK_NAME = "argus-gpu.lock"
 TMPFILES_LINE = f"d {LOCK_DIR} {LOCK_DIR_MODE:o} root {settings.SUITE_GROUP} -"
 """The ``/etc/tmpfiles.d/argus-gpu.conf`` line that makes :data:`LOCK_DIR` at every boot (``/run`` is a tmpfs)."""
-ALLOW_OPEN_LOCK_DIR_VAR = "ARGUS_GPU_ALLOW_OPEN_LOCK_DIR"
-"""Opt-in to take a lease in a world-writable lock directory (the old ``1777`` path) during cutover."""
 
 _UNKNOWN_HOLDER = "an unknown holder"
 _HOLDER_MAX_BYTES = 1024
@@ -433,7 +430,6 @@ class LeaseCoordinator:
         # 0, negative or not finite: no cap.
         capped = max_hold_s is not None and math.isfinite(max_hold_s) and max_hold_s > 0
         self.max_hold_s = max_hold_s if capped else None
-        self._warned_open_dir = False
 
     def alease(self, *, caller: str, min_vram_mb: int, **_: object) -> contextlib.AbstractAsyncContextManager[GpuLease]:
         return _sync_lease_in_thread(self.lease(caller=caller, min_vram_mb=min_vram_mb))
@@ -549,28 +545,16 @@ class LeaseCoordinator:
             os.close(fd)
 
     def _refuse_if_open(self, directory: str) -> None:
-        """Refuse a lock directory every local user can write (the old ``1777`` one), unless opted in."""
+        """Refuse a lock directory every local user can write (the old ``1777`` one)."""
         try:
             mode = os.stat(directory).st_mode
         except OSError:
             return
         if not mode & stat.S_IWOTH:
             return
-        if settings.get(ALLOW_OPEN_LOCK_DIR_VAR, "").lower() in {"1", "true", "yes", "on"}:
-            if not self._warned_open_dir:
-                self._warned_open_dir = True
-                _log.warning(
-                    "GPU lock directory %s is writable by every local user, who can then hold or replace the lock; "
-                    "use %s instead (tmpfiles.d: %s; ADR-0014)",
-                    directory,
-                    LOCK_DIR,
-                    TMPFILES_LINE,
-                )
-            return
         raise RuntimeError(
             f"GPU lock directory {directory} is writable by every local user, who can then hold or replace the lock; "
-            f"use {LOCK_DIR} instead (tmpfiles.d: {TMPFILES_LINE}; ADR-0014), or set {ALLOW_OPEN_LOCK_DIR_VAR}=1 "
-            f"to keep this path during cutover"
+            f"use {LOCK_DIR} instead (tmpfiles.d: {TMPFILES_LINE}; ADR-0014)"
         )
 
     def _write_holder(self, fd: int, caller: str) -> None:

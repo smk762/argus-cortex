@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
+(under Removed).
+
+### Removed
+
+- `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write
+  to is now always refused, so a host that set the variable gets no lease until it moves: "Moving from `/tmp/argus-gpu`"
+  in `docs/gpu.md` has the steps (ADR-0024).
+
 ## [0.30.0] - 2027-01-01
 
 **Upgrading, in short:** the two new npm modules are opt-in, and the npm package asks for Node 22.18 or newer. A
