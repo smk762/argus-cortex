@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2027-01-01
+
+**Upgrading, in short:** nothing to change. The two new npm modules are opt-in, and only a malformed `Host` is newly
+refused (under Security).
+
 ### Security
 
 - `HostGuard` and `cross_site_refuse` refuse a `Host` with brackets around anything but one IPv6 address. `[v1.lan]`
