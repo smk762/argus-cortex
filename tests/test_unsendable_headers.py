@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.server
 import logging
+import threading
 import traceback
 import urllib.request
 
@@ -100,6 +102,33 @@ def test_moderation_refuses_unsendable_header_name_without_misclassifying_as_jso
     with pytest.raises(ModerationConfigError) as caught:
         request_json("GET", URL, None, {name: "ok"}, 1, "OCR", CheckFailed)
     assert "SECRET" not in shown(caught.value)
+
+
+def test_moderation_reports_a_redirect_to_a_malformed_url_as_a_failed_check() -> None:
+    """The detector picks the redirect, so a bad one must be a CheckFailed, not a bare ValueError, and is not quoted."""
+
+    class _Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - http.server's name
+            self.send_response(302)
+            self.send_header("Location", "http://[::1/SECRET")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), _Redirect) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with pytest.raises(CheckFailed, match="redirects to, is not valid") as caught:
+                request_json("GET", f"http://127.0.0.1:{server.server_port}/", None, {}, 5, "OCR", CheckFailed)
+        finally:
+            server.shutdown()
+    assert "SECRET" not in shown(caught.value)
+
+
+def test_moderation_reports_a_url_it_cannot_encode_as_a_failed_check() -> None:
+    with pytest.raises(CheckFailed, match="is not valid"):
+        request_json("GET", "http://127.0.0.1:9/caf\u00e9", None, {}, 1, "OCR", CheckFailed)
 
 
 @pytest.mark.parametrize("token", BAD)

@@ -243,6 +243,8 @@ def request_json(
         raise failed(f"{service} returned HTTP {exc.code}") from exc
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise failed(f"{service} request failed: {exc}") from exc
+    except ValueError:  # a URL, or a redirect's, that urllib can't parse or encode; its error quotes it
+        raise failed(f"{service} request failed: its URL, or one it redirects to, is not valid") from None
     if len(raw) > JSON_MAX_BYTES:
         raise failed(f"{service} returned a body larger than {JSON_MAX_BYTES} bytes")
     try:
