@@ -434,8 +434,11 @@ def test_host_guard_open_paths_answer_any_host_and_nothing_else_does() -> None:
     client = TestClient(_open_path_app(), base_url="http://scout:8400")
     assert client.get("/metrics").status_code == 200
     assert client.get("/metrics", headers={"Host": "a@b"}).status_code == 200
-    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "//metrics"):
-        assert client.get(path).status_code == 403, path
+    # The last is absolute because the client joins a bare "//metrics" to its base URL as "/".
+    for path in ("/", "/metrics/", "/metrics/private", "/METRICS", "http://scout:8400//metrics"):
+        response = client.get(path)
+        assert response.status_code == 403, path
+    assert response.request.url.raw_path == b"//metrics"
 
 
 def test_host_guard_opens_no_path_by_default() -> None:
