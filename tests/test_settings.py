@@ -381,7 +381,7 @@ def test_a_root_owned_file_is_readable_only_by_the_suite_group() -> None:
     settings._check_owner_only(path, _stat(0, settings.SUITE_GID, 0o640))
     settings._check_owner_only(path, _stat(0, 4242, 0o600))  # the group cannot read it, so its gid does not matter
     for broad in (100, 4242):  # users, or any other group
-        with pytest.raises(settings.SettingsRefused, match=f"chown root:{settings.SUITE_GROUP}"):
+        with pytest.raises(settings.SettingsRefused, match=f"chown root:{settings.SUITE_GID}"):
             settings._check_owner_only(path, _stat(0, broad, 0o640))
 
 

@@ -8,7 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
-(under Removed).
+(under Removed). A service whose suite file is unusable now refuses the requests its token guards, on loopback too: run
+`python -m argus_cortex.settings` on each host before upgrading (under Security).
+
+### Security
+
+- An unusable token file refuses instead of counting as no token. When the suite file exists but has unsafe permissions or
+  can't be read, and the token is not in the environment, `api_token`, `bearer`, `admin_bearer` and `consumer_bearer`
+  answer `503`, whatever would otherwise let a request through. The service's log names the file, what is wrong and the
+  command that fixes it, usually `chmod 600 <path>`. No file, or a safe file without the token, works as before
+  (ADR-0025).
 
 ### Removed
 

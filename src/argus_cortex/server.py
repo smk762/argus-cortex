@@ -44,7 +44,9 @@ service token with :func:`api_token`, one app-wide dependency::
 Reads (``GET``, ``HEAD``, ``OPTIONS``) and the *exempt_paths* route templates
 pass. Anything else needs ``Authorization: Bearer <token>`` once the token is
 set, on loopback too; with none set it is ``503``, unless *open_without_token*,
-which a service passes only when it binds loopback. Callers send the token with
+which a service passes only when it binds loopback. A suite file that exists but
+can't be trusted or read is not "none set": it is ``503`` even then, and the log
+says how to fix the file (ADR-0025). Callers send the token with
 :func:`argus_cortex.peers.peer_auth_headers`. ``/health`` reports
 :func:`api_token_required`.
 
@@ -62,7 +64,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from argus_cortex.auth import ConsumerTokens, _token, bearer, check_bearer
+from argus_cortex.auth import ConsumerTokens, _read_token, _unusable, bearer, check_bearer
 from argus_cortex.limits import TooLarge
 from argus_cortex.net import _parse_literal_ip, is_loopback_host
 from argus_cortex.settings import FALSY, TRUTHY, Setting, env_flag
@@ -462,12 +464,14 @@ def cross_site_refuse(trusted_origins: Iterable[str], trusted_hosts: Iterable[st
 
 
 def api_token_required(env_var: str | Setting, open_without_token: bool | Callable[[], bool] = False) -> bool:
-    """Whether a write now needs the token in *env_var*: it is set, or the service may not run open.
+    """Whether a write now needs the token in *env_var*: it is set, the suite file that may hold it is unusable, or the
+    service may not run open.
 
     A service reports it on ``/health`` (``api_token_required``) so a UI can ask for the token before a refused
     request. The value is read on every call, as :func:`api_token` reads it.
     """
-    if _token(env_var):
+    token, problem = _read_token(env_var)
+    if token or problem is not None:
         return True
     return not (open_without_token() if callable(open_without_token) else open_without_token)
 
@@ -496,6 +500,9 @@ def api_token(
       ``is_loopback_host(bind)``: only a loopback-bound service runs open without one. It defaults to closed, so
       an app mounted under someone else's server is closed until it sets the token or says otherwise. It may be a
       callable, read on every request (:func:`argus_cortex.auth.published_on_loopback` for a container).
+    * **The suite file is unusable** (it exists, but its mode, owner or content stops it being read) and the token is not
+      in the environment: ``503``, whatever *open_without_token* says. The file may hold the token, so this is not "no
+      token set". The log names the file and the command that fixes it; the reply doesn't (:mod:`argus_cortex.auth`).
     * *consumers*, when given, are accepted beside the service token wherever one is required: a caller that must send
       its own named token on the same ``Authorization`` header still gets in. They never make a route need a token
       that would otherwise be open, and while only they are configured a wrong token is ``401``, not ``503``.
@@ -519,8 +526,11 @@ def api_token(
             header = conn.headers.get("authorization")
             if consumers is not None and consumers.pairs():
                 # Both are always compared, so the time taken doesn't say which kind of token was sent.
-                ok, consumer = check_bearer(header, _token(env_var)), consumers.consumer(header)
+                token, problem = _read_token(env_var)
+                ok, consumer = check_bearer(header, token), consumers.consumer(header)
                 if not (ok or consumer):
+                    if problem is not None:
+                        raise _unusable(name, problem)
                     raise HTTPException(
                         status_code=401, detail="bearer token required", headers={"WWW-Authenticate": "Bearer"}
                     )

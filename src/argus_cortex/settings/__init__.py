@@ -28,8 +28,11 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
 * **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
 * **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
   group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
-  by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
-  feature it would have configured is off, and a token it would have supplied leaves its route closed.
+  by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused,
+  unreadable or missing file is a warning, then every feature it would have configured is off.
+* **An unusable file is not "no token".** When the file exists but is refused or unreadable, a route guarded by a
+  token that is not in the environment answers ``503``, on loopback too (ADR-0025, :mod:`argus_cortex.auth`). The
+  log names the file, what is wrong and the command that fixes it.
 * **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
   nothing else.
 * **Re-read when it changes** (one ``stat`` per lookup), so rotating a token needs no restart.
@@ -44,12 +47,13 @@ import logging
 import math
 import os
 import re
+import shlex
 import stat
 import threading
 import types
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
-from typing import overload
+from typing import NamedTuple, overload
 
 __all__ = [
     "ENV_FILE_VAR",
@@ -198,31 +202,44 @@ def suite_file() -> Path | None:
     return None
 
 
+def _fix_command(path: Path, owner: int, euid: int) -> str:
+    """The shell command that makes *path* readable by this process and nobody it should not be."""
+    quoted = shlex.quote(str(path))
+    if owner == 0 or str(path) == SYSTEM_SUITE_FILE:
+        # By number: a host may have no group of that name yet.
+        return f"sudo chown root:{SUITE_GID} {quoted} && sudo chmod 640 {quoted}"
+    if owner != euid:
+        return f"sudo chown {euid} {quoted} && sudo chmod 600 {quoted}"
+    return f"chmod 600 {quoted}"
+
+
 def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -> None:
     """Refuse a file that is not owner-only, for the process's user or, given *euid*, for that one."""
     if not stat.S_ISREG(st.st_mode):
-        raise SettingsRefused(f"{path} is not a regular file")
+        raise SettingsRefused(f"{path} is not a regular file; put the file there, or name it in {ENV_FILE_VAR}")
     if st.st_size > MAX_FILE_BYTES:
-        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes")
+        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes; make it smaller")
     if os.name != "posix":
         return
     mode = stat.S_IMODE(st.st_mode)
-    if st.st_uid not in (0, os.geteuid() if euid is None else euid):
+    user = os.geteuid() if euid is None else euid
+    fix = _fix_command(path, st.st_uid, user)
+    if st.st_uid not in (0, user):
         raise SettingsRefused(
-            f"{path} belongs to another user (uid {st.st_uid}); it must be yours or root's ({_CONTAINER_HINT})"
+            f"{path} belongs to another user (uid {st.st_uid}, and this process is uid {user}); it must be yours or "
+            f"root's; run: {fix} ({_CONTAINER_HINT})"
         )
     if mode & (stat.S_IWGRP | stat.S_IWOTH):
-        raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: chmod 600 {path}")
+        raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: {fix}")
     if mode & stat.S_IROTH:
-        fix = f"chmod 640 {path} (root:{SUITE_GROUP})" if st.st_uid == 0 else f"chmod 600 {path}"
         raise SettingsRefused(f"{path} is readable by others (mode {mode:o}); run: {fix}")
     if st.st_uid != 0 and mode & stat.S_IRGRP:
-        raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: chmod 600 {path}")
+        raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: {fix}")
     if mode & stat.S_IRGRP and st.st_gid not in _suite_gids():
         # Root-owned and group-readable: only the suite group may read it (ADR-0011), not users, staff or adm.
         raise SettingsRefused(
             f"{path} is readable by group {st.st_gid}, not {SUITE_GROUP} ({SUITE_GID}); "
-            f"run: chown root:{SUITE_GROUP} {path} (or chmod 600 {path})"
+            f"run: {fix} (or chmod 600 {shlex.quote(str(path))})"
         )
 
 
@@ -242,38 +259,56 @@ def _stat_key(path: Path, st: os.stat_result) -> tuple[object, ...]:
     return (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
 
 
-def _read_suite_file_with_stat(path: Path) -> tuple[dict[str, str], os.stat_result]:
+def _read_suite_file_with_stat(path: Path) -> tuple[dict[str, str], os.stat_result, dict[str, int]]:
+    """The file's values, its stat, and the words on the lines that did not parse, each with its line number."""
     with open(path, "rb") as handle:
         # Checked and keyed on the open descriptor, so the file that was checked is the file that is read and cached.
         st = os.fstat(handle.fileno())
         _check_owner_only(path, st)
         data = handle.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
-        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes")
+        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes; make it smaller")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise SettingsRefused(f"{path} is not UTF-8 text") from exc
+        raise SettingsRefused(f"{path} is not UTF-8 text; save it as UTF-8") from exc
     values, bad = parse_env(text)
     if bad:
         _warn_once(path, f"lines that are not NAME=value: {', '.join(map(str, bad))}")
-    return values, st
+    lines = _LINE_END.split(text) if bad else []
+    garbled = {word: number for number in bad for word in _NAME.findall(lines[number - 1])}
+    return values, st, garbled
 
 
 def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
     """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
     cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
     :func:`parse_env` for what a bad line still sets."""
-    values, _ = _read_suite_file_with_stat(Path(path))
+    values, _, _ = _read_suite_file_with_stat(Path(path))
     return values
 
 
 _READ_SUITE_FILE = read_suite_file
 
 
-_lock = threading.Lock()
-_cache: tuple[tuple[object, ...], Mapping[str, str]] | None = None
 _NO_SETTINGS: Mapping[str, str] = types.MappingProxyType({})
+
+
+class _Loaded(NamedTuple):
+    """One read of the suite file. *problem* says why a file that exists gives no settings, and how to fix it.
+
+    *garbled* holds the words on lines that did not parse, with their line numbers. They can include a secret: only
+    ever look a variable's name up in it.
+    """
+
+    values: Mapping[str, str] = _NO_SETTINGS
+    problem: str | None = None
+    path: Path | None = None
+    garbled: Mapping[str, int] = types.MappingProxyType({})
+
+
+_lock = threading.Lock()
+_cache: tuple[tuple[object, ...], _Loaded] | None = None
 _warned: set[tuple[str, str]] = set()
 _scanned: set[str] = set()
 _MAX_NAMED = 20
@@ -331,6 +366,25 @@ def _warn_about_neighbours(path: Path) -> None:
     )
 
 
+_NO_RESTART = "(no restart is needed: the token is read again on the next request)"
+
+
+def _cannot_open(path: Path, st: os.stat_result) -> str:
+    """What to do about a file that exists and that this process may not open."""
+    said = f"{path} exists but this process cannot open it"
+    if os.name != "posix":
+        return f"{said}; let its user read it {_NO_RESTART}"
+    euid, mode = os.geteuid(), stat.S_IMODE(st.st_mode)
+    said += f" (mode {mode:o}, owner {st.st_uid}:{st.st_gid}, this process is uid {euid})"
+    if st.st_uid == 0 and mode & stat.S_IRGRP and st.st_gid in _suite_gids():
+        # The file is as it should be: the process lacks the group, and gets it only when it starts.
+        return (
+            f'{said}; give this service group {st.st_gid}: group_add: ["{st.st_gid}"] in its compose file, or on '
+            f"the host: sudo usermod -aG {st.st_gid} <the service's user>. Then recreate or restart the service"
+        )
+    return f"{said}; run: {_fix_command(path, st.st_uid, euid)} ({_CONTAINER_HINT}) {_NO_RESTART}"
+
+
 def suite_settings() -> Mapping[str, str]:
     """The suite file's values, read-only, or an empty mapping when there is no usable file. Never raises.
 
@@ -338,6 +392,26 @@ def suite_settings() -> Mapping[str, str]:
     reported once in the log and there are no settings: a later candidate is not read in its place, so a user file
     with the wrong mode is fixed, not silently replaced by the system file's values.
     """
+    return _load().values
+
+
+def _unusable(names: Collection[str]) -> str | None:
+    """Why the suite file cannot say whether any of *names* is set, or ``None`` when it can or there is no file.
+
+    Ask only after the environment: a variable set there never needs the file. Either the whole file is unusable, or
+    a line naming one of *names* did not parse and so set nothing. The text names the file and the fix, never
+    a value; it is for the log, not for a reply.
+    """
+    loaded = _load()
+    if loaded.problem is not None:
+        return loaded.problem
+    for name in names:
+        if (number := loaded.garbled.get(name)) is not None and not loaded.values.get(name, "").strip():
+            return f"{loaded.path} line {number} names {name} but is not NAME=value; write it as {name}=<token> {_NO_RESTART}"
+    return None
+
+
+def _load() -> _Loaded:
     global _cache
     explicit = bool(os.environ.get(ENV_FILE_VAR, "").strip())
     for path in suite_file_candidates():
@@ -350,20 +424,24 @@ def suite_settings() -> Mapping[str, str]:
         except OSError as exc:
             # Not "absent": a later candidate must not stand in for a file that exists but cannot be stat'ed.
             _warn_once(path, f"not read ({type(exc).__name__})")
-            return _NO_SETTINGS
+            return _Loaded(
+                problem=f"{path} cannot be checked ({type(exc).__name__}); see which directory stops this process with: "
+                f"namei -l {shlex.quote(str(path))} ; or, if this service uses no suite file, set {ENV_FILE_VAR}=off "
+                "and restart it"
+            )
         key = _stat_key(path, st)
         with _lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
-        values: Mapping[str, str] = _NO_SETTINGS
+        loaded = _Loaded()
         cache_key: tuple[object, ...] | None = key
         try:
             # A read-only view: every caller shares the cached mapping, so none may change it for the others.
             if read_suite_file is _READ_SUITE_FILE:
-                parsed, read_st = _read_suite_file_with_stat(path)
+                parsed, read_st, garbled = _read_suite_file_with_stat(path)
                 cache_key = _stat_key(path, read_st)
             else:
-                parsed = read_suite_file(path)
+                parsed, garbled = read_suite_file(path), {}
                 try:
                     post_st = os.stat(path)
                 except OSError:
@@ -371,17 +449,26 @@ def suite_settings() -> Mapping[str, str]:
                 else:
                     if _stat_key(path, post_st) != key:
                         cache_key = None
-            values = types.MappingProxyType(parsed)
+            loaded = _Loaded(types.MappingProxyType(parsed), None, path, types.MappingProxyType(garbled))
+        except FileNotFoundError:  # removed since the stat: no file, and asked again next time
+            return loaded
         except SettingsRefused as exc:
             _warn_once(path, f"not read: {exc}")
+            loaded = _Loaded(problem=f"{exc} {_NO_RESTART}")
         except PermissionError:
             _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
+            loaded = _Loaded(problem=_cannot_open(path, st))
         except Exception as exc:
-            # Never raises: a malformed or unexpected failure must not crash every settings caller.
+            # Never raises: a malformed or unexpected failure must not crash every settings caller. Not cached: it may
+            # pass (too many open files) without the file changing, and a guarded route is closed until it does.
             _warn_once(path, f"not read ({type(exc).__name__})")
+            return _Loaded(
+                problem=f"{path} could not be read ({type(exc).__name__}); check it with: "
+                f"python -m argus_cortex.settings {_NO_RESTART}"
+            )
         else:
             _warn_about_neighbours(path)
-        if values is _NO_SETTINGS:
+        if loaded.problem is not None:
             try:
                 post_st = os.stat(path)
             except OSError:
@@ -391,9 +478,9 @@ def suite_settings() -> Mapping[str, str]:
                     cache_key = None
         if cache_key is not None:
             with _lock:
-                _cache = (cache_key, values)
-        return values
-    return _NO_SETTINGS
+                _cache = (cache_key, loaded)
+        return loaded
+    return _Loaded()
 
 
 @overload
