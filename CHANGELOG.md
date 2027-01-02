@@ -31,6 +31,14 @@ guards, on loopback too: check each host and container first (under Security).
     argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),
     which checks the owner, group and mode but not the content.
 
+### Added
+
+- **`deploy/setup-host.sh`**, a script that sets a Linux host up for the shared suite file `/etc/argus/suite.env`: the
+  `argus` group, the directory, the file's owner and mode, and your membership of the group. It also repairs a half-done
+  setup, and keeps every value. It shows each change and asks first; `--check` changes nothing. On request it adds
+  random service tokens (`--token-for lens`) and makes the GPU lock directory (`--gpu-lock`). It needs neither Python nor
+  cortex. `python -m argus_cortex.settings --container` names it above the steps by hand.
+
 ### Removed
 
 - `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write

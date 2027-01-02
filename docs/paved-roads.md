@@ -192,7 +192,22 @@ could write the file, check its values first.
 
 - **Use it when** containers, or services of several users, share the values. The file is `/etc/argus/suite.env`, owned by
   root, group `argus`, mode 640, and `argus` is gid 8120.
+- **Do:** run the setup script on the host. It creates what is missing and repairs a half-done setup, without changing a
+  value. It needs no Python. Download it, read it, then run it:
+
+  ```sh
+  curl -fsSLO https://raw.githubusercontent.com/smk762/argus-cortex/main/deploy/setup-host.sh
+  sh setup-host.sh --check    # what is missing; changes nothing
+  sh setup-host.sh            # shows each change, asks once, uses sudo where root is needed
+  ```
+
+  `--token-for lens` adds a random `ARGUS_LENS_API_TOKEN` unless it has a value, `--gpu-lock` makes the GPU lock
+  directory ([gpu.md](gpu.md)), and `--move-own` starts the file from your own `~/.config/argus/suite.env`. It stops with
+  the next step where the choice is yours: `argus` has another gid, gid 8120 is another group's, the file or directory is
+  a link, or Docker is rootless.
 - **Locks out** the file's present owner and group, until each is given the group as in step 3.
+
+By hand instead:
 
 1. Look at the group: `getent group argus 8120`.
    - It prints nothing: `sudo groupadd --gid 8120 argus`.
