@@ -12,7 +12,7 @@ import pytest
 
 from argus_cortex import settings
 from argus_cortex.gpu import coordinator_from_env
-from argus_cortex.server import env_flag
+from argus_cortex.server import WriteGuard, env_flag
 from argus_cortex.settings.__main__ import _refusal_for, main
 from argus_cortex.store.config import StoreConfig
 
@@ -752,3 +752,62 @@ def test_suite_settings_cache_key_matches_the_file_actually_read(
     )
     assert settings._cache[0] != orig_key
     assert settings.suite_settings()["ARGUS_T_RACE"] == "from_a"
+
+
+@posix_only
+def test_an_unusable_suite_file_turns_a_read_only_switch_on(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A read-only switch set only in a refused suite file must not read as off (ADR-0025).
+
+    Services decide write protection with ``env_flag`` and :class:`WriteGuard`. An unusable file used to make that
+    flag unset, so the write went through.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    suite.write_text("ARGUS_T_READ_ONLY=1\nARGUS_T_OTHER=1\n", encoding="utf-8")
+    suite.chmod(0o644)
+    for name in ("ARGUS_T_READ_ONLY", "ARGUS_T_OTHER", "ARGUS_T_READ_ONLY_OLD"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings, "_cache", None)
+    # The validate sandbox is a container, which is not told to chmod a file another mount may share.
+    monkeypatch.setattr(settings.repair, "in_container", lambda: False)
+    told = getattr(settings, "_read_only_told", None)
+    if told is not None:
+        told.clear()
+
+    app = FastAPI()
+
+    @app.get("/health")
+    def health() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.post("/write")
+    def write() -> dict[str, bool]:
+        return {"ok": True}
+
+    app.add_middleware(
+        WriteGuard, refuse=lambda _scope, _headers: "read-only" if env_flag("ARGUS_T_READ_ONLY") else None
+    )
+    client = TestClient(app)
+
+    with caplog.at_level(logging.ERROR, logger="argus_cortex.settings"):
+        assert env_flag("ARGUS_T_READ_ONLY") is True
+        assert env_flag("ARGUS_T_READ_ONLY") is True  # the error is not repeated on every read
+        assert env_flag("ARGUS_T_OTHER") is False
+        flag = settings.Setting("ARGUS_T_READ_ONLY", "Refuse writes.", aliases=("ARGUS_T_READ_ONLY_OLD",))
+        assert env_flag(flag) is True
+        assert client.get("/health").status_code == 200
+        refused = client.post("/write")
+    assert refused.status_code == 403 and refused.json()["detail"] == "read-only"
+    errors = [
+        r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR and "ARGUS_T_READ_ONLY" in r.getMessage()
+    ]
+    assert len(errors) == 1
+    assert f"chmod 600 {suite}" in errors[0] and "writes are refused" in errors[0]
+    assert "ARGUS_T_READ_ONLY=1" not in caplog.text and "=1" not in errors[0]
+
+    monkeypatch.setenv("ARGUS_T_READ_ONLY", "0")  # the environment wins, an explicit off included
+    assert env_flag("ARGUS_T_READ_ONLY") is False
+    assert client.post("/write").status_code == 200

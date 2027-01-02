@@ -54,7 +54,14 @@ It should refuse instead.
 2. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist.
 3. It refuses for a broken symbolic link at a default path of the suite file, or at the directory the file would be in.
 4. It refuses when `ARGUS_ENV_FILE` starts with a `~` that can't be expanded.
-5. Protection flags go in a separate PR. Until then a read-only switch set only in an unusable file reads as unset.
+5. Protection flags go in a separate PR. Until that lands, a read-only switch (`*_READ_ONLY`, a declared setting's old
+   names included) that is not in the environment reads as set when the suite file is unusable: `env_flag` returns
+   true, so a service that refuses writes when the switch is on keeps refusing them. Nothing in the refused file is
+   used; the switch is on because the file cannot say it is off. An error is logged when the switch is read, at most
+   once every five minutes per variable, naming the variable and the same fix as a token refusal, never a value. A
+   value in the environment still wins, including an explicit off. No file, or a safe file that does not set the
+   switch, still reads as unset. Other flags are unchanged. (The first wording of this point, that the switch reads as
+   unset, failed open and is withdrawn.)
 
 ### Design choices made in the PR
 

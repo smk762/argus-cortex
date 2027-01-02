@@ -30,7 +30,8 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
   group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
   by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused or
   unreadable file, or a missing one that ``ARGUS_ENV_FILE`` names, is a warning, then every feature it would have
-  configured is off.
+  configured is off, except a read-only switch (a name ending in ``_READ_ONLY``): that reads as on, so writes stay
+  refused, until the file can be read (ADR-0025).
 * **An unusable file is not "no token".** When the file exists but is refused or unreadable, ``ARGUS_ENV_FILE`` names
   one that doesn't exist, or a symbolic link in its place leads to nothing, a route guarded by a
   token that is not in the environment answers ``503``, on loopback too (ADR-0025, :mod:`argus_cortex.auth`). The
@@ -661,6 +662,40 @@ TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
 
 
+def _is_read_only_switch(names: tuple[str, ...]) -> bool:
+    """A write-protection switch: ``ARGUS_PROOF_READ_ONLY`` and the old names services still set."""
+    return any(var.endswith("_READ_ONLY") for var in names)
+
+
+def _read_only_closed(names: tuple[str, ...], held: str) -> bool:
+    """Whether a read-only switch must read as on because the suite file cannot say it is off.
+
+    Nothing in a refused file is used. The switch is on so a protection an operator set only there is not silently
+    dropped (ADR-0025). A value the file did supply, including an explicit off, is left to the caller. The error names
+    the variable and the fix, never a value, and repeats at most once every five minutes per variable.
+    """
+    if not _is_read_only_switch(names) or (problem := _unusable(names)) is None:
+        return False
+    if any(suite_settings().get(var, "").strip() for var in names):
+        return False
+    now = time.monotonic()
+    with _lock:
+        last = _read_only_told.get((held, problem))
+        if last is not None and now - last < _READ_ONLY_LOG_EVERY_S:
+            return True
+        _read_only_told[held, problem] = now
+    _log.error(
+        "%s can't be read because the suite file is unusable, so the read-only switch is on and writes are refused: %s",
+        held,
+        problem,
+    )
+    return True
+
+
+_READ_ONLY_LOG_EVERY_S = 300.0
+_read_only_told: dict[tuple[str, str], float] = {}
+
+
 def env_flag(name: str | Setting) -> bool:
     """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
 
@@ -668,16 +703,31 @@ def env_flag(name: str | Setting) -> bool:
     like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
     off would leave a protection flag disabled.
 
+    A read-only switch (a name ending in ``_READ_ONLY``, a declared :class:`Setting`'s old names included) that is
+    not set in the environment reads as on when the suite file exists but cannot be used. Treating that as off would
+    drop a write protection the file may hold (ADR-0025). A value in the environment still wins, including an
+    explicit off. No file, or a safe file that does not set the switch, is still off.
+
     *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
     on. The error then names the variable that holds the value.
     """
     if isinstance(name, Setting):
+        names = (name.name, *name.aliases)
         raw = (name.get() or "").lower()
-        name = (name.source() or "").partition(":")[2] or name.name
+        held = (name.source() or "").partition(":")[2] or name.name
     else:
+        names = (name,)
         raw = get(name, "").lower()
+        held = name
     if raw in TRUTHY:
         return True
-    if raw in FALSY:
+    if raw not in FALSY:
+        raise ValueError(
+            f"env flag {held} is set to an unrecognised value {raw!r}; refusing rather than turning it off"
+        )
+    # The environment wins, an explicit off included. A blank there is unset and falls through to the file.
+    if any(os.environ.get(var, "").strip() for var in names):
         return False
-    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")
+    if _read_only_closed(names, held):
+        return True
+    return False
