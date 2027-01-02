@@ -1,11 +1,14 @@
 """A suite file that exists but can't be trusted or read is not "no token" (ADR-0025): every check that may run open
-without a token refuses, and the log says how to fix the file. Variable names here are made up (CLAUDE.md)."""
+without a token refuses, and the log says how to fix the file. Variable names here are made up (CLAUDE.md).
+
+Commands that need root or a group were run by hand in containers for #519; here their text is pinned per state."""
 
 from __future__ import annotations
 
 import logging
 import os
 import shlex
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,7 +27,8 @@ from argus_cortex.auth import (
     consumer_token_required,
 )
 from argus_cortex.server import api_token, api_token_required
-from argus_cortex.settings import Setting
+from argus_cortex.settings import Setting, repair
+from argus_cortex.settings.repair import Process
 
 VAR, OLD, OPEN = "ZZ_TEST_FILE_TOKEN", "ZZ_TEST_FILE_OLD_TOKEN", "ZZ_TEST_FILE_INSECURE"
 SECRET = "tok-4b1d77e0c2aa91f3"  # never in a response or a log line
@@ -96,6 +100,7 @@ def test_a_file_with_an_unsafe_mode_closes_the_writes_and_the_log_has_the_fix(
         assert str(suite) not in reply.text and "chmod" not in reply.text
     [_, refused] = errors(caplog)  # one for the three requests
     for line in (at_start, refused):
+        assert ("check its values first" in line) == bool(mode & 0o022)
         assert VAR in line and f"(mode {mode:o})" in line and "no restart is needed" in line
         assert f"run: chmod 600 {suite} (" in line
     assert SECRET not in caplog.text
@@ -175,7 +180,7 @@ def test_a_file_of_another_user_closes_the_writes(
     monkeypatch.setattr(os, "geteuid", lambda: owner + 1)
     assert service().post("/write").status_code == 503
     line = errors(caplog)[-1]
-    assert f"uid {owner}" in line and f"run: sudo chown {owner + 1} {suite} && sudo chmod 600 {suite} (" in line
+    assert f"uid {owner}" in line and "run: " not in line and repair.DOCS in line
 
 
 @not_root
@@ -188,11 +193,155 @@ def test_a_file_this_process_cannot_open_closes_the_writes(suite: Path, caplog: 
     assert client.post("/write", headers=sent()).status_code == 200
 
 
-def test_a_container_without_the_suite_group_is_told_to_add_it() -> None:
-    st = os.stat_result((0o100640, 0, 0, 1, 0, settings.SUITE_GID, 9, 0, 0, 0))
-    said = settings._cannot_open(Path(settings.SYSTEM_SUITE_FILE), st)
-    assert f'group_add: ["{settings.SUITE_GID}"]' in said and "restart the service" in said
-    assert "chmod" not in said and "no restart" not in said  # its mode is right, and a group needs a new process
+SYSTEM = Path(settings.SYSTEM_SUITE_FILE)
+ALICE = Process(1001, frozenset({1001}), "alice")
+IMAGE = Process(10001, frozenset({10001}), container=True)
+ROOT = Process(0, frozenset({0}), "root")
+
+
+def seen(uid: int, gid: int, mode: int) -> os.stat_result:
+    return os.stat_result((stat.S_IFREG | mode, 1, 1, 1, uid, gid, 10, 0, 0, 0))
+
+
+@pytest.fixture
+def host(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[int, tuple[str, ...]]]:
+    """The group database (name: gid, members), empty until a test fills it, on a host with no mounts."""
+    groups: dict[str, tuple[int, tuple[str, ...]]] = {}
+
+    def group(key: str | int) -> tuple[str, int, tuple[str, ...]] | None:
+        return next(((n, g, m) for n, (g, m) in groups.items() if key in (n, g)), None)
+
+    monkeypatch.setattr(repair, "_group", group)
+    monkeypatch.setattr(repair, "_mount_points", set)
+    return groups
+
+
+F = "/etc/argus/suite.env"
+SAME, LOGIN = "(no restart is needed: ", "(then restart the service, after a new login"
+STATES = [
+    # process, (owner, group, mode), group database, the advice
+    (ALICE, (1001, 1001, 0o644), {}, f"run: chmod 600 {F} {SAME}"),
+    (ROOT, (0, 0, 0o644), {}, f"run: sudo chmod 600 {F} {SAME}"),
+    (ROOT, (0, 8120, 0o664), {}, f"check its values first; then run: sudo chmod 640 {F} {SAME}"),
+    (ROOT, (0, 100, 0o640), {"users": (100, ())}, f"run: sudo chmod 600 {F} {SAME}"),
+    (
+        ALICE,
+        (0, 0, 0o600),
+        {},
+        f"run: sudo groupadd --gid 8120 argus && sudo chgrp 8120 {F} && sudo chmod 640 {F} && "
+        f"sudo usermod -aG 8120 alice {LOGIN}",
+    ),
+    (
+        ALICE,
+        (0, 0, 0o644),
+        {"argus": (4000, ())},
+        f"run: sudo chgrp 4000 {F} && sudo chmod 640 {F} && sudo usermod -aG 4000 alice {LOGIN}",
+    ),
+    (ALICE, (0, 8120, 0o640), {}, f"run: sudo groupadd --gid 8120 argus && sudo usermod -aG 8120 alice {LOGIN}"),
+    (
+        ALICE,
+        (0, 8120, 0o640),
+        {"argus": (4000, ())},
+        f"run: sudo groupadd --gid 8120 argus-8120 && sudo usermod -aG 8120 alice {LOGIN}",
+    ),
+    (ALICE, (0, 4000, 0o640), {"argus": (4000, ("alice",))}, "this process started without it: restart the service"),
+    (
+        ALICE._replace(gids=frozenset({4000})),
+        (0, 4000, 0o644),
+        {"argus": (4000, ("alice",))},
+        f"run: sudo chmod 640 {F} {SAME}",
+    ),
+    (ALICE._replace(user=None), (0, 8120, 0o640), {}, "start the service (uid 1001, which has no user name here)"),
+    (IMAGE, (0, 8120, 0o640), {}, 'add group_add: ["8120"] to this service in its compose file and recreate'),
+    (
+        IMAGE,
+        (0, 0, 0o600),
+        {},
+        f'run: sudo chgrp 8120 {F} && sudo chmod 640 {F} (then add group_add: ["8120"] to this service',
+    ),
+    (IMAGE._replace(remapped=True), (0, 0, 0o600), {}, "pass its values in the service's environment instead"),
+    (ROOT._replace(remapped=True), (65534, 65534, 0o644), {}, "pass its values in the service's environment instead"),
+]
+
+
+@pytest.mark.parametrize(("process", "file", "groups", "advice"), STATES)
+def test_the_advice_for_each_state(host: dict, process: Process, file: tuple, groups: dict, advice: str) -> None:
+    host.update(groups)
+    said = repair.fix(SYSTEM, seen(*file), process)
+    assert advice in said
+    assert "chown" not in said and said.count("no restart is needed") == said.count(SAME)
+
+
+@pytest.mark.parametrize("process", [ALICE, IMAGE, ROOT])
+@pytest.mark.parametrize("file", [(1002, 1002, 0o600), (1002, 8120, 0o664), (0, 100, 0o644)])
+def test_no_advice_takes_the_file_from_its_owner_or_group(host: dict, process: Process, file: tuple) -> None:
+    said = repair.fix(SYSTEM, seen(*file), process)
+    if file[0] == process.uid:
+        assert f"run: sudo chmod 600 {F} (" in said  # root's own file: only its mode changes
+    else:
+        assert "run: " not in said and repair.DOCS in said and "--container" in said
+
+
+def test_the_docs_section_the_log_names_exists() -> None:
+    docs = Path(__file__).resolve().parents[1] / "docs" / "paved-roads.md"
+    assert f"### 3b. {repair.DOCS_HEADING}\n" in docs.read_text(encoding="utf-8")
+
+
+def test_a_file_mounted_by_itself_is_not_promised_to_be_reread(host: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repair, "_mount_points", lambda: {"/", os.path.realpath(SYSTEM)})
+    said = repair.fix(SYSTEM, seen(10001, 10001, 0o644), IMAGE)
+    assert f"on the host, run: sudo chmod 600 {F} (" in said
+    assert "no restart is needed if the file is changed in place" in said and "recreate the container" in said
+    monkeypatch.setattr(repair, "_mount_points", lambda: {"/", os.path.realpath(SYSTEM.parent)})
+    assert SAME in repair.fix(SYSTEM, seen(10001, 10001, 0o644), IMAGE)
+
+
+def test_a_file_the_mode_lets_in_but_that_will_not_open_gets_no_command(host: dict) -> None:
+    said = repair.cannot_open(SYSTEM, seen(1001, 1001, 0o600), ALICE)
+    assert "an ACL, SELinux or AppArmor" in said and "run: " not in said
+
+
+def test_an_empty_directory_in_its_place_is_explained_and_the_command_works(
+    suite: Path, host: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    suite.unlink()
+    suite.mkdir()
+    monkeypatch.setattr(repair, "this_process", lambda: ALICE)
+    client = service()
+    assert client.post("/write").status_code == 503
+    line = errors(caplog)[-1]
+    assert "is an empty directory, not a file" in line and f"run: rmdir {suite} (then create the file" in line
+    suite.rmdir()
+    suite.write_text(f"{VAR}={SECRET}\n", encoding="utf-8")
+    suite.chmod(0o600)
+    assert client.post("/write", headers=sent()).status_code == 200
+    monkeypatch.setattr(repair, "this_process", lambda: IMAGE)
+    suite.unlink()
+    suite.mkdir()
+    client.post("/write")
+    assert "Docker makes one" in errors(caplog)[-1] and "recreate the container" in errors(caplog)[-1]
+    (suite / "x").touch()
+    client.post("/write")
+    assert "is a directory, not a file" in errors(caplog)[-1] and "rmdir" not in errors(caplog)[-1]
+
+
+def test_a_pipe_in_its_place_is_refused_without_opening_it(suite: Path) -> None:
+    suite.unlink()
+    os.mkfifo(suite)
+    assert service().post("/write").status_code == 503  # opening it would block
+    with pytest.raises(settings.SettingsRefused, match="not a regular file"):
+        settings.read_suite_file(suite)
+
+
+def test_text_in_another_encoding_closes_the_writes_and_keeps_the_values_it_has(
+    suite: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    suite.write_bytes(f"{VAR}={SECRET}\n".encode("utf-16-le"))  # no byte-order mark, so it decodes as UTF-8
+    assert service().post("/write").status_code == 503
+    assert "NUL bytes" in errors(caplog)[-1] and "save it as UTF-8" in errors(caplog)[-1]
+    suite.write_bytes(b"ZZ_TEST_SOMETHING_ELSE=1\n\x00\n")  # a flag set beside a damaged line must not go off
+    assert settings.get("ZZ_TEST_SOMETHING_ELSE") == "1"
+    assert service().post("/write").status_code == 503
 
 
 @not_root

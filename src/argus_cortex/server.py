@@ -502,7 +502,7 @@ def api_token(
       callable, read on every request (:func:`argus_cortex.auth.published_on_loopback` for a container).
     * **The suite file is unusable** (it exists, but its mode, owner or content stops it being read) and the token is not
       in the environment: ``503``, whatever *open_without_token* says. The file may hold the token, so this is not "no
-      token set". The log names the file and the command that fixes it; the reply doesn't (:mod:`argus_cortex.auth`).
+      token set". The log names the file and how to fix it; the reply doesn't (:mod:`argus_cortex.auth`).
     * *consumers*, when given, are accepted beside the service token wherever one is required: a caller that must send
       its own named token on the same ``Authorization`` header still gets in. They never make a route need a token
       that would otherwise be open, and while only they are configured a wrong token is ``401``, not ``503``.

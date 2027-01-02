@@ -9,6 +9,7 @@ a value.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shlex
 import stat
@@ -30,6 +31,7 @@ from argus_cortex.settings import (
     suite_file_candidates,
 )
 from argus_cortex.settings.declared import load_declared, render_env_example, sync_env_example
+from argus_cortex.settings.repair import Process, cannot_open, this_process
 
 TEMPLATE = """\
 # Argus suite settings: what every Argus service on this host shares.
@@ -86,7 +88,10 @@ def _show() -> int:
     try:
         values = read_suite_file(path)
     except (SettingsRefused, OSError) as exc:
-        reason = exc if isinstance(exc, SettingsRefused) else type(exc).__name__
+        reason: object = exc if isinstance(exc, SettingsRefused) else type(exc).__name__
+        if isinstance(exc, PermissionError):
+            with contextlib.suppress(OSError):  # its directory may be the part that is closed
+                reason = cannot_open(path, os.stat(path), this_process())
         print(f"suite file: {path}\n  NOT READ: {reason}", file=sys.stderr)
         return 1
     print(f"suite file: {path}")
@@ -214,7 +219,7 @@ def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> s
     if not can_open:
         return "cannot open it"
     try:
-        _check_owner_only(path, st, euid=uid)
+        _check_owner_only(path, st, Process(uid, frozenset(gids), container=True))
     except SettingsRefused as exc:
         return str(exc)
     return None

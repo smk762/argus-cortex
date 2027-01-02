@@ -21,8 +21,8 @@
 * **Can't tell is refused too** (ADR-0025). When the suite file exists but can't be trusted or read, a token that is not
   in the environment may be in it, so the route is ``503`` whatever opt-in it has: no dev opt-out and no loopback rule
   opens it. That holds for every check here and for :func:`argus_cortex.server.api_token`. The log gets an error when
-  the check is made and on refusals (one per :data:`UNUSABLE_LOG_EVERY_S`), naming the file, what is wrong and the
-  command that fixes it. The reply only says to read the log.
+  the check is made and on refusals (one per :data:`UNUSABLE_LOG_EVERY_S`), naming the file, what is wrong and how
+  to fix it. The reply only says to read the log.
 * A missing or wrong token is ``401`` with ``WWW-Authenticate: Bearer``.
 * *env_var* may be a declared :class:`~argus_cortex.settings.Setting` instead of a name, so a token renamed to
   ``ARGUS_<SERVICE>_<NAME>`` (ADR-0010) still reads its old name as an alias.

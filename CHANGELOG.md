@@ -8,16 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
-(under Removed). A service whose suite file is unusable now refuses the requests its token guards, on loopback too: run
-`python -m argus_cortex.settings` on each host before upgrading (under Security).
+(under Removed). A service whose suite file exists but can't be used now refuses the requests its token
+guards, on loopback too: check each host and container first (under Security).
 
 ### Security
 
-- An unusable token file refuses instead of counting as no token. When the suite file exists but has unsafe permissions or
-  can't be read, and the token is not in the environment, `api_token`, `bearer`, `admin_bearer` and `consumer_bearer`
-  answer `503`, whatever would otherwise let a request through. The service's log names the file, what is wrong and the
-  command that fixes it, usually `chmod 600 <path>`. No file, or a safe file without the token, works as before
-  (ADR-0025).
+- An unusable token file refuses instead of counting as no token. When the suite file exists but can't be trusted or read,
+  and the token is not in the environment, `api_token`, `bearer`, `admin_bearer` and `consumer_bearer` answer `503`,
+  whatever would otherwise let a request through. The service's log names the file, what is wrong and how to fix it
+  (ADR-0025, `docs/paved-roads.md` section 3b).
+  - **Affected:** a suite file that others can read or write, or that belongs to another user; a container that mounts it
+    without `group_add: ["8120"]`; a directory where the file should be; a file that isn't UTF-8 text; a line that names
+    the token but isn't `NAME=value`.
+  - **Also affected, with no suite file at all:** a service that can't enter its home directory, because it can't tell
+    whether a file is there. Set `ARGUS_ENV_FILE=off` for it.
+  - **Not affected:** no file, a named file that doesn't exist, or a safe file without the token.
+  - **Check before upgrading:** run `python -m argus_cortex.settings` as each service's user. For a container, run it
+    inside, or `python -m argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file
+    has no `group_add`).
 
 ### Removed
 

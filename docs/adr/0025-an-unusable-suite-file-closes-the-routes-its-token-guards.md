@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: proposed
 date: 2027-01-02
 deciders: [smk762]
 supersedes: []
@@ -38,8 +38,24 @@ It should refuse instead.
 - Unchanged: a token in the environment wins; no file, a named file that doesn't exist, and `ARGUS_ENV_FILE=off` are "no
   file"; a safe file without the token is "no token configured". Reads, `/health` included, still answer.
 - An error is logged when the check is made, and on refusals at most once every five minutes per variable. It names the
-  file, what is wrong, the command that fixes it, and whether a restart is needed. It never holds a value. The reply
-  names the variable and points to the log, without the path.
+  file, what is wrong and how to fix it. It never holds a value. The reply names the variable and points to the log,
+  without the path.
+- The log gives a command only where it is right for the state seen: the file's owner, group and mode, the group database,
+  and the process's user, groups and container (`argus_cortex.settings.repair`). No command takes a file from another
+  owner, or from a group that may be using it. There the log says what the service needs and points to
+  `docs/paved-roads.md`, section 3b.
+
+### What goes further than the rule the maintainer approved
+
+The maintainer approved refusing when the file is unusable, if the log points to the fix. These parts are for them to
+confirm:
+
+1. It refuses even when the file may have nothing to do with the service's token, since cortex can't tell.
+2. It refuses on one bad line in a safe file, if that line names the token. It also refuses when the file holds NUL bytes
+   and the token isn't found in it. Other values in such a file are still used.
+3. A file named by `ARGUS_ENV_FILE` that doesn't exist still counts as no file, so the service stays open. So does a
+   dangling symbolic link.
+4. Protection flags are not covered. A read-only switch set only in an unusable file still reads as unset.
 
 Tests: `tests/test_unusable_token_file.py`.
 
@@ -48,10 +64,10 @@ Tests: `tests/test_unusable_token_file.py`.
 - Good: a token check stays on when its file can't be used.
 - Bad: a loopback service that never used a token refuses writes on a host whose suite file is unusable for any reason.
   The common case is a file made by hand under umask 022 or 002, so mode 644 or 664. Cortex already ignored every
-  setting in such a file, so the command in the log fixes that too. A file made by `--init` has mode 600.
+  setting in such a file, so the fix in the log restores those too. A file made by `--init` has mode 600.
+- Bad: a service with no suite file is closed too if it can't enter the directory where one would be. It can't tell that
+  there is none until `ARGUS_ENV_FILE=off` says so.
 - Bad: a container that mounts the file but can't read it (no `group_add`) is closed too, until it gets the group.
-- Gap: only tokens are covered. A protection flag such as a service's read-only switch, set only in an unusable file,
-  still reads as unset.
 
 ## When to revisit
 
@@ -61,4 +77,5 @@ ordinary setup turns up that can't give the file a safe mode.
 ## Sources
 
 - ADR-0011 (what is refused), ADR-0012 (open on loopback without a token).
-- `src/argus_cortex/auth.py`, `src/argus_cortex/server.py`, `src/argus_cortex/settings/__init__.py` (`_unusable`).
+- `src/argus_cortex/auth.py`, `src/argus_cortex/server.py`, `src/argus_cortex/settings/__init__.py` (`_unusable`),
+  `src/argus_cortex/settings/repair.py`.

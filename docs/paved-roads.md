@@ -110,7 +110,7 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | Question | Decision | Why |
 |---|---|---|
 | Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
-| The suite file exists but is unusable (unsafe permissions, unreadable, not text) and the token isn't in the environment | **Refuse** (503), whatever opt-in the route has; the same for `api_token` and `consumer_bearer`. The log gives the file, what is wrong and the command that fixes it, when the check is made and at most every five minutes while requests are refused | The file may hold the token, so this is not "not configured" ([ADR-0025](adr/0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md)). The reply only points to the log. If others could write the file, check its values before you fix its mode |
+| The suite file exists but is unusable (unsafe permissions, unreadable, not text) and the token isn't in the environment | **Refuse** (503), whatever opt-in the route has; the same for `api_token` and `consumer_bearer`. The log gives the file, what is wrong and how to fix it (section 3b), when the check is made and at most every five minutes while requests are refused | The file may hold the token, so this is not "not configured" ([ADR-0025](adr/0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md)). The reply only points to the log. |
 | Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
 | A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is meant only for a loopback-bound read-only route, as `open_without_token` is. **The helper can't check that**: `bearer` takes no listen host, so a `True` opens the route wherever the service listens. The caller computes it from its bind (`is_loopback_host`), argus-ci's `admin-fail-open` rule flags a literal `True`, and a dev opt-out goes through `admin_bearer`, which does check the bind per request |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
@@ -172,6 +172,27 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
 | The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
 | Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |
+
+### 3b. Fixing a suite file a service can't use
+
+The service's log names the file, what is wrong and what to do. It gives a command only where that command is right for
+the file's owner, group and mode and for the service's user and groups. Two cases are a choice, so it points here. Don't
+take the file from its owner or group: their services may be reading it.
+
+| The file | Choices |
+|---|---|
+| Belongs to another user | **Give the service its own file:** set `ARGUS_ENV_FILE` to a path its user can write, run `python -m argus_cortex.settings --init` as that user, fill it in and restart the service. **Or share one file:** `/etc/argus/suite.env`, owned by root, group `argus`, mode 640. `python -m argus_cortex.settings --container` prints the steps, for services on the host too |
+| Belongs to root and a group other than `argus` | The same two choices. Or, if nothing in that group reads the file, change its group to `argus` and its mode to 640 |
+
+- **Others could write the file:** check its values before you fix its mode.
+- **A container:** change the file on the host. After adding `group_add`, recreate the container.
+- **A compose file that mounts the file by itself:** the container keeps the old file when it is replaced, as most editors
+  do, so recreate the container. Docker makes an empty directory when the file is missing. Mount `/etc/argus` instead.
+- **Rootless Docker or user-namespace remapping:** pass the values with compose's `env_file:`.
+- **A service that uses no suite file**, but whose home directory it can't enter: set `ARGUS_ENV_FILE=off`.
+
+To check a file before you start a service, run `python -m argus_cortex.settings` as the service's user. For a container,
+run it inside, or `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]` on the host.
 
 ## 4. `argus_cortex.limits`: client input can't exhaust memory
 
