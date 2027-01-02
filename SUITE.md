@@ -86,7 +86,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the time, or read it back | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`), `parse_iso` (aware UTC, or `None`) | Naive local time. |
-| Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | `splitlines()`. |
+| Read a JSON Lines log, or one JSON file | `argus_cortex.read_jsonl`, `jsonl_rows`; `read_json_object` | `splitlines()`. |
 | Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another job queue. |
 | Clamp a score to [0, 1], or hash bytes or a file | `argus_cortex.clamp01` (NaN gives 0); `sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |

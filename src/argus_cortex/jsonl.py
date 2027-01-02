@@ -1,4 +1,5 @@
 """Tolerant reading of the append-only JSON Lines logs the stages keep: one bad line costs that line, not the file.
+:func:`read_json_object` reads a whole JSON file the same way, for a stage's own report or cache.
 
 For a log a crash can cut short. A manifest handed over by another stage should be refused when a line is bad, so
 parse that one strictly.
@@ -11,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["jsonl_rows", "read_jsonl"]
+__all__ = ["jsonl_rows", "read_json_object", "read_jsonl"]
 
 
 def jsonl_rows(lines: str | Iterable[str]) -> list[dict[str, Any]]:
@@ -44,3 +45,17 @@ def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     except FileNotFoundError:
         return []
     return jsonl_rows(data.decode("utf-8", errors="replace"))
+
+
+def read_json_object(path: str | Path) -> dict[str, Any] | None:
+    """The JSON object in the UTF-8 file at *path*, or ``None`` when there is none to use: the file is missing, cut
+    short, not JSON, not UTF-8, nested too deep to parse, or holds something other than an object.
+
+    For a file this stage wrote and can write again. Any other ``OSError`` (no permission, a directory) is raised, as
+    in :func:`read_jsonl`, so a file that can't be read is never taken for an absent one.
+    """
+    try:
+        data = json.loads(Path(path).read_bytes().decode("utf-8-sig"))
+    except (FileNotFoundError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None

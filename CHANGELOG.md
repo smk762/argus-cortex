@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-survey.
 - `wire.StrictModel`: a Pydantic base that refuses unknown fields. It replaces the private bases in argus-mask,
   argus-mint and argus-scout.
+- `read_json_object`: the object in a JSON file, or `None` when the file is missing or malformed. It replaces the copies
+  in ai-code-auditor and argus-atlas. Unlike them it raises when a file is there but can't be read.
 
 ### Removed
 

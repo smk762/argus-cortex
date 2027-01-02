@@ -10,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import argus_cortex
-from argus_cortex import jsonl_rows, read_jsonl
+from argus_cortex import jsonl_rows, read_json_object, read_jsonl
 
 A, B = {"a": 1}, {"b": 2}
 DEEP = "[" * 200_000
@@ -86,3 +86,20 @@ def test_any_text_gives_objects_and_never_raises(lines: str | list[str]) -> None
 
 def test_exported_at_the_top_level() -> None:
     assert {"jsonl_rows", "read_jsonl"} <= set(argus_cortex.__all__)
+
+
+@pytest.mark.parametrize("data", [b"", b'{"a": 1', b"[1]", b"null", b'{"a": "\xff"}', b"[" * 200_000])
+def test_read_json_object_is_none_when_there_is_no_object_to_use(tmp_path: Path, data: bytes) -> None:
+    """A list or ``null`` is not an object: a caller's ``previous.get(...)`` would crash on it."""
+    path = tmp_path / "report.json"
+    assert read_json_object(path) is None  # missing
+    path.write_bytes(data)
+    assert read_json_object(path) is None
+
+
+def test_read_json_object_reads_an_object_and_raises_when_the_file_cannot_be_read(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text('\ufeff{"a": "\u00e9"}', encoding="utf-8")
+    assert read_json_object(path) == {"a": "\u00e9"}
+    with pytest.raises(OSError):
+        read_json_object(tmp_path)  # a directory is not a missing file
