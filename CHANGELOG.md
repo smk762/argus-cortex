@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fs.process_umask`, public for a stage that makes a temporary file itself. It replaces argus-curator's copy.
 - `numeric.positive_int`: an argparse type for a count of 1 or more. It replaces the copies in ai-code-auditor and
   argus-darkroom.
+- `numeric.eye_aspect`: how open an eye is, from six face landmarks. It replaces the copies in argus-curator and
+  argus-retina.
 
 ### Removed
 

@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import math
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 import argus_cortex
 from argus_cortex import clamp01
-from argus_cortex.numeric import positive_int
+from argus_cortex.numeric import eye_aspect, positive_int
 
 
 @pytest.mark.parametrize(
@@ -68,3 +69,11 @@ def test_positive_int_is_an_argparse_type(capsys: pytest.CaptureFixture[str]) ->
         with pytest.raises(SystemExit):
             parser.parse_args([f"--repeat={bad}"])
         assert why in capsys.readouterr().err
+
+
+def test_eye_aspect_is_the_mean_lid_gap_over_the_width() -> None:
+    points = [(9.0, 9.0), (0.0, 0.0), (1.0, 1.0), (3.0, 2.0), (4.0, 0.0), (3.0, -2.0), (1.0, -1.0)]
+    eye = (1, 2, 3, 4, 5, 6)
+    assert eye_aspect(points, eye) == pytest.approx((2.0 + 4.0) / 8.0)
+    assert eye_aspect(np.array(points, dtype=np.float32), eye) == pytest.approx(0.75)
+    assert eye_aspect([(5.0, 5.0)] * 7, eye) == 0.0
