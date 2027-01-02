@@ -806,3 +806,20 @@ def test_zero_padding_after_a_gzip_member_is_skipped() -> None:
 def test_data_after_a_compressed_body_is_refused(encoding: str, raw: bytes) -> None:
     with pytest.raises(UrlRefused, match="could not be decoded"):
         _fetch_encoded(encoding, raw)
+
+
+def test_system_resolve_lists_each_address_once_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a caller's own *resolve* hook ends with, after it has vetted the host (argus-puppet's allow-list)."""
+    import socket  # noqa: PLC0415
+
+    from argus_cortex.net import system_resolve  # noqa: PLC0415
+
+    asked = []
+
+    def getaddrinfo(host: str, port: int, *, type: int) -> list[tuple]:  # noqa: A002 - socket's own name
+        asked.append((host, port, type))
+        return [(0, 0, 0, "", (ip, port)) for ip in ("192.0.2.7", "2001:db8::7", "192.0.2.7")]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    assert system_resolve("models.test", 443) == ["192.0.2.7", "2001:db8::7"]
+    assert asked == [("models.test", 443, socket.SOCK_STREAM)]

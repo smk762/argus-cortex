@@ -78,6 +78,7 @@ __all__ = [
     "check_url",
     "download",
     "fetch",
+    "system_resolve",
     "is_loopback_host",
     "is_public_ip",
     "is_self_hosted_host",
@@ -193,7 +194,12 @@ def is_public_ip(ip: IP | str) -> bool:
     return addr.is_global and not addr.is_multicast and not addr.is_unspecified
 
 
-def _system_resolve(host: str, port: int) -> list[str]:
+def system_resolve(host: str, port: int) -> list[str]:
+    """The addresses the system resolver gives *host*, in its order, without repeats: what :func:`fetch` uses by default.
+
+    For a *resolve* hook that vets the host first and then resolves as usual. It checks no address itself: ``fetch``
+    does, on whatever a hook returns. Raises ``OSError`` when the name does not resolve.
+    """
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     return list(dict.fromkeys(str(i[4][0]) for i in infos))
 
@@ -403,7 +409,7 @@ def check_url(url: str, *, allow_hosts: Iterable[str] = (), resolve: Resolver | 
     """Check *url* under the policy above; :class:`UrlRefused` if it may not be fetched."""
     scheme, host, port = _parse(url)
     try:
-        addresses = (resolve or _system_resolve)(host, port)
+        addresses = (resolve or system_resolve)(host, port)
     except (OSError, UnicodeError) as exc:
         raise UrlRefused(f"cannot resolve {host}") from exc
     return _judge(url, scheme, host, port, addresses, allow_hosts)

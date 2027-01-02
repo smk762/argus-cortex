@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
 (under Removed).
 
+### Added
+
+- `net.system_resolve`: the resolver `net.fetch` uses by default, public for a `resolve` hook that vets the host first.
+  It replaces argus-puppet's copy.
+
 ### Removed
 
 - `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write
