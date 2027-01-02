@@ -13,6 +13,9 @@ guards, on loopback too: check each host and container first (under Security).
 
 ### Security
 
+- A read-only switch (`*_READ_ONLY`) set only in an unusable suite file reads as on, not as unset. `env_flag` returns
+  true and logs an error naming the variable and how to fix the file, so a service that refuses writes when the switch
+  is on keeps refusing them. A value in the environment still wins, including an explicit off (ADR-0026).
 - An unusable token file refuses instead of counting as no token. When the suite file exists but can't be trusted or read,
   and the token is not in the environment, `api_token`, `bearer`, `admin_bearer` and `consumer_bearer` answer `503`,
   whatever would otherwise let a request through. The service's log names the file, what is wrong and how to fix it

@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2027-01-02
 deciders: [smk762]
 supersedes: []
-superseded-by: []
+superseded-by: [26]
 tags: [security, server, settings, cortex]
 ---
 
@@ -54,7 +54,8 @@ It should refuse instead.
 2. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist.
 3. It refuses for a broken symbolic link at a default path of the suite file, or at the directory the file would be in.
 4. It refuses when `ARGUS_ENV_FILE` starts with a `~` that can't be expanded.
-5. Protection flags go in a separate PR. Until then a read-only switch set only in an unusable file reads as unset.
+5. Protection flags go in a separate PR. Until that lands, a read-only switch (`*_READ_ONLY`, a declared setting's old
+   names included) that is not in the environment reads as unset when the suite file is unusable.
 
 ### Design choices made in the PR
 
