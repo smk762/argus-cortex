@@ -54,6 +54,7 @@ It should refuse instead.
 2. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist.
 3. It refuses for a broken symbolic link at a default path of the suite file, or at the directory the file would be in.
 4. It refuses when `ARGUS_ENV_FILE` starts with a `~` that can't be expanded.
+5. Protection flags go in a separate PR. Until then a read-only switch set only in an unusable file reads as unset.
 
 ### Design choices made in the PR
 
@@ -66,7 +67,6 @@ These follow from how cortex reads the file. The maintainer was not asked to dec
 - It refuses when a service can't enter the directory where a suite file would be, such as its home directory, until
   `ARGUS_ENV_FILE=off` says that there is none.
 - A broken symbolic link at the path `ARGUS_ENV_FILE` names counts as a file that doesn't exist.
-- Protection flags are not covered. A read-only switch set only in an unusable file reads as unset until a separate PR.
 
 Tests: `tests/test_unusable_token_file.py`.
 
