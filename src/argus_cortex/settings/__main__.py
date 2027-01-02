@@ -123,7 +123,8 @@ Containers read the suite file from {system}: owned by root, group {group} (gid 
 One file then serves an image that runs as root, one that does not, and you; no other local user can read it.
 
 On the host, once. A script does it (it shows each change and asks first; `--check` changes nothing, and
-`--gpu-lock` makes the GPU lock directory below too). Download it, read it, run it:
+`--gpu-lock` makes the GPU lock directory below too). Download it, read it, run it
+(the link works from the first release after 0.30.0 on):
 
   curl -fsSLO {script}
   sh setup-host.sh

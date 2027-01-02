@@ -38,6 +38,7 @@ guards, on loopback too: check each host and container first (under Security).
   setup, and keeps every value. It shows each change and asks first; `--check` changes nothing. On request it adds
   random service tokens (`--token-for lens`) and makes the GPU lock directory (`--gpu-lock`). It needs neither Python nor
   cortex. `python -m argus_cortex.settings --container` names it above the steps by hand.
+  It leaves your own `~/.config/argus/suite.env` alone. The download link in the docs works from this release on.
 
 ### Removed
 

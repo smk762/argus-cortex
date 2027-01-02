@@ -193,7 +193,8 @@ could write the file, check its values first.
 - **Use it when** containers, or services of several users, share the values. The file is `/etc/argus/suite.env`, owned by
   root, group `argus`, mode 640, and `argus` is gid 8120.
 - **Do:** run the setup script on the host. It creates what is missing and repairs a half-done setup, without changing a
-  value. It needs no Python. Download it, read it, then run it:
+  value. It needs no Python. Download it, read it, then run it. The link works from the first
+  release after 0.30.0 on; before that, take the script from the `dev` branch.
 
   ```sh
   curl -fsSLO https://raw.githubusercontent.com/smk762/argus-cortex/main/deploy/setup-host.sh
@@ -201,8 +202,8 @@ could write the file, check its values first.
   sh setup-host.sh            # shows each change, asks once, uses sudo where root is needed
   ```
 
-  `--token-for lens` adds a random `ARGUS_LENS_API_TOKEN` unless it has a value, `--gpu-lock` makes the GPU lock
-  directory ([gpu.md](gpu.md)), and `--move-own` starts the file from your own `~/.config/argus/suite.env`. It stops with
+  `--token-for lens` adds a random `ARGUS_LENS_API_TOKEN` unless it has a value, and `--gpu-lock` makes the GPU lock
+  directory ([gpu.md](gpu.md)). It leaves your own `~/.config/argus/suite.env` alone: step 2 below moves it. It stops with
   the next step where the choice is yours: `argus` has another gid, gid 8120 is another group's, the file or directory is
   a link, or Docker is rootless.
 - **Locks out** the file's present owner and group, until each is given the group as in step 3.
@@ -216,7 +217,9 @@ By hand instead:
      `chgrp argus` it, and every service in the group needs a restart.
    - It prints gid 8120 under another name: use that name in place of `argus` in step 3, and `8120` in step 2.
 2. Set the file: `sudo chown root:argus /etc/argus/suite.env && sudo chmod 640 /etc/argus/suite.env`. To move your own file
-   there first, follow `python -m argus_cortex.settings --container`.
+   there first, when there is none yet: `sudo install -o root -g argus -m 640 ~/.config/argus/suite.env
+   /etc/argus/suite.env && rm ~/.config/argus/suite.env`. When there is one, copy the lines you need across with
+   `sudoedit /etc/argus/suite.env`, then remove yours.
 3. Give each service the group:
    - on the host, `sudo usermod -aG argus <user>`, then restart the service, after a new login if it runs in a user's
      session. A service that runs as a bare uid is started with gid 8120;
