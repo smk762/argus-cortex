@@ -110,6 +110,7 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | Question | Decision | Why |
 |---|---|---|
 | Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
+| The suite file exists but is unusable (unsafe permissions, unreadable, not text), or `ARGUS_ENV_FILE` names one that doesn't exist, and the token isn't in the environment | **Refuse** (503), whatever opt-in the route has; the same for `api_token` and `consumer_bearer`. The log gives the file, what is wrong and how to fix it (section 3b), when the check is made and at most every five minutes while requests are refused | The file may hold the token, so this is not "not configured" ([ADR-0025](adr/0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md)). The reply only points to the log. |
 | Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
 | A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is meant only for a loopback-bound read-only route, as `open_without_token` is. **The helper can't check that**: `bearer` takes no listen host, so a `True` opens the route wherever the service listens. The caller computes it from its bind (`is_loopback_host`), argus-ci's `admin-fail-open` rule flags a literal `True`, and a dev opt-out goes through `admin_bearer`, which does check the bind per request |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
@@ -125,7 +126,7 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | `open_when_unset` | Stays public, unchanged | Owner decision (ai-code-auditor#771). The suite rule flags a literal `True` outside cortex, so new uses go through `admin_bearer` |
 | A route that must know who is calling | `consumer_bearer`: one variable of `name:token` pairs, one token per service, and the dependency returns the name. No usable pair is `503`; a missing or unknown token is `401` | A shared token can't say who deleted something, and rotating it means changing every caller at once (argus-echo's voice clones, smk762/argus-echo#401) |
 | A bad entry in that list | Skipped, and reported once by its position: a malformed name, a token under 16 characters or not valid UTF-8, or a token an earlier entry has | One typo must not close the route to everyone else or give one token two names. The entry is never logged: it may hold a token |
-| Its dev opt-out | Only if the route names one (`insecure=`), only while no usable pair is set, and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
+| Its dev opt-out | Only if the route names one (`insecure=`), only while the variable is unset (a value with no usable pair is `503`), and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
 | Its log | `on_call` gets the outcome, the route and the consumer's name, never a token. The route holds the path the client sent, so escape it | Each service keeps its own event names |
 
 #### Migrating a hand-written admin check
@@ -165,11 +166,70 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 | Exemptions | Matched on the route **template** (`/admin/unload`), never the request path | Another spelling of a URL must not pick up an exemption; admin routes hold their own token |
 | Token set | Required everywhere, loopback included | A same-host proxy makes every caller look loopback; setting the token closes it |
 | Token unset | `503` naming the variable, unless `open_without_token`, which only a loopback-bound service passes, as `is_loopback_host(bind)` | `api_token` takes no bind address, so it trusts the flag: pass a computed value, never a literal `True` (argus-ci `admin-fail-open` flags one). A local `serve` needs no setup |
+| Suite file unusable | `503`, even with `open_without_token` | See section 3: it may hold the token |
 | A container's bind | `open_without_token` may be a callable, read per request: `lambda: published_on_loopback(host)`. It opens a port published on `127.0.0.1`, which other containers on the same network still reach | The process listens on `0.0.0.0` inside, so its own bind says nothing. A route that must stay closed to those containers uses `bearer` or `consumer_bearer` |
 | Callers with a named token | `consumers=` accepts them wherever the service token is required | A request has one `Authorization` header, so a caller of a `consumer_bearer` route could not also send the service token |
 | Where it applies | One app-wide dependency, not a per-route one | A route added later is covered without being named |
 | The variable | `ARGUS_<PEER>_API_TOKEN`, through `settings` on every request | One suite-file line reaches the server and every caller; rotation needs no restart |
 | Callers | `peer_token` reads the caller's own (legacy) names first; `peer_auth_headers` drops the token over plain http to a host neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning | As `RemoteBackend` and the broker client do; the value is never logged |
+
+### 3b. Fixing a suite file a service can't use
+
+The service's log names the file, its owner, group and mode, and this service's uid and groups. It gives a command only
+when the service owns the file and no other group is involved, or when an empty directory is in the file's place.
+Otherwise the right fix depends on who else uses the file. Pick the layout below that the host should have. If others
+could write the file, check its values first.
+
+#### Each user has its own file
+
+- **Use it when** the services that need the file all run as one user on the host, or each user should have its own values.
+- **Do**, as that user: `python -m argus_cortex.settings --init`, then fill the file in. A file that is already there and
+  belongs to that user: `chmod 600 <file>`. For a path other than `~/.config/argus/suite.env`, set `ARGUS_ENV_FILE` in the
+  service's environment and restart it.
+- **Locks out** every other user and group, containers that run as another uid included.
+
+#### One file for the host and its containers
+
+- **Use it when** containers, or services of several users, share the values. The file is `/etc/argus/suite.env`, owned by
+  root, group `argus`, mode 640, and `argus` is gid 8120.
+- **Locks out** the file's present owner and group, until each is given the group as in step 3.
+
+1. Look at the group: `getent group argus 8120`.
+   - It prints nothing: `sudo groupadd --gid 8120 argus`.
+   - It prints `argus` with another gid: services on the host can read the file through it, but containers can't.
+     `sudo groupmod --gid 8120 argus` changes it. That takes every other file with the old gid from the group until you
+     `chgrp argus` it, and every service in the group needs a restart.
+   - It prints gid 8120 under another name: use that name in place of `argus` in step 3, and `8120` in step 2.
+2. Set the file: `sudo chown root:argus /etc/argus/suite.env && sudo chmod 640 /etc/argus/suite.env`. To move your own file
+   there first, follow `python -m argus_cortex.settings --container`.
+3. Give each service the group:
+   - on the host, `sudo usermod -aG argus <user>`, then restart the service, after a new login if it runs in a user's
+     session. A service that runs as a bare uid is started with gid 8120;
+   - in a container, mount the directory `/etc/argus` and add `group_add: ["8120"]` in the compose file, then recreate it.
+
+#### Rootless Docker or remapped user ids
+
+- **Use it when** the log shows an owner the host doesn't have for the file, usually 65534. Changing the owner or group
+  can't help there.
+- **Do:** pass the values with compose's `env_file:` and recreate the container. It locks out nobody.
+
+#### Other causes
+
+- **`ARGUS_ENV_FILE` names a file that doesn't exist**, or a symbolic link leads to nothing: create the file, or correct the
+  variable, the link or the mount. In a container, a link that points outside the mounted directory leads to nothing. If the
+  service uses no suite file, set `ARGUS_ENV_FILE=off`.
+- **The owner and mode already fit** and the file still can't be opened: an ACL, SELinux or AppArmor forbids it.
+- **A compose file mounts the file by itself:** the container keeps the old file when it is replaced, as most editors do, so
+  recreate the container. When the file is missing, Docker makes an empty directory: remove it on the host with `rmdir`,
+  create the file, recreate the container. Mounting the directory `/etc/argus` avoids both.
+- **The service uses no suite file** and can't enter the directory where one would be: set `ARGUS_ENV_FILE=off`.
+
+The service reads the token again on the next request. Other settings in the file that are read at startup, or through
+`settings.apply()`, need a restart.
+
+To check before you start a service, run `python -m argus_cortex.settings` as the service's user, or inside the container.
+It fails for a file that would close a route. On the host, `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]`
+checks the owner, group and mode for a container, but doesn't read the content.
 
 ## 4. `argus_cortex.limits`: client input can't exhaust memory
 

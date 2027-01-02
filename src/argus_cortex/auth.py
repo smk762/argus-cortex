@@ -18,6 +18,11 @@
 * ``Authorization: Bearer <token>``: the scheme is case-insensitive and surrounding whitespace is
   ignored (RFC 6750). The comparison is ``hmac.compare_digest`` on UTF-8 bytes, so it takes the
   same time however much of a guess is right, and doesn't raise on non-ASCII input.
+* **Can't tell is refused too** (ADR-0025). When the suite file exists but can't be trusted or read, a token that is not
+  in the environment may be in it, so the route is ``503`` whatever opt-in it has: no dev opt-out and no loopback rule
+  opens it. That holds for every check here and for :func:`argus_cortex.server.api_token`. The log gets an error when
+  the check is made and on refusals (one per :data:`UNUSABLE_LOG_EVERY_S`), naming the file, what is wrong and how
+  to fix it. The reply only says to read the log.
 * A missing or wrong token is ``401`` with ``WWW-Authenticate: Bearer``.
 * *env_var* may be a declared :class:`~argus_cortex.settings.Setting` instead of a name, so a token renamed to
   ``ARGUS_<SERVICE>_<NAME>`` (ADR-0010) still reads its old name as an alias.
@@ -44,7 +49,7 @@ its admin routes usable on a developer's machine before anyone sets a token::
     @app.delete("/clones/{clone_id}")
     def delete(clone_id: str, consumer: str | None = Depends(require_consumer)): ...
 
-* No usable pair is ``503``, unless the route names a dev opt-out (*insecure*) and :func:`loopback_only` holds; the
+* No usable pair is ``503``. Only with the variable unset can a route open, if it names a dev opt-out (*insecure*) and :func:`loopback_only` holds; the
   consumer is then ``None``. A configured token always wins over the opt-out.
 * A missing or unknown token is ``401``. Every configured token is compared, so the time taken doesn't say which matched.
 * A malformed entry, or a token already given to an earlier consumer, is skipped and warned about by position only.
@@ -57,6 +62,7 @@ from __future__ import annotations
 import hmac
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Literal, NamedTuple
 
@@ -74,6 +80,7 @@ __all__ = [
     "ADMIN_INSECURE",
     "CONSUMER_TOKEN_MIN_LEN",
     "PUBLISHED_BIND",
+    "UNUSABLE_LOG_EVERY_S",
     "ConsumerCall",
     "ConsumerTokens",
     "admin_bearer",
@@ -114,20 +121,63 @@ def _token(env_var: str | Setting) -> str:
     return value.strip()
 
 
+#: How often, at most, refusals for an unusable suite file are logged for one variable, in seconds.
+UNUSABLE_LOG_EVERY_S = 300.0
+_told_at_start: set[tuple[str, str]] = set()
+_told_refused: dict[tuple[str, str], float] = {}
+
+
+def _variable_name(env_var: str | Setting) -> str:
+    return env_var.name if isinstance(env_var, Setting) else env_var
+
+
+def _read_token(env_var: str | Setting) -> tuple[str, str | None]:
+    """The token or, when the suite file can't say what it is, ``""`` and why. ``("", None)``: it is not configured."""
+    token = _token(env_var)
+    names = (env_var.name, *env_var.aliases) if isinstance(env_var, Setting) else (env_var,)
+    if (problem := settings._unusable(names, token)) is not None:
+        return "", problem
+    return token or _token(env_var), None  # again: the file may have been fixed between the two reads above
+
+
+def _check_at_start(env_var: str | Setting) -> None:
+    """Log once, when a check is made, that its token can't be read, so an operator sees it before a request does."""
+    name, (_, problem) = _variable_name(env_var), _read_token(env_var)
+    if problem is not None and (name, problem) not in _told_at_start:
+        _told_at_start.add((name, problem))
+        _log.error("%s can't be used, so the routes that need it answer 503: %s", name, problem)
+
+
+def _unusable(name: str, problem: str) -> HTTPException:
+    """The refusal for a token that can't be read: the log says why and how to fix it, the reply only where to look."""
+    now = time.monotonic()
+    last = _told_refused.get((name, problem))
+    if last is None or now - last >= UNUSABLE_LOG_EVERY_S:
+        _told_refused[name, problem] = now
+        _log.error("refused a request with 503 because %s can't be used: %s", name, problem)
+    return HTTPException(
+        status_code=503, detail=f"{name} is not usable, so this route is closed: see this service's log"
+    )
+
+
 def bearer(
     env_var: str | Setting = "ARGUS_ADMIN_TOKEN", *, open_when_unset: bool = False
 ) -> Callable[[HTTPConnection], Awaitable[None]]:
     """A dependency that requires ``Authorization: Bearer $<env_var>``.
 
     With the variable unset or blank, requests are refused with ``503`` unless
-    *open_when_unset* is true, in which case they pass (with a one-time warning).
+    *open_when_unset* is true, in which case they pass (with a one-time warning). When the
+    suite file that may hold it is unusable they are refused either way.
     """
     warned = False
-    name = env_var.name if isinstance(env_var, Setting) else env_var
+    name = _variable_name(env_var)
+    _check_at_start(env_var)
 
     async def require_bearer(conn: HTTPConnection) -> None:
         nonlocal warned
-        token = _token(env_var)
+        token, problem = _read_token(env_var)
+        if problem is not None:
+            raise _unusable(name, problem)
         if not token:
             if open_when_unset:
                 if not warned:
@@ -174,15 +224,19 @@ def admin_bearer(
 
     *listen_host* is the address the server listens on, or a callable read on every request; ``None`` means unknown,
     and the opt-out never applies. A set token always wins. With none set the route answers ``503`` naming what is
-    missing (:func:`admin_insecure_refusal`), or passes with a warning logged once when the opt-out applies.
+    missing (:func:`admin_insecure_refusal`), or passes with a warning logged once when the opt-out applies. The
+    opt-out never applies while the suite file that may hold the token is unusable.
     """
     closed = bearer(env_var)
     warned = False
-    name = env_var.name if isinstance(env_var, Setting) else env_var
+    name = _variable_name(env_var)
 
     async def require_admin(conn: HTTPConnection) -> None:
         nonlocal warned
-        if not _token(env_var):
+        token, problem = _read_token(env_var)
+        if problem is not None:
+            raise _unusable(name, problem)
+        if not token:
             host = listen_host() if callable(listen_host) else listen_host
             reason = admin_insecure_refusal(host)
             if reason is not None:
@@ -256,7 +310,7 @@ class ConsumerTokens:
     """
 
     def __init__(self, env_var: str | Setting, *, on_skipped: Callable[[str, int, str], None] = _warn_skipped) -> None:
-        self.name = env_var.name if isinstance(env_var, Setting) else env_var
+        self.name = _variable_name(env_var)
         self._env_var = env_var
         self._on_skipped = on_skipped
         self._told: set[tuple[int, str]] = set()
@@ -282,6 +336,17 @@ class ConsumerTokens:
                 self._told.add((number, reason))
                 self._on_skipped(self.name, number, reason)
         return pairs
+
+    def _unusable(self) -> str | None:
+        """Why :meth:`pairs` is empty although something is, or may be, configured. ``None``: nothing is."""
+        token, problem = _read_token(self._env_var)
+        if problem is not None or not token or self.pairs():
+            return problem
+        return (
+            "it is set, but to nothing that is a consumer's name, a colon and a token of "
+            f"{CONSUMER_TOKEN_MIN_LEN}+ characters; correct it where it is set, the environment or the suite file, "
+            "and restart the service if it was set in the environment or copied there at startup (settings.apply())"
+        )
 
     def consumer(self, header: str | None) -> str | None:
         """The consumer whose token an ``Authorization`` header carries, or ``None``. Every token is compared, so the
@@ -320,8 +385,11 @@ def consumer_token_required(
     listen_host: str | Callable[[], str | None] | None = None,
 ) -> bool:
     """Whether a :func:`consumer_bearer` route with these arguments needs a consumer's token now: a usable one is
-    configured, or the dev opt-out doesn't apply. For a service to report on ``/health``."""
-    if tokens.pairs() or insecure is None or _token(insecure).lower() not in _OPT_OUT:
+    configured, the variable or the suite file that may hold one is unusable, or the dev opt-out doesn't apply. For a
+    service to report on ``/health``."""
+    if tokens.pairs() or tokens._unusable() is not None:
+        return True
+    if insecure is None or _token(insecure).lower() not in _OPT_OUT:
         return True
     return not loopback_only(listen_host() if callable(listen_host) else listen_host)
 
@@ -337,14 +405,17 @@ def consumer_bearer(
 
     While no usable token is configured the route answers ``503``, unless *insecure* names a variable set to ``1``,
     ``true`` or ``yes`` and :func:`loopback_only` holds for *listen_host* (a host, or a callable read on every
-    request). It then returns ``None``. A missing or unknown token is ``401``. Each decision but the ``503`` goes to
-    *on_call*; the default logs it.
+    request). It then returns ``None``. A variable set to no usable pair, or an unusable suite file that may hold them,
+    is ``503`` even then. A missing or unknown token is ``401``. Each decision but the ``503`` goes to *on_call*; the default logs it.
     """
+    _check_at_start(tokens._env_var)
 
     async def require_consumer(conn: HTTPConnection) -> str | None:
         # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.
         route = f"{conn.scope.get('method', '')} {conn.scope['path']}"
         if not tokens.pairs():
+            if (problem := tokens._unusable()) is not None:
+                raise _unusable(tokens.name, problem)
             if not consumer_token_required(tokens, insecure=insecure, listen_host=listen_host):
                 on_call(ConsumerCall("insecure", route, None))
                 return None
