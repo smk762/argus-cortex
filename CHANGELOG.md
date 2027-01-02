@@ -8,7 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
-(under Removed).
+(under Removed). A service whose suite file can't be used now refuses the requests its token
+guards, on loopback too: check each host and container first (under Security).
+
+### Security
+
+- An unusable token file refuses instead of counting as no token. When the suite file exists but can't be trusted or read,
+  and the token is not in the environment, `api_token`, `bearer`, `admin_bearer` and `consumer_bearer` answer `503`,
+  whatever would otherwise let a request through. The service's log names the file, what is wrong and how to fix it
+  (ADR-0025, `docs/paved-roads.md` section 3b).
+  - **Affected:** a suite file that others can read or write, or that belongs to another user; a container that mounts it
+    without `group_add: ["8120"]`; a directory where the file should be; a file that isn't UTF-8 text; a line that names
+    the token but isn't `NAME=value`, such as one with an unclosed quote; a list of consumers with no usable
+    `name:token` pair, in the environment too.
+  - **Also affected, with no suite file at all:** a service that can't enter its home directory, because it can't tell
+    whether a file is there. Set `ARGUS_ENV_FILE=off` for it.
+  - **Also affected:** a service whose `ARGUS_ENV_FILE` names a file that doesn't exist, or whose suite file is a symbolic
+    link to nothing. Create the file, or set `ARGUS_ENV_FILE=off`. A `~` in it that can't be expanded no longer raises.
+  - **Not affected:** no file at the default paths, `ARGUS_ENV_FILE=off`, or a safe file without the token.
+  - **Check before upgrading:** run `python -m argus_cortex.settings` as each service's user. It now
+    fails on a line that isn't `NAME=value` and on NUL bytes. For a container, run it inside, or `python -m
+    argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),
+    which checks the owner, group and mode but not the content.
 
 ### Added
 
@@ -1524,7 +1545,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/smk762/argus-cortex/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/smk762/argus-cortex/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-cortex/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
