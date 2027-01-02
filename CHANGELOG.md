@@ -1498,7 +1498,8 @@ file, where it switches every service that reads that file.
     (`LocalBackend`, `RemoteBackend`, `RemoteProvider`, `with_retries`
     retrying only transient errors, `resolve_device`).
 
-[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-cortex/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/smk762/argus-cortex/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/smk762/argus-cortex/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-cortex/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-cortex/compare/v0.26.0...v0.27.0
