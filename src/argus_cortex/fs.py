@@ -34,7 +34,7 @@ import tarfile
 import tempfile
 import time
 import zlib
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
@@ -151,20 +151,33 @@ def is_within(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> boo
     return p == base or p.is_relative_to(base)
 
 
-def safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128, label: str = "name") -> str:
+def safe_name(
+    value: str,
+    *,
+    pattern: re.Pattern[str] = SAFE_NAME,
+    max_len: int = 128,
+    label: str = "name",
+    error: Callable[[str], Exception] = PathRefused,
+) -> str:
     """*value* if it is one safe path segment (an id, a slug), else :class:`PathRefused`.
 
     The default pattern must start alphanumeric, so ``.``, ``..`` and hidden names never match.
     It uses ``fullmatch``: ``re.match`` with ``$`` accepts a trailing newline. A custom *pattern*
     is applied the same way, and ``.`` / ``..`` are refused whatever it allows.
+
+    *error* makes the exception from the refusal's message, for a stage whose callers catch its own:
+    ``safe_name(job_id, label="job id", error=AtlasError)``.
     """
     if not isinstance(value, str) or not value:
-        raise _refuse(label, "is empty")
-    if len(value) > max_len:
-        raise _refuse(label, f"is longer than {max_len} characters")
-    if value in {".", ".."} or not pattern.fullmatch(value):
-        raise _refuse(label, "is not a safe name")
-    return value
+        why = "is empty"
+    elif len(value) > max_len:
+        why = f"is longer than {max_len} characters"
+    elif value in {".", ".."} or not pattern.fullmatch(value):
+        why = "is not a safe name"
+    else:
+        return value
+    refusal = _refuse(label, why)
+    raise refusal if error is PathRefused else error(str(refusal))
 
 
 def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128) -> bool:

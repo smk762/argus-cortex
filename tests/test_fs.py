@@ -348,3 +348,18 @@ def test_count_files_never_follows_a_symlink_out_of_the_tree(tmp_path: Path) -> 
     (tree / "dir").symlink_to(outside, target_is_directory=True)
     (tree / "loop").symlink_to(tree, target_is_directory=True)
     assert count_files(tree, {".png"}) == 1
+
+
+@pytest.mark.parametrize("value", ["", "..", "a/b", "job\n", "x" * 129])
+def test_safe_name_raises_the_callers_own_error(value: str) -> None:
+    """argus-atlas and argus-survey each wrapped the check to raise the error their servers map to a 400."""
+
+    class StageError(Exception):
+        pass
+
+    with pytest.raises(StageError, match="^job id: ") as caught:
+        safe_name(value, label="job id", error=StageError)
+    with pytest.raises(PathRefused) as default:
+        safe_name(value, label="job id")
+    assert str(caught.value) == str(default.value)
+    assert safe_name("job-1", label="job id", error=StageError) == "job-1"

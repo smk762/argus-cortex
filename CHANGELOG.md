@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It replaces argus-puppet's copy.
 - `fs.count_files`: how many files under a folder have one of the given suffixes, up to a cap, never through a symlink.
   It replaces `_count_images` in argus-curator and argus-lens; lens's copy counted images its tree only linked to.
+- `fs.safe_name(error=...)` raises the caller's own exception for a refused name, in place of `require_safe_id` in
+  argus-atlas and argus-survey.
 
 ### Removed
 
