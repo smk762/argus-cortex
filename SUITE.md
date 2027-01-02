@@ -65,7 +65,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Detect watermarks, get a second nudity opinion (EraX), score whether an image looks generated, or read its C2PA manifest | **retina** `argus-retina-watermark` or `-erax` `POST /infer`, `-synthetic` `POST /synthetic`, `-c2pa` `POST /c2pa` | Import the detector, or treat a score as a verdict or a missing manifest as proof it's real. |
 | Face boxes, embeddings, pose and age | **retina** `argus-retina-faces` `POST /faces` | Import InsightFace. |
 | Jump retina's batch queue | `X-Argus-Priority` (`argus_cortex.gpu_wire.PRIORITY_CLASSES`, not `interactive`) on **retina** `POST /infer` | Send `realtime` for bulk work. |
-| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `lease_failure`, `parse_priority`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
+| Share the GPU with other services | `argus_cortex.gpu` `coordinator_from_env`, `Footprint`, `YieldingLease`, `lease_failure`, `parse_priority`, plus a committed `gpu-tenant.yaml`; Ollama calls lease `ollama:<model>` and use the grant's `base_url` | Keep your own idle-unload policy, or call a GPU-backed Ollama unleased. |
 | Let vramstoker unload and reload your model | The resident contract: `argus_cortex.admin_evict` / `admin_wake`, `ModelState` for `model_state` | Invent lifecycle routes or an idle timer. |
 | Report health and version, or be found by the suite | `argus_cortex.service.install_health` | |
 | A setting several services share | The suite file, `argus_cortex.settings.get` (`get_int`, `env_flag`) | Copy the value into each repo's `.env`. |
@@ -86,7 +86,7 @@ mint ↔ assay · atlas ↔ realms; studio has pages for most services.
 | Link a package (post, card, README) | `argus_cortex.suite_links.link_for` | |
 | Read or write XMP sidecars | `argus_cortex.xmp` | Overwrite another stage's properties. |
 | Stamp a record with the time, or read it back | `argus_cortex.utc_now_iso` (`utc_now` for a `datetime`), `parse_iso` (aware UTC, or `None`) | Naive local time. |
-| Read a JSON Lines log | `argus_cortex.read_jsonl`, `jsonl_rows` for text in hand | `splitlines()`. |
+| Read a JSON Lines log, or one JSON file | `argus_cortex.read_jsonl`, `jsonl_rows`; `read_json_object` | `splitlines()`. |
 | Run background jobs one at a time | `argus_cortex.worker.SerialWorker` | Write another job queue. |
 | Clamp a score to [0, 1], or hash bytes or a file | `argus_cortex.clamp01` (NaN gives 0); `sha256_hex`, `sha256_file` (`sha256_cached` for big files) | Write another helper. |
 | Record lineage, embeddings or blobs | `argus_cortex.store` `open_lineage_store` | Add a database to a single stage. |

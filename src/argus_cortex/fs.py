@@ -34,15 +34,18 @@ import tarfile
 import tempfile
 import time
 import zlib
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
     "SAFE_NAME",
     "PathRefused",
+    "count_files",
     "extract_tar",
     "fsync_dir",
     "is_safe_name",
     "is_within",
+    "process_umask",
     "safe_basename",
     "safe_join",
     "safe_name",
@@ -149,20 +152,33 @@ def is_within(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> boo
     return p == base or p.is_relative_to(base)
 
 
-def safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128, label: str = "name") -> str:
+def safe_name(
+    value: str,
+    *,
+    pattern: re.Pattern[str] = SAFE_NAME,
+    max_len: int = 128,
+    label: str = "name",
+    error: Callable[[str], Exception] = PathRefused,
+) -> str:
     """*value* if it is one safe path segment (an id, a slug), else :class:`PathRefused`.
 
     The default pattern must start alphanumeric, so ``.``, ``..`` and hidden names never match.
     It uses ``fullmatch``: ``re.match`` with ``$`` accepts a trailing newline. A custom *pattern*
     is applied the same way, and ``.`` / ``..`` are refused whatever it allows.
+
+    *error* makes the exception from the refusal's message, for a stage whose callers catch its own:
+    ``safe_name(job_id, label="job id", error=AtlasError)``.
     """
     if not isinstance(value, str) or not value:
-        raise _refuse(label, "is empty")
-    if len(value) > max_len:
-        raise _refuse(label, f"is longer than {max_len} characters")
-    if value in {".", ".."} or not pattern.fullmatch(value):
-        raise _refuse(label, "is not a safe name")
-    return value
+        why = "is empty"
+    elif len(value) > max_len:
+        why = f"is longer than {max_len} characters"
+    elif value in {".", ".."} or not pattern.fullmatch(value):
+        why = "is not a safe name"
+    else:
+        return value
+    refusal = _refuse(label, why)
+    raise refusal if error is PathRefused else error(str(refusal))
 
 
 def is_safe_name(value: str, *, pattern: re.Pattern[str] = SAFE_NAME, max_len: int = 128) -> bool:
@@ -523,9 +539,13 @@ def fsync_dir(directory: Path | str) -> None:
         os.close(fd)
 
 
-def _process_umask() -> int:
+def process_umask() -> int:
     """The process umask, read without changing it: ``os.umask`` can only read by setting, and another thread may be
-    creating a file at that moment."""
+    creating a file at that moment.
+
+    For a file made with ``mkstemp`` (``0o600``) that other users should read: ``chmod(0o666 & ~process_umask())``.
+    :func:`write_atomic` does it with *honour_umask*.
+    """
     try:
         for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
             if line.startswith("Umask:"):
@@ -603,7 +623,7 @@ def write_atomic(
         elif preserve_mode and target.exists():
             os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
         elif honour_umask:
-            os.chmod(tmp, 0o666 & ~_process_umask())
+            os.chmod(tmp, 0o666 & ~process_umask())
         os.replace(tmp, target)
         if dir_fsync:
             fsync_dir(target.parent)
@@ -611,3 +631,27 @@ def write_atomic(
         tmp.unlink(missing_ok=True)
         raise
     return target
+
+
+def count_files(directory: str | os.PathLike[str], suffixes: Collection[str], *, cap: int | None = None) -> int:
+    """How many files under *directory*, at any depth, have one of *suffixes* (``{".png", ".jpg"}``, any case).
+
+    Symlinks below *directory* are neither counted nor followed, so the count never leaves the tree. It stops at *cap*.
+    A folder that can't be read, or goes away meanwhile, counts as empty: this is a figure for a listing, not a check.
+    """
+    wanted = {s.lower() for s in suffixes}
+    found = 0
+    folders = [os.fspath(directory)]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    elif os.path.splitext(entry.name)[1].lower() in wanted and entry.is_file(follow_symlinks=False):
+                        if cap is not None and found >= cap:
+                            return found
+                        found += 1
+        except OSError:
+            continue
+    return found

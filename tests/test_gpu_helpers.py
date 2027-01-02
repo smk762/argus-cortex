@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -13,9 +15,11 @@ from argus_cortex.gpu import (
     LEASE_ERRORS,
     BrokerError,
     Footprint,
+    GpuLease,
     GpuLeaseRefused,
     GpuLeaseTimeout,
     NullCoordinator,
+    YieldingLease,
     aregistered,
     lease_failure,
     parse_priority,
@@ -226,3 +230,84 @@ def test_parse_priority_takes_a_default_and_a_ceiling() -> None:
 def test_parse_priority_refuses_a_name_that_is_not_a_class() -> None:
     with pytest.raises(ValueError, match="X-Argus-Priority"):
         parse_priority("urgent")
+
+
+class _Recorder:
+    """A coordinator that grants ``nodes`` in turn and records what it was asked and how each lease ended."""
+
+    def __init__(self, *nodes: str | None) -> None:
+        self.nodes = list(nodes)
+        self.asked: list[dict[str, object]] = []
+        self.ended: list[type[BaseException] | None] = []
+        self.leases: list[GpuLease] = []
+
+    @contextlib.contextmanager
+    def lease(self, **asked: object) -> Iterator[GpuLease]:
+        self.asked.append(asked)
+        if not self.nodes:
+            raise GpuLeaseTimeout("none left")
+        lease = GpuLease(node=self.nodes.pop(0))
+        self.leases.append(lease)
+        try:
+            yield lease
+        except BaseException as exc:
+            self.ended.append(type(exc))
+            raise
+        self.ended.append(None)
+
+
+_TILE = Footprint("bake", "comfyui", vram_mb=12000, model_mb=9000)
+
+
+def test_yielding_lease_keeps_one_lease_until_the_broker_asks_for_it_back() -> None:
+    gpus = _Recorder("node-a", "node-b")
+    with YieldingLease(gpus, _TILE, caller="t") as leases:
+        assert gpus.asked == []  # nothing is held while the first step is prepared
+        first = leases.current()
+        assert leases.current() is first and leases.node == "node-a"
+        first._yield.set()
+        second = leases.current()
+        assert second is not first and gpus.ended == [None]  # the first was released before the second was asked for
+        assert leases.yields == 1
+        assert leases.node == "node-a"  # pinned to the first grant, whatever a later one says
+    assert gpus.ended == [None, None]
+    assert gpus.asked[0] == {
+        "caller": "t",
+        "min_vram_mb": 12000,
+        "model_mb": 9000,
+        "kind": "bake",
+        "target": "comfyui",
+        "priority": "batch",
+        "preemptible": True,
+        "constraints": None,
+    }
+    assert gpus.asked[1]["constraints"].node == "node-a"
+
+
+def test_yielding_lease_eager_takes_the_lease_on_entry() -> None:
+    gpus = _Recorder(None)
+    with YieldingLease(gpus, _TILE, caller="t", priority="background", eager=True) as leases:
+        assert [a["priority"] for a in gpus.asked] == ["background"]
+        assert leases.current() is gpus.leases[0] and leases.node is None
+
+
+def test_yielding_lease_tells_the_lease_the_run_failed() -> None:
+    gpus = _Recorder("node-a")
+    with pytest.raises(ZeroDivisionError), YieldingLease(gpus, _TILE, caller="t", eager=True):
+        raise ZeroDivisionError
+    assert gpus.ended == [ZeroDivisionError]
+
+
+def test_yielding_lease_raises_what_the_coordinator_raised_and_holds_nothing() -> None:
+    gpus = _Recorder("node-a")
+    with YieldingLease(gpus, _TILE, caller="t") as leases:
+        leases.current()._yield.set()
+        for _ in range(2):  # a retry asks again; the lease given back is not returned
+            with pytest.raises(GpuLeaseTimeout):
+                leases.current()
+    assert gpus.ended == [None] and leases.yields == 1
+
+
+def test_yielding_lease_runs_under_a_real_coordinator() -> None:
+    with YieldingLease(NullCoordinator(), _TILE, caller="t") as leases:
+        assert leases.current().via == "local"

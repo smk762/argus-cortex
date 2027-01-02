@@ -31,6 +31,32 @@ guards, on loopback too: check each host and container first (under Security).
     argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),
     which checks the owner, group and mode but not the content.
 
+### Added
+
+- `net.system_resolve`: the resolver `net.fetch` uses by default, public for a `resolve` hook that vets the host first.
+  It replaces argus-puppet's copy.
+- `fs.count_files`: how many files under a folder have one of the given suffixes, up to a cap, never through a symlink.
+  It replaces `_count_images` in argus-curator and argus-lens; lens's copy counted images its tree only linked to.
+- `fs.safe_name(error=...)` raises the caller's own exception for a refused name, in place of `require_safe_id` in
+  argus-atlas and argus-survey.
+- `fs.process_umask`, public for a stage that makes a temporary file itself. **Migration:** argus-curator deletes the copy
+  in `export_io.py` and imports this one when it bumps, or its `test_cortex_reuse.py` fails.
+- `numeric.positive_int`: an argparse type for a count of 1 or more. It replaces the copies in ai-code-auditor and
+  argus-darkroom.
+- `numeric.eye_aspect`: how open an eye is, from six face landmarks. It replaces the copies in argus-curator and
+  argus-retina.
+- `settings.ConfigError`, for a stage's own check of a setting's value. It replaces the classes in argus-mask and
+  argus-puppet.
+- `settings.get_list`: a comma-separated setting as a list. It replaces `cors_origins` in argus-atlas and
+  argus-survey.
+- `wire.StrictModel`: a Pydantic base that refuses unknown fields. It replaces the private bases in argus-mask,
+  argus-mint and argus-scout.
+- `read_json_object`: the object in a JSON file, or `None` when the file is missing or malformed. It replaces the copies
+  in ai-code-auditor and argus-atlas. Unlike them it raises when a file is there but can't be read.
+- `gpu.YieldingLease`: one lease across a run's steps, given back when the broker asks and taken again on the same node.
+  It replaces `TileLeases` in argus-atlas and `SeedLeases` in argus-proof (which takes its first lease on entry:
+  `eager=True`).
+
 ### Removed
 
 - `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write

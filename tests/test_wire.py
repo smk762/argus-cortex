@@ -188,3 +188,24 @@ def test_sync_schema_round_trips_render_schema(tmp_path) -> None:
     rendered = render_schema([M], title="t")
     sync_schema(rendered, path, command="c")
     assert sync_schema(render_schema([M], title="t"), path, check=True, command="c").ok
+
+
+def test_strict_model_refuses_unknown_fields_and_a_subclass_keeps_that() -> None:
+    from pydantic import ConfigDict, ValidationError  # noqa: PLC0415
+
+    from argus_cortex.wire import StrictModel  # noqa: PLC0415
+
+    class Preset(StrictModel):
+        name: str
+
+    class Rule(StrictModel):
+        model_config = ConfigDict(frozen=True, populate_by_name=True)
+        name: str
+
+    for model in (Preset, Rule):
+        assert model(name="a").name == "a"
+        assert model.model_json_schema()["additionalProperties"] is False
+        with pytest.raises(ValidationError, match="nmae"):
+            model(name="a", nmae="b")
+    with pytest.raises(ValidationError, match="frozen"):
+        Rule(name="a").name = "b"

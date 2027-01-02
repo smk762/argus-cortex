@@ -95,6 +95,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
+from types import TracebackType
 
 from argus_cortex import settings, tracing
 from argus_cortex.gpu_broker import BrokerError as BrokerError  # re-exported; gpu_broker does not import this module
@@ -106,7 +107,7 @@ from argus_cortex.gpu_lease import (
     NullCoordinator,
 )
 from argus_cortex.gpu_lease import GpuLeaseRefused as GpuLeaseRefused  # re-exported: argus_cortex.gpu.GpuLeaseRefused
-from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
+from argus_cortex.gpu_wire import PRIORITY_CLASSES, GpuConstraints, PriorityClass
 from argus_cortex.timestamps import utc_now_iso
 
 _log = logging.getLogger(__name__)
@@ -796,6 +797,76 @@ def lease_failure(exc: Exception) -> str:
     if isinstance(exc, GpuLeaseTimeout):
         return f"no GPU lease in time: {exc}"
     return f"the GPU broker could not be used: {exc}"
+
+
+class YieldingLease:
+    """One lease across a run of steps (tiles, seeds), given back and queued for again when the broker asks.
+
+    Use it as a context manager and call :meth:`current` before each step: it returns the held lease, or, when
+    ``should_yield()`` is set, releases that one and waits for another. The first lease is taken by the first
+    :meth:`current`, so nothing is held while the first step is prepared; *eager* takes it on entry instead. Every later
+    lease is pinned to the node of the first grant that named one, so a run does not move to other model files halfway.
+
+    Lease errors are raised as the coordinator raised them (:data:`LEASE_ERRORS`). An exception that ends the run
+    reaches the lease, so the broker records the work as failed.
+    """
+
+    def __init__(
+        self,
+        coordinator: GpuCoordinator,
+        footprint: Footprint,
+        *,
+        caller: str,
+        priority: PriorityClass = "batch",
+        eager: bool = False,
+    ) -> None:
+        self.coordinator = coordinator
+        self.footprint = footprint
+        self.caller = caller
+        self.priority = priority
+        self.eager = eager
+        self.yields = 0
+        """How many times the lease was given back because the broker asked."""
+        self.node: str | None = None
+        """The node the first grant named; every later lease is pinned to it."""
+        self._held: contextlib.ExitStack | None = None
+        self._lease: GpuLease | None = None
+
+    def __enter__(self) -> YieldingLease:
+        if self.eager:
+            self.current()
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        held, self._held, self._lease = self._held, None, None
+        if held is not None:
+            held.__exit__(exc_type, exc, tb)
+
+    def current(self) -> GpuLease:
+        """The lease to run the next step under. It may wait for one, as the coordinator's ``lease`` does."""
+        if self._lease is not None:
+            if not self._lease.should_yield():
+                return self._lease
+            self.yields += 1
+            self.__exit__(None, None, None)
+        held = contextlib.ExitStack()
+        lease = held.enter_context(
+            self.coordinator.lease(
+                caller=self.caller,
+                min_vram_mb=self.footprint.vram_mb,
+                model_mb=self.footprint.model_mb,
+                kind=self.footprint.kind,
+                target=self.footprint.target,
+                priority=self.priority,
+                preemptible=self.footprint.preemptible,
+                constraints=GpuConstraints(node=self.node) if self.node else None,
+            )
+        )
+        self._held, self._lease = held, lease
+        self.node = self.node or lease.node
+        return lease
 
 
 PRIORITY_HEADER = "X-Argus-Priority"

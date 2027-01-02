@@ -62,6 +62,7 @@ from typing import NamedTuple, overload
 from argus_cortex.settings import repair
 
 __all__ = [
+    "ConfigError",
     "ENV_FILE_VAR",
     "EnvExampleSync",
     "FALSY",
@@ -77,6 +78,7 @@ __all__ = [
     "get",
     "get_float",
     "get_int",
+    "get_list",
     "parse_env",
     "read_suite_file",
     "render_env_example",
@@ -125,6 +127,13 @@ _EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab 
 
 class SettingsRefused(ValueError):
     """The suite file exists but will not be read. The message names the file and the reason, never a value."""
+
+
+class ConfigError(ValueError):
+    """A setting holds a value the service cannot use. For a stage's own checks: nothing in this module raises it.
+
+    Name the variable in the message, and leave out the value of one that can hold a secret.
+    """
 
 
 def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
@@ -578,6 +587,19 @@ def get_float(name: str | Setting, default: float) -> float:
             _log.warning("setting %s is not a finite number; using the default %r", name, default)
         return default
     return value
+
+
+def get_list(name: str | Setting, default: str = "") -> list[str]:
+    """The comma-separated setting *name* as a list, each item stripped and blank ones left out; *default* (also
+    comma-separated) when it is unset or blank.
+
+    ``get_list(CORS_ORIGINS, "http://localhost:3000")`` is a server's allowed origins. A value of only commas is an
+    empty list, not *default*: it was set, to nothing.
+
+    *name* may be a declared :class:`Setting`, read as :func:`get_int` reads one.
+    """
+    raw = name.get() if isinstance(name, Setting) else get(name)
+    return [item for part in (raw or default).split(",") if (item := part.strip())]
 
 
 def source(name: str) -> str | None:

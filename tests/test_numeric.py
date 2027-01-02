@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 import argus_cortex
 from argus_cortex import clamp01
+from argus_cortex.numeric import eye_aspect, positive_int
 
 
 @pytest.mark.parametrize(
@@ -56,3 +59,21 @@ def test_pass_non_finite_returns_it_unchanged(x: float) -> None:
 @given(st.floats(allow_nan=False, allow_infinity=False))
 def test_pass_non_finite_clamps_a_finite_value_the_same(x: float) -> None:
     assert clamp01(x, pass_non_finite=True) == clamp01(x)
+
+
+def test_positive_int_is_an_argparse_type(capsys: pytest.CaptureFixture[str]) -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repeat", type=positive_int, default=1)
+    assert parser.parse_args(["--repeat", "3"]).repeat == 3
+    for bad, why in (("0", "must be at least 1"), ("-2", "must be at least 1"), ("two", "is not a whole number")):
+        with pytest.raises(SystemExit):
+            parser.parse_args([f"--repeat={bad}"])
+        assert why in capsys.readouterr().err
+
+
+def test_eye_aspect_is_the_mean_lid_gap_over_the_width() -> None:
+    points = [(9.0, 9.0), (0.0, 0.0), (1.0, 1.0), (3.0, 2.0), (4.0, 0.0), (3.0, -2.0), (1.0, -1.0)]
+    eye = (1, 2, 3, 4, 5, 6)
+    assert eye_aspect(points, eye) == pytest.approx((2.0 + 4.0) / 8.0)
+    assert eye_aspect(np.array(points, dtype=np.float32), eye) == pytest.approx(0.75)
+    assert eye_aspect([(5.0, 5.0)] * 7, eye) == 0.0

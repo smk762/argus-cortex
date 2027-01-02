@@ -49,7 +49,7 @@ from argus_cortex.embeddings import (
     embedding_space,
 )
 from argus_cortex.hashing import CACHE_MAX, clear_cache, sha256_cached, sha256_file, sha256_hex
-from argus_cortex.jsonl import jsonl_rows, read_jsonl
+from argus_cortex.jsonl import jsonl_rows, read_json_object, read_jsonl
 from argus_cortex.moderation import (
     CheckFailed,
     GuardResult,
@@ -230,6 +230,7 @@ __all__ = [
     "clamp01",
     # json lines
     "jsonl_rows",
+    "read_json_object",
     "read_jsonl",
     # timestamps
     "parse_iso",
