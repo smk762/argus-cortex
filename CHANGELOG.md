@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-puppet.
 - `settings.get_list`: a comma-separated setting as a list. It replaces `cors_origins` in argus-atlas and
   argus-survey.
+- `wire.StrictModel`: a Pydantic base that refuses unknown fields. It replaces the private bases in argus-mask,
+  argus-mint and argus-scout.
 
 ### Removed
 

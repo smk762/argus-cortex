@@ -12,6 +12,7 @@ A package supplies its own version constant and field name (``proof_version``,
 * :func:`check_version` — the major-compatibility gate;
 * :func:`make_versioned_base` — a Pydantic base that stamps + checks the field;
 * :func:`version_check` — that base's validator, for a base written as a class so a type checker sees it;
+* :class:`StrictModel` — a Pydantic base that refuses unknown fields, for a payload a person or a stage writes;
 * :func:`render_schema` — the canonical committed-schema string, so the
   ``schema`` / ``schema --check`` CLI is identical everywhere;
 * :func:`sync_schema` — that CLI's body: write the schema, or check the committed one.
@@ -22,7 +23,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -31,6 +32,17 @@ if TYPE_CHECKING:
 
 class VersionError(RuntimeError):
     """A wire payload's version is incompatible with this build."""
+
+
+class StrictModel(BaseModel):
+    """A model that refuses a field it does not know, so a misspelt one is an error and not dropped in silence.
+
+    For what a person or another stage writes (a preset, a rule file, a request). A reply should ignore unknown fields
+    instead, or adding one breaks every older reader. A subclass's own ``model_config`` is merged with this one:
+    ``ConfigDict(frozen=True)`` keeps the refusal.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
 
 def schema_major(version: str) -> str:
