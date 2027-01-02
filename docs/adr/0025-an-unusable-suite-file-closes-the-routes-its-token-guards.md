@@ -61,9 +61,14 @@ It should refuse instead.
 These follow from how cortex reads the file. The maintainer was not asked to decide them one by one.
 
 - It refuses even when the file may have nothing to do with the service's token, since cortex can't tell.
-- It refuses on one bad line in a safe file, if that line names the token. With NUL bytes in the file, it refuses only if
-  the token isn't found in it. Other values in such a file are still used.
-- It refuses when a list of consumers is set, in the environment too, but has no usable pair.
+- It refuses on one bad line in a safe file, if that line names the token. The exception: when an earlier good line has
+  set the token and a later bad line naming it sets nothing (`NAME: value`, for example), the good line's value stays in
+  force. With NUL bytes in the file, it refuses only if the token isn't found in it. Other values in such a file are still
+  used.
+- It refuses when a list of consumers is set, in the environment too, but has no usable pair. When an unclosed quote
+  damages one pair and others in the list are still readable, those keep working and only the damaged pair's token is
+  refused (`401`); the whole list is refused (`503`) only when no usable pair is left. Known limit: for such a partly
+  readable list in the suite file, the error logged when the check is made still says that the routes answer 503.
 - It refuses when a service can't enter the directory where a suite file would be, such as its home directory, until
   `ARGUS_ENV_FILE=off` says that there is none.
 - A broken symbolic link at the path `ARGUS_ENV_FILE` names counts as a file that doesn't exist.
