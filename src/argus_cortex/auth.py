@@ -344,7 +344,8 @@ class ConsumerTokens:
             return problem
         return (
             "it is set, but to nothing that is a consumer's name, a colon and a token of "
-            f"{CONSUMER_TOKEN_MIN_LEN}+ characters; correct it where it is set, the environment or the suite file"
+            f"{CONSUMER_TOKEN_MIN_LEN}+ characters; correct it where it is set, the environment or the suite file, "
+            "and restart the service if it was set in the environment or copied there at startup (settings.apply())"
         )
 
     def consumer(self, header: str | None) -> str | None:

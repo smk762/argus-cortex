@@ -477,6 +477,18 @@ def test_a_value_with_no_usable_consumer_is_not_unset(
     assert route(consumer_bearer(tokens, insecure=OPEN, listen_host=LOOP)).post("/write").status_code == 503
     assert consumer_token_required(tokens, insecure=OPEN, listen_host=LOOP)
     assert VAR in errors(caplog)[-1] and SECRET not in caplog.text
+    if "it is set, but to nothing" in errors(caplog)[-1]:
+        assert "restart the service if it was set in the environment or copied there at startup" in errors(caplog)[-1]
+    else:  # a line that does not parse has its own message
+        assert where == "file" and f"{suite} line 1 names {VAR}" in errors(caplog)[-1]
+
+
+def test_a_bad_line_that_sets_the_token_is_found_when_a_later_bad_line_names_it_too(
+    suite: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    suite.write_text(f'{VAR}="{SECRET}\n{VAR}: old\n', encoding="utf-8")
+    assert service().post("/write", headers=sent()).status_code == 503
+    assert f"{suite} line 1 names {VAR}" in errors(caplog)[-1] and SECRET not in caplog.text
 
 
 @pytest.mark.parametrize("quote", ["'", '"'])

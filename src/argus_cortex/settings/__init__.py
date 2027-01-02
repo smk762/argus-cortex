@@ -322,10 +322,12 @@ def _read_suite_file_with_stat(path: Path) -> tuple[_Loaded, os.stat_result]:
     lines = _LINE_END.split(text) if bad else []
     garbled = {word: number for number in bad for word in _NAME.findall(lines[number - 1])}
     raw = {
-        name
-        for name in garbled.keys() & values.keys()
-        if parse_env(lines[garbled[name] - 1])[0].get(name) == values[name]
+        name: number
+        for number in bad
+        for name, value in parse_env(lines[number - 1])[0].items()
+        if values[name] == value
     }
+    garbled |= raw  # of several bad lines that name a variable, the one its value came from
     # Its values still stand, but a name it lacks may be there in an encoding this can't read (UTF-16).
     doubt = f"{path} holds NUL bytes, so it is not plain text; save it as UTF-8" if "\x00" in text else None
     loaded = _Loaded(

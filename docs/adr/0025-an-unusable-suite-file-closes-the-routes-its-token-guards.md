@@ -49,16 +49,24 @@ It should refuse instead.
 
 ### Decided by the maintainer on 2027-01-02
 
-1. It refuses even when the file may have nothing to do with the service's token, since cortex can't tell.
-2. It refuses on one bad line in a safe file, if that line names the token. It also refuses when the file holds NUL bytes
-   and the token isn't found in it, and when a list of consumers is set, in the environment too, but has no usable pair.
-   Other values in such a file are still used.
-3. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist, or its `~` stands for no home directory here. So does a
-   symbolic link to nothing in place of the suite file or its directory, at the default paths too. `ARGUS_ENV_FILE=off`
-   and nothing at the default paths still mean "no file".
-4. It refuses when a service can't enter the directory where a suite file would be, such as its home directory, until
-   `ARGUS_ENV_FILE=off` says that there is none.
-5. Protection flags are left to a separate PR. Until then a read-only switch set only in an unusable file reads as unset.
+1. The token check fails closed when the suite file is unusable, a damaged one (such as one with NUL bytes) included, as
+   long as the log points to the fix.
+2. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist.
+3. It refuses for a broken symbolic link at a default path of the suite file, or at the directory the file would be in.
+4. It refuses when `ARGUS_ENV_FILE` starts with a `~` that can't be expanded.
+
+### Design choices made in the PR
+
+These follow from how cortex reads the file. The maintainer was not asked to decide them one by one.
+
+- It refuses even when the file may have nothing to do with the service's token, since cortex can't tell.
+- It refuses on one bad line in a safe file, if that line names the token. With NUL bytes in the file, it refuses only if
+  the token isn't found in it. Other values in such a file are still used.
+- It refuses when a list of consumers is set, in the environment too, but has no usable pair.
+- It refuses when a service can't enter the directory where a suite file would be, such as its home directory, until
+  `ARGUS_ENV_FILE=off` says that there is none.
+- A broken symbolic link at the path `ARGUS_ENV_FILE` names counts as a file that doesn't exist.
+- Protection flags are not covered. A read-only switch set only in an unusable file reads as unset until a separate PR.
 
 Tests: `tests/test_unusable_token_file.py`.
 
@@ -70,10 +78,12 @@ Tests: `tests/test_unusable_token_file.py`.
   setting in such a file, so the fix in the log restores those too. A file made by `--init` has mode 600.
 - Bad: outside the two simple cases, the operator has to read the docs section and choose.
 - Bad: a container that mounts the file but can't read it (no `group_add`) is closed too, until it gets the group.
+- Bad: a broken symbolic link in the home directory (`~/.config/argus` or the `suite.env` in it) also stops the service
+  falling back to `/etc/argus/suite.env`, so it gets none of that file's settings until the link is fixed or removed.
 
 ## When to revisit
 
-When the PR for protection flags is written (decision 5), or if an ordinary setup turns up that can't give the file a
+When the PR for protection flags is written, or if an ordinary setup turns up that can't give the file a
 safe mode.
 
 ## Sources
