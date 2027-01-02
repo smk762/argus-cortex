@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `net.system_resolve`: the resolver `net.fetch` uses by default, public for a `resolve` hook that vets the host first.
   It replaces argus-puppet's copy.
+- `fs.count_files`: how many files under a folder have one of the given suffixes, up to a cap, never through a symlink.
+  It replaces `_count_images` in argus-curator and argus-lens; lens's copy counted images its tree only linked to.
 
 ### Removed
 

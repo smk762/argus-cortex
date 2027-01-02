@@ -34,11 +34,13 @@ import tarfile
 import tempfile
 import time
 import zlib
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
     "SAFE_NAME",
     "PathRefused",
+    "count_files",
     "extract_tar",
     "fsync_dir",
     "is_safe_name",
@@ -611,3 +613,27 @@ def write_atomic(
         tmp.unlink(missing_ok=True)
         raise
     return target
+
+
+def count_files(directory: str | os.PathLike[str], suffixes: Collection[str], *, cap: int | None = None) -> int:
+    """How many files under *directory*, at any depth, have one of *suffixes* (``{".png", ".jpg"}``, any case).
+
+    Symlinks below *directory* are neither counted nor followed, so the count never leaves the tree. It stops at *cap*.
+    A folder that can't be read, or goes away meanwhile, counts as empty: this is a figure for a listing, not a check.
+    """
+    wanted = {s.lower() for s in suffixes}
+    found = 0
+    folders = [os.fspath(directory)]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    elif os.path.splitext(entry.name)[1].lower() in wanted and entry.is_file(follow_symlinks=False):
+                        if cap is not None and found >= cap:
+                            return found
+                        found += 1
+        except OSError:
+            continue
+    return found
