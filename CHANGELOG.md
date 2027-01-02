@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fs.safe_name(error=...)` raises the caller's own exception for a refused name, in place of `require_safe_id` in
   argus-atlas and argus-survey.
 - `fs.process_umask`, public for a stage that makes a temporary file itself. It replaces argus-curator's copy.
+- `numeric.positive_int`: an argparse type for a count of 1 or more. It replaces the copies in ai-code-auditor and
+  argus-darkroom.
 
 ### Removed
 

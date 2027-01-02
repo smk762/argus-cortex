@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 
 import pytest
@@ -10,6 +11,7 @@ from hypothesis import strategies as st
 
 import argus_cortex
 from argus_cortex import clamp01
+from argus_cortex.numeric import positive_int
 
 
 @pytest.mark.parametrize(
@@ -56,3 +58,13 @@ def test_pass_non_finite_returns_it_unchanged(x: float) -> None:
 @given(st.floats(allow_nan=False, allow_infinity=False))
 def test_pass_non_finite_clamps_a_finite_value_the_same(x: float) -> None:
     assert clamp01(x, pass_non_finite=True) == clamp01(x)
+
+
+def test_positive_int_is_an_argparse_type(capsys: pytest.CaptureFixture[str]) -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repeat", type=positive_int, default=1)
+    assert parser.parse_args(["--repeat", "3"]).repeat == 3
+    for bad, why in (("0", "must be at least 1"), ("-2", "must be at least 1"), ("two", "is not a whole number")):
+        with pytest.raises(SystemExit):
+            parser.parse_args([f"--repeat={bad}"])
+        assert why in capsys.readouterr().err

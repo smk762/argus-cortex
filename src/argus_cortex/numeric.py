@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 
-__all__ = ["clamp01"]
+__all__ = ["clamp01", "positive_int"]
 
 
 def clamp01(x: float, *, pass_non_finite: bool = False) -> float:
@@ -21,3 +22,17 @@ def clamp01(x: float, *, pass_non_finite: bool = False) -> float:
     if math.isnan(x):
         return 0.0
     return max(0.0, min(1.0, float(x)))
+
+
+def positive_int(text: str) -> int:
+    """*text* as an integer of 1 or more, for argparse: ``add_argument("--repeat", type=positive_int)``.
+
+    Anything else is an ``argparse.ArgumentTypeError``, which argparse prints as a usage error.
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
