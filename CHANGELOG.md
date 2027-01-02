@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
-(under Removed). A service whose suite file exists but can't be used now refuses the requests its token
+(under Removed). A service whose suite file can't be used now refuses the requests its token
 guards, on loopback too: check each host and container first (under Security).
 
 ### Security
@@ -23,7 +23,9 @@ guards, on loopback too: check each host and container first (under Security).
     `name:token` pair, in the environment too.
   - **Also affected, with no suite file at all:** a service that can't enter its home directory, because it can't tell
     whether a file is there. Set `ARGUS_ENV_FILE=off` for it.
-  - **Not affected:** no file, a named file that doesn't exist, or a safe file without the token.
+  - **Also affected:** a service whose `ARGUS_ENV_FILE` names a file that doesn't exist, or whose suite file is a symbolic
+    link to nothing. Create the file, or set `ARGUS_ENV_FILE=off`. A `~` in it that can't be expanded no longer raises.
+  - **Not affected:** no file at the default paths, `ARGUS_ENV_FILE=off`, or a safe file without the token.
   - **Check before upgrading:** run `python -m argus_cortex.settings` as each service's user. It now
     fails on a line that isn't `NAME=value` and on NUL bytes. For a container, run it inside, or `python -m
     argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2027-01-02
 deciders: [smk762]
 supersedes: []
@@ -32,34 +32,32 @@ It should refuse instead.
 ## Decision
 
 - `bearer`, `admin_bearer`, `consumer_bearer` and `server.api_token` answer `503` when their token is not in the
-  environment and the suite file exists but is refused (ADR-0011), can't be opened, checked or decoded, or has a line
-  that names the token and doesn't parse. The same goes for a list of consumers that is set, in the file or the
+  environment and the suite file exists but is refused (ADR-0011), can't be opened, checked or decoded, has a line that
+  names the token and doesn't parse, or is named by `ARGUS_ENV_FILE` and isn't there. The same goes for a list of consumers that is set, in the file or the
   environment, but holds no usable pair. No opt-in opens the route. `api_token_required` is then true.
 - The file's contents stay untrusted: nothing in a refused file is used.
-- Unchanged: a token in the environment wins; no file, a named file that doesn't exist, and `ARGUS_ENV_FILE=off` are "no
-  file"; a safe file without the token is "no token configured". Reads, `/health` included, still answer.
+- Unchanged: a token in the environment wins; no file at the default paths and `ARGUS_ENV_FILE=off` are "no file"; a
+  safe file without the token is "no token configured". Reads, `/health` included, still answer.
 - An error is logged when the check is made, and on refusals at most once every five minutes per variable. It names the
-  file, what is wrong and how to fix it. It never holds a value. The reply names the variable and points to the log,
-  without the path.
+  file, what is wrong, how to fix it and what needs a restart. It never holds a value. The reply names the variable and
+  points to the log, without the path.
 - The log gives a command in two cases only (`argus_cortex.settings.repair`): `chmod 600` when the process owns the file,
   outside a container, and the file's group is root's or has the owner's number; and `rmdir` for an empty directory in the
   file's place. Who else uses a file can't be seen from one service, so otherwise the log says what is wrong and what the
   service needs, and names `docs/paved-roads.md`, section 3b. That has one recipe per layout, with who each locks out.
 
-### What goes further than the rule the maintainer approved
-
-The maintainer approved refusing when the file is unusable, if the log points to the fix. These parts are for them to
-confirm:
+### Decided by the maintainer on 2027-01-02
 
 1. It refuses even when the file may have nothing to do with the service's token, since cortex can't tell.
 2. It refuses on one bad line in a safe file, if that line names the token. It also refuses when the file holds NUL bytes
-   and the token isn't found in it, and when a list of consumers is set but has no usable pair. Other values in such a
-   file are still used.
-3. A file named by `ARGUS_ENV_FILE` that doesn't exist still counts as no file, so the service stays open. So does a
-   dangling symbolic link.
-4. Protection flags are not covered. A read-only switch set only in an unusable file still reads as unset.
-5. A service with no suite file at all is closed if it can't enter the directory where one would be, such as its home
-   directory. It can't tell that there is none until `ARGUS_ENV_FILE=off` says so.
+   and the token isn't found in it, and when a list of consumers is set, in the environment too, but has no usable pair.
+   Other values in such a file are still used.
+3. It refuses when the file `ARGUS_ENV_FILE` names doesn't exist, or its `~` stands for no home directory here. So does a
+   symbolic link to nothing in place of the suite file or its directory, at the default paths too. `ARGUS_ENV_FILE=off`
+   and nothing at the default paths still mean "no file".
+4. It refuses when a service can't enter the directory where a suite file would be, such as its home directory, until
+   `ARGUS_ENV_FILE=off` says that there is none.
+5. Protection flags are left to a separate PR. Until then a read-only switch set only in an unusable file reads as unset.
 
 Tests: `tests/test_unusable_token_file.py`.
 
@@ -74,8 +72,8 @@ Tests: `tests/test_unusable_token_file.py`.
 
 ## When to revisit
 
-If a flag in an unusable file is found to have left a protection off (then: make `env_flag` refuse as well), or if an
-ordinary setup turns up that can't give the file a safe mode.
+When the PR for protection flags is written (decision 5), or if an ordinary setup turns up that can't give the file a
+safe mode.
 
 ## Sources
 

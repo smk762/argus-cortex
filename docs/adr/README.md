@@ -34,6 +34,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0022](0022-give-each-service-its-own-admin-token-outside-the-suite-file.md) | Give each service its own admin token, outside the suite file | accepted | 2026-12-28 |
 | [0023](0023-let-hostguard-answer-named-paths-for-any-host.md) | Let `HostGuard` answer named paths for any Host | accepted | 2026-12-29 |
 | [0024](0024-always-refuse-a-world-writable-gpu-lock-directory.md) | Always refuse a world-writable GPU lock directory | accepted | 2027-01-01 |
-| [0025](0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md) | An unusable suite file closes the routes its token guards | proposed | 2027-01-02 |
+| [0025](0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md) | An unusable suite file closes the routes its token guards | accepted | 2027-01-02 |
 
 `0000-template.md` is the template, not a decision.

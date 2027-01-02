@@ -24,14 +24,14 @@ from argus_cortex.settings import (
     SYSTEM_SUITE_FILE,
     SettingsRefused,
     _check_owner_only,
+    _find,
     _other_entries,
     _read_strictly,
     source,
-    suite_file,
     suite_file_candidates,
 )
 from argus_cortex.settings.declared import load_declared, render_env_example, sync_env_example
-from argus_cortex.settings.repair import DOCS, Process, cannot_open
+from argus_cortex.settings.repair import DOCS, Process, absent, cannot_open, no_home
 
 TEMPLATE = """\
 # Argus suite settings: what every Argus service on this host shares.
@@ -78,13 +78,16 @@ def _show() -> int:
     if not candidates:
         print(f"suite file: disabled ({ENV_FILE_VAR})")
         return 0
-    path = suite_file()
+    path, st, problem = _find()
     if path is None:
         print("suite file: none. Looked for:")
         for candidate in candidates:
             print(f"  {candidate}")
         print("Create one with: python -m argus_cortex.settings --init")
         return 0
+    if st is None:
+        print(f"suite file: {path}\n  NOT READ: {problem}", file=sys.stderr)
+        return 1
     try:
         loaded = _read_strictly(path)
     except (SettingsRefused, OSError) as exc:
@@ -266,8 +269,14 @@ def _as_user(spec: str) -> int:
             "(a container with no file starts with no shared settings)"
         )
         return 0
-    path = Path(named).expanduser() if named else Path(SYSTEM_SUITE_FILE)
-    if not path.exists():
+    path = suite_file_candidates()[0] if named else Path(SYSTEM_SUITE_FILE)
+    problem = no_home(path) if str(path).startswith("~") else None
+    if problem or not path.exists():
+        if problem := problem or absent(path, bool(named)):
+            print(
+                f"{problem}\nA service started with these settings refuses the requests a token guards", file=sys.stderr
+            )
+            return 1
         print(f"suite file: no {path}, so nothing to check (a container with no file starts with no shared settings)")
         return 0
     _say_neighbours(path)
@@ -342,6 +351,9 @@ def main(argv: list[str] | None = None) -> int:
         candidates = suite_file_candidates()
         if not candidates:
             print(f"{ENV_FILE_VAR} disables the suite file", file=sys.stderr)
+            return 1
+        if str(candidates[0]).startswith("~"):
+            print(no_home(candidates[0]), file=sys.stderr)
             return 1
         return _init(candidates[0])
     return _show()

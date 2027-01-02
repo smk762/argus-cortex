@@ -102,7 +102,8 @@ def test_a_file_with_an_unsafe_mode_closes_the_writes_and_the_log_has_the_fix(
     [_, refused] = errors(caplog)  # one for the three requests
     for line in (at_start, refused):
         assert ("check its values first" in line) == bool(mode & 0o022)
-        assert VAR in line and f"mode {mode:o})" in line and "no restart is needed" in line
+        assert VAR in line and f"mode {mode:o})" in line and "no restart is needed for the token" in line
+        assert "read at startup, or through settings.apply(), need one" in line
         assert f"run: chmod 600 {suite} (" in line
     assert SECRET not in caplog.text
 
@@ -153,7 +154,7 @@ def test_the_environment_wins_over_an_unusable_file(
     assert not errors(caplog)
 
 
-@pytest.mark.parametrize("case", ["off", "default-absent", "named-absent", "no-token-in-it"])
+@pytest.mark.parametrize("case", ["off", "default-absent", "no-token-in-it"])
 def test_no_file_or_a_safe_file_without_the_token_stays_open_on_loopback(
     suite: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str
 ) -> None:
@@ -162,14 +163,82 @@ def test_no_file_or_a_safe_file_without_the_token_stays_open_on_loopback(
     elif case == "default-absent":
         monkeypatch.delenv(settings.ENV_FILE_VAR)
         monkeypatch.setattr(settings, "suite_file_candidates", lambda: (tmp_path / "a" / "b", tmp_path / "c"))
-    elif case == "named-absent":
-        suite.unlink()
     else:
         suite.write_text("ZZ_TEST_SOMETHING_ELSE=1\nnot a pair\n", encoding="utf-8")
     client = service()
     assert client.post("/write").status_code == 200
     assert client.get("/health").json() == {"api_token_required": False}
     assert not errors(caplog)
+
+
+def test_a_named_file_that_does_not_exist_closes_the_writes_until_it_is_created(
+    suite: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    suite.unlink()
+    client = service()
+    for headers in ({}, sent()):
+        reply = client.post("/write", headers=headers)
+        assert reply.status_code == 503 and str(suite) not in reply.text
+    assert client.get("/health").json() == {"api_token_required": True}
+    for line in errors(caplog):
+        assert f"{suite} is named by ARGUS_ENV_FILE but does not exist; create the file (" in line
+        assert (
+            "correct ARGUS_ENV_FILE or the mount" in line and "set ARGUS_ENV_FILE=off if this service uses none" in line
+        )
+    assert main([]) == 1 and main(["--as", "1001"]) == 1
+    assert capsys.readouterr().err.count("does not exist; create the file") == 2
+    suite.write_text(f"{VAR}={SECRET}\n", encoding="utf-8")
+    suite.chmod(0o600)
+    assert client.post("/write", headers=sent()).status_code == 200
+
+
+@pytest.mark.parametrize("linked", ["file", "directory"])
+@pytest.mark.parametrize("named", [True, False])
+def test_a_symbolic_link_to_nothing_closes_the_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, linked: str, named: bool
+) -> None:
+    path, later = tmp_path / "argus" / "suite.env", tmp_path / "later.env"
+    link = path if linked == "file" else path.parent
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(tmp_path / "gone")
+    later.write_text("ZZ_TEST_SOMETHING_ELSE=1\n", encoding="utf-8")
+    later.chmod(0o600)
+    if named:
+        monkeypatch.setenv(settings.ENV_FILE_VAR, str(path))
+    else:
+        monkeypatch.delenv(settings.ENV_FILE_VAR)
+        monkeypatch.setattr(settings, "suite_file_candidates", lambda: (path, later))
+    client = service()
+    assert client.post("/write").status_code == 503
+    assert f"{link} is a symbolic link whose target, {tmp_path / 'gone'}, can't be found" in errors(caplog)[-1]
+    assert settings.suite_file() == path and settings.get("ZZ_TEST_SOMETHING_ELSE") is None
+    link.unlink()
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"{VAR}={SECRET}\n", encoding="utf-8")
+    path.chmod(0o600)
+    assert client.post("/write", headers=sent()).status_code == 200
+
+
+def test_a_home_that_cannot_be_found_closes_the_writes_unless_the_token_is_in_the_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    named = "~zz-no-such-user/suite.env"
+    monkeypatch.setenv(settings.ENV_FILE_VAR, named)
+    monkeypatch.chdir(tmp_path)
+    here = tmp_path / named  # a file under the working directory is not the one that was named
+    here.parent.mkdir()
+    here.write_text(f"{VAR}={SECRET}\n", encoding="utf-8")
+    here.chmod(0o600)
+    client = service()
+    assert client.post("/write", headers=sent()).status_code == 503
+    assert f"ARGUS_ENV_FILE is {named}, and" in errors(caplog)[-1] and "write the whole path" in errors(caplog)[-1]
+    assert [main(args) for args in ([], ["--as", "1001"], ["--init"])] == [1, 1, 1]
+    assert capsys.readouterr().err.count("write the whole path") == 3
+    monkeypatch.setenv(VAR, "from-the-environment")
+    assert service().post("/write", headers=sent("from-the-environment")).status_code == 200
 
 
 def test_a_file_of_another_user_closes_the_writes(
@@ -221,6 +290,18 @@ def test_the_docs_section_the_log_names_exists() -> None:
 def test_a_container_is_told_that_a_file_mounted_by_itself_is_not_reread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(repair, "in_container", lambda: True)
     assert "no restart" not in repair.reread_note() and "recreated" in repair.reread_note()
+    assert "read at startup, or through settings.apply(), need a restart" in repair.reread_note()
+
+
+def test_a_bad_line_that_apply_copied_to_the_environment_needs_a_restart(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(VAR, "")  # so that it is put back after the test
+    monkeypatch.setattr(settings, "_applied", {})
+    suite.write_text(f'{VAR}="{SECRET}\n', encoding="utf-8")
+    assert settings.apply([VAR]) == [VAR]
+    assert service().post("/write").status_code == 503
+    assert "(then restart the service)" in errors(caplog)[-1] and "no restart" not in errors(caplog)[-1]
 
 
 def test_a_file_that_cannot_be_opened_raises_nothing_off_posix_and_is_remembered_briefly(

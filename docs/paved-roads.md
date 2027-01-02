@@ -110,7 +110,7 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | Question | Decision | Why |
 |---|---|---|
 | Token not configured | **Refuse** (503 "admin token not configured") unless that one route passes `open_when_unset=True` | The `fail_open` class: an unset token closes the route. There is no auth codemod; someone writes the flag on that route |
-| The suite file exists but is unusable (unsafe permissions, unreadable, not text) and the token isn't in the environment | **Refuse** (503), whatever opt-in the route has; the same for `api_token` and `consumer_bearer`. The log gives the file, what is wrong and how to fix it (section 3b), when the check is made and at most every five minutes while requests are refused | The file may hold the token, so this is not "not configured" ([ADR-0025](adr/0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md)). The reply only points to the log. |
+| The suite file exists but is unusable (unsafe permissions, unreadable, not text), or `ARGUS_ENV_FILE` names one that doesn't exist, and the token isn't in the environment | **Refuse** (503), whatever opt-in the route has; the same for `api_token` and `consumer_bearer`. The log gives the file, what is wrong and how to fix it (section 3b), when the check is made and at most every five minutes while requests are refused | The file may hold the token, so this is not "not configured" ([ADR-0025](adr/0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md)). The reply only points to the log. |
 | Routes that mutate or delete | Never `open_when_unset=True` | `POST /admin/evict`, `/admin/unload`, `/admin/wake`, `DELETE /tenants` and any other write stay closed when the token is unset. The flag is only an operator-named read-only route |
 | A network-reachable service | Admin routes stay closed when the token is unset, the same rule as `api_token` | `open_when_unset` is meant only for a loopback-bound read-only route, as `open_without_token` is. **The helper can't check that**: `bearer` takes no listen host, so a `True` opens the route wherever the service listens. The caller computes it from its bind (`is_loopback_host`), argus-ci's `admin-fail-open` rule flags a literal `True`, and a dev opt-out goes through `admin_bearer`, which does check the bind per request |
 | Comparison | `hmac.compare_digest` on UTF-8 bytes | `==` leaks through timing; `compare_digest` on `str` raises on non-ASCII |
@@ -215,11 +215,17 @@ could write the file, check its values first.
 
 #### Other causes
 
+- **`ARGUS_ENV_FILE` names a file that doesn't exist**, or a symbolic link leads to nothing: create the file, or correct the
+  variable, the link or the mount. In a container, a link that points outside the mounted directory leads to nothing. If the
+  service uses no suite file, set `ARGUS_ENV_FILE=off`.
 - **The owner and mode already fit** and the file still can't be opened: an ACL, SELinux or AppArmor forbids it.
 - **A compose file mounts the file by itself:** the container keeps the old file when it is replaced, as most editors do, so
   recreate the container. When the file is missing, Docker makes an empty directory: remove it on the host with `rmdir`,
   create the file, recreate the container. Mounting the directory `/etc/argus` avoids both.
 - **The service uses no suite file** and can't enter the directory where one would be: set `ARGUS_ENV_FILE=off`.
+
+The service reads the token again on the next request. Other settings in the file that are read at startup, or through
+`settings.apply()`, need a restart.
 
 To check before you start a service, run `python -m argus_cortex.settings` as the service's user, or inside the container.
 It fails for a file that would close a route. On the host, `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]`
