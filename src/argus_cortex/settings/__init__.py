@@ -31,7 +31,7 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
   by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused or
   unreadable file, or a missing one that ``ARGUS_ENV_FILE`` names, is a warning, then every feature it would have
   configured is off, except a read-only switch (a name ending in ``_READ_ONLY``): that reads as on, so writes stay
-  refused, until the file can be read (ADR-0025).
+  refused, until the file can be read (ADR-0026).
 * **An unusable file is not "no token".** When the file exists but is refused or unreadable, ``ARGUS_ENV_FILE`` names
   one that doesn't exist, or a symbolic link in its place leads to nothing, a route guarded by a
   token that is not in the environment answers ``503``, on loopback too (ADR-0025, :mod:`argus_cortex.auth`). The
@@ -671,7 +671,7 @@ def _read_only_closed(names: tuple[str, ...], held: str) -> bool:
     """Whether a read-only switch must read as on because the suite file cannot say it is off.
 
     Nothing in a refused file is used. The switch is on so a protection an operator set only there is not silently
-    dropped (ADR-0025). A value the file did supply, including an explicit off, is left to the caller. The error names
+    dropped (ADR-0026). A value the file did supply, including an explicit off, is left to the caller. The error names
     the variable and the fix, never a value, and repeats at most once every five minutes per variable.
     """
     if not _is_read_only_switch(names) or (problem := _unusable(names)) is None:
@@ -705,7 +705,7 @@ def env_flag(name: str | Setting) -> bool:
 
     A read-only switch (a name ending in ``_READ_ONLY``, a declared :class:`Setting`'s old names included) that is
     not set in the environment reads as on when the suite file exists but cannot be used. Treating that as off would
-    drop a write protection the file may hold (ADR-0025). A value in the environment still wins, including an
+    drop a write protection the file may hold (ADR-0026). A value in the environment still wins, including an
     explicit off. No file, or a safe file that does not set the switch, is still off.
 
     *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
@@ -728,6 +728,4 @@ def env_flag(name: str | Setting) -> bool:
     # The environment wins, an explicit off included. A blank there is unset and falls through to the file.
     if any(os.environ.get(var, "").strip() for var in names):
         return False
-    if _read_only_closed(names, held):
-        return True
-    return False
+    return bool(_read_only_closed(names, held))

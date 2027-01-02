@@ -758,7 +758,7 @@ def test_suite_settings_cache_key_matches_the_file_actually_read(
 def test_an_unusable_suite_file_turns_a_read_only_switch_on(
     suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A read-only switch set only in a refused suite file must not read as off (ADR-0025).
+    """A read-only switch set only in a refused suite file must not read as off (ADR-0026).
 
     Services decide write protection with ``env_flag`` and :class:`WriteGuard`. An unusable file used to make that
     flag unset, so the write went through.
