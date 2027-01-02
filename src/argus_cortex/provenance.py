@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
@@ -88,6 +88,19 @@ class LookAlike(BaseModel):
     found: str = Field(..., min_length=1, max_length=2000, description="what they found")
 
 
+def _provenance_json_schema(schema: dict[str, Any]) -> None:
+    """Drop derived read-only fields from ``required`` and advertise the ``licence`` alias on every generated schema."""
+    if isinstance(required := schema.get("required"), list):
+        schema["required"] = [name for name in required if name not in ("cleared", "demo_ready")]
+    if isinstance(props := schema.get("properties"), dict) and "license" in props and "licence" not in props:
+        props["licence"] = {
+            "default": "",
+            "description": "Accepted spelling alias for `license`; read as `license`.",
+            "title": "Licence",
+            "type": "string",
+        }
+
+
 class Provenance(BaseModel):
     """Where a source came from. Required wherever the suite serves or trains on a likeness.
 
@@ -106,7 +119,7 @@ class Provenance(BaseModel):
 
     # Frozen: the completeness check runs only at construction, so an assignment such as
     # ``p.kind = "consented"`` would otherwise yield a cleared record that skipped it.
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", json_schema_extra=_provenance_json_schema)
 
     kind: ProvenanceKind
     source: str = Field(..., min_length=1)
@@ -184,11 +197,9 @@ def provenance_schema() -> str:
     Non-Python clients generate their types from that file. ``tests/test_provenance.py`` fails if
     the committed file and this module drift; regenerate it with ``make schema``.
 
-    ``demo_ready`` is derived like ``cleared``, but is kept *optional* in the schema so adding it
-    is additive (argus-mask#176): a newly required property would need a major release (#105).
+    ``cleared`` and ``demo_ready`` are derived (``readOnly``) and recomputed on load, so neither is
+    required on input. ``licence`` is listed beside ``license`` because :class:`Provenance` accepts
+    it as an alias.
     """
     data = json.loads(render_schema([Provenance], title=PROVENANCE_SCHEMA_TITLE))
-    prov = data.get("$defs", {}).get("Provenance")
-    if isinstance(prov, dict) and "required" in prov:
-        prov["required"] = [name for name in prov["required"] if name != "demo_ready"]
     return json.dumps(data, indent=2, sort_keys=True) + "\n"
