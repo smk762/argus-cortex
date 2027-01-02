@@ -32,8 +32,8 @@ guards, on loopback too: check each host and container first (under Security).
     which checks the owner, group and mode but not the content.
 
 - **`Setting(..., protects=True)`** marks a switch whose *on* value protects something, such as read-only. While the
-  suite file is unusable and the environment doesn't set the switch, it reads as on, and the log says why and how to fix
-  it (ADR-0026, `docs/paved-roads.md` section 3c). Nothing changes for a switch that isn't marked, so a service gets this
+  suite file is unusable, or a damaged line in it names the switch, it reads as on unless the service's own environment
+  sets it, and the log says why and how to fix it (ADR-0026, `docs/paved-roads.md` section 3c). Nothing changes for a switch that isn't marked, so a service gets this
   when it marks its own.
 - The log about a damaged list of consumers says that the pairs which can still be read work, instead of that the routes
   answer 503, and shows a line of `name:token` pairs as the fix.

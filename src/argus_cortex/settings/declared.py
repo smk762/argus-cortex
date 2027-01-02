@@ -156,14 +156,15 @@ class Setting:
         """The value: from *name*, else the first alias set, else *default*. The environment is read first (name,
         then aliases), then the suite file the same way; blank is unset.
 
-        With *protects*, the value is ``"1"`` when the environment doesn't set the switch and the suite file can't say
-        whether it is set: the same rule as for a token (:func:`argus_cortex.settings._unusable`, ADR-0025). An error
-        in the log says why and what to fix, at most once per ``settings.UNUSABLE_LOG_EVERY_S``. :meth:`source` still
+        With *protects*, the value is ``"1"`` when the environment doesn't set the switch and the suite file is unusable,
+        in doubt (NUL bytes), or has a damaged line that names the switch or an alias (ADR-0026). Unlike a token, an *off*
+        on a good line, or one :func:`~argus_cortex.settings.apply` copied, doesn't stand then: the damaged line may
+        have said on. An error in the log says why and what to fix, at most once per ``settings.UNUSABLE_LOG_EVERY_S``. :meth:`source` still
         says where a value was found."""
         found = self._found()
-        if self.protects and (found is None or found[0] == "file"):
-            names = (self.name, *self.aliases)
-            if (problem := _settings._unusable(names, found[2] if found else "", form="<1 or 0>")) is not None:
+        if self.protects and (found is None or (found[0] == "file" and found[2].lower() not in _settings.TRUTHY)):
+            # Without the value that was found: with it, a good line would count as the answer, as it does for a token.
+            if (problem := _settings._unusable((self.name, *self.aliases), form="<1 or 0>")) is not None:
                 if _settings._log_due(_told_on, (self.name, problem)):
                     _log.error(
                         "%s is treated as on, because the suite file can't say whether it is off: %s. After the fix, "
@@ -174,7 +175,7 @@ class Setting:
                         self.name,
                     )
                 return "1"
-            found = found or self._found()  # again: the file may have been fixed between the two reads above
+            found = self._found()  # again: the file may have been fixed between the two reads above
         if found is None:
             return self.default
         _, var, value = found

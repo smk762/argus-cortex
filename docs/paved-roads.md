@@ -244,11 +244,14 @@ READ_ONLY = Setting(service_env("lens", "READ_ONLY"), "1 refuses every write.", 
 
 | The environment | The suite file | The switch |
 |---|---|---|
-| sets it, to on or off | any | as the environment says |
+| sets it itself, to on or off | any | as the environment says |
 | doesn't set it | none, or `ARGUS_ENV_FILE=off` | its default |
-| doesn't set it | readable | as the file says, else its default |
-| doesn't set it | unusable, by the rule for a token (section 3) | **on**, with an error in the log |
+| doesn't set it | readable, with no damaged line that names the switch | as the file says, else its default |
+| doesn't set it | unusable (section 3), holding NUL bytes, or with a damaged line that names the switch or an old name of it | **on**, with an error in the log |
 
+- In the last row it is on even if another line says off, or `settings.apply()` copied an off from the file earlier. A
+  token differs: there a good line stays in force.
+- A child process sees what its parent copied with `apply()` as its own environment, so there an off stands.
 - The log names the switch, the file, what is wrong and how to fix it, at most every five minutes. After the fix, restart
   a service that reads the switch at startup.
 - Mark no opt-in (`ALLOW_DELETE`, `DEVMODE`): those are closed when unset already, and the mark would turn them on.

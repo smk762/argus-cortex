@@ -38,9 +38,13 @@ Decided by the maintainer on 2027-01-02:
 
 Design choices made in the PR:
 
-- "Unusable" is ADR-0025's rule and code, a bad line that names the switch included. So a switch with an unclosed quote is
-  on, where an unmarked one is refused with `ValueError`. A mistyped value on a good line is still refused.
-- The environment always wins, off included. No file, `ARGUS_ENV_FILE=off` and a readable file without the switch keep the
+- "Unusable" is ADR-0025's rule and code: the whole file, NUL bytes in it, or a damaged line that names the switch or an old
+  name of it. So a switch with an unclosed quote is on, where an unmarked one is refused with `ValueError`.
+- One part of ADR-0025 doesn't apply: a good line that says off doesn't stay in force beside a damaged one, whatever their
+  order. For a token the good line still guards the route. For a switch it may be the unsafe value.
+- An off that `settings.apply()` copied from the file counts as the file's, so it doesn't outlive the file either.
+- A mistyped value is still refused when nothing in the file is damaged.
+- The service's own environment always wins, off included. No file, `ARGUS_ENV_FILE=off` and a readable file without the switch keep the
   default.
 - The log names the switch, the fault, the fix and the restart, at most every five minutes, as a switch may be read on
   every request.
@@ -53,6 +57,9 @@ Tests: `tests/test_protection_switches.py`.
 - Good: a read-only service stays read-only when its file can't be read.
 - Bad: a service that was never read-only, and marks the switch, refuses writes while the host's suite file is unusable for
   any reason. If it reads the switch at startup, it does so until it is restarted after the fix.
+- Bad: cortex can only see damage that shows. A line joined to the one before it (`OTHER=x NAME=1`) or a misspelt name
+  reads as a good line about something else. And a child process sees a value its parent copied with `apply()` as its own
+  environment.
 - Bad: a compose file that passes `${NAME:-0}` says "off" in the environment, so this can't help there.
 
 ## When to revisit
