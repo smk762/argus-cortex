@@ -116,11 +116,20 @@ def _show() -> int:
     return 1 if loaded.bad or loaded.doubt else 0
 
 
+SETUP_SCRIPT = "https://raw.githubusercontent.com/smk762/argus-cortex/main/deploy/setup-host.sh"
+
 CONTAINER_STEPS = """\
 Containers read the suite file from {system}: owned by root, group {group} (gid {gid}), mode 640.
 One file then serves an image that runs as root, one that does not, and you; no other local user can read it.
 
-On the host, once:
+On the host, once. A script does it (it shows each change and asks first; `--check` changes nothing, and
+`--gpu-lock` makes the GPU lock directory below too). Download it, read it, run it
+(the link works from the first release after 0.30.0 on):
+
+  curl -fsSLO {script}
+  sh setup-host.sh
+
+Or by hand:
 
   sudo groupadd --gid {gid} {group}
   sudo usermod -aG {group} "$USER"
@@ -203,6 +212,7 @@ def _container() -> int:
             group=SUITE_GROUP,
             gid=SUITE_GID,
             mine=mine,
+            script=SETUP_SCRIPT,
         ),
         end="",
     )
