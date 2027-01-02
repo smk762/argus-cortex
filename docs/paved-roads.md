@@ -222,6 +222,8 @@ could write the file, check its values first.
 - **A compose file mounts the file by itself:** the container keeps the old file when it is replaced, as most editors do, so
   recreate the container. When the file is missing, Docker makes an empty directory: remove it on the host with `rmdir`,
   create the file, recreate the container. Mounting the directory `/etc/argus` avoids both.
+- **A symbolic link further up is broken**, such as `~/.config` itself: that counts as no suite file, so nothing is refused
+  and nothing is logged. Only a broken link at the file or at its own directory is taken as a file that should be there.
 - **The service uses no suite file** and can't enter the directory where one would be: set `ARGUS_ENV_FILE=off`.
 
 The service reads the token again on the next request. Other settings in the file that are read at startup, or through
@@ -230,6 +232,30 @@ The service reads the token again on the next request. Other settings in the fil
 To check before you start a service, run `python -m argus_cortex.settings` as the service's user, or inside the container.
 It fails for a file that would close a route. On the host, `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]`
 checks the owner, group and mode for a container, but doesn't read the content.
+
+### 3c. A protection switch stays on when the suite file can't answer ([ADR-0026](adr/0026-a-protection-switch-is-on-while-the-suite-file-is-unusable.md))
+
+Declare a switch whose *on* value protects something, such as read-only or "require consent", with `protects=True`, and
+read it with `env_flag(SETTING)` or `SETTING.get()`:
+
+```python
+READ_ONLY = Setting(service_env("lens", "READ_ONLY"), "1 refuses every write.", protects=True)
+```
+
+| The environment | The suite file | The switch |
+|---|---|---|
+| sets it, to on or off | any | as the environment says |
+| doesn't set it | none, or `ARGUS_ENV_FILE=off` | its default |
+| doesn't set it | readable | as the file says, else its default |
+| doesn't set it | unusable, by the rule for a token (section 3) | **on**, with an error in the log |
+
+- The log names the switch, the file, what is wrong and how to fix it, at most every five minutes. After the fix, restart
+  a service that reads the switch at startup.
+- Mark no opt-in (`ALLOW_DELETE`, `DEVMODE`): those are closed when unset already, and the mark would turn them on.
+- vramstoker's `VRAMSTOKER_REPORT_ONLY` must not be marked. On, it stops the broker enforcing its limits, and a broker has
+  to keep doing that when its file is unusable.
+- A compose file that passes `${NAME:-0}` sets the switch to off in the environment, so neither the suite file nor this
+  rule reaches it. Pass `${NAME:-}`.
 
 ## 4. `argus_cortex.limits`: client input can't exhaust memory
 

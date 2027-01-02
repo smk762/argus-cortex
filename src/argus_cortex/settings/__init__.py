@@ -35,6 +35,8 @@ as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also r
   one that doesn't exist, or a symbolic link in its place leads to nothing, a route guarded by a
   token that is not in the environment answers ``503``, on loopback too (ADR-0025, :mod:`argus_cortex.auth`). The
   log names the file, what is wrong and how to fix it (:mod:`argus_cortex.settings.repair`).
+* **Nor is it "protection off".** A switch declared with ``Setting(..., protects=True)``, such as read-only, is on while
+  the file can't say whether it is set (ADR-0026).
 * **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
   nothing else.
 * **Re-read when it changes** (one ``stat`` per lookup), so rotating a token needs no restart. A value
@@ -422,12 +424,27 @@ def suite_settings() -> Mapping[str, str]:
     return _load_suite_file().values
 
 
-def _unusable(names: Collection[str], found: str = "") -> str | None:
+UNUSABLE_LOG_EVERY_S = 300.0
+"""How often, at most, the same consequence of an unusable suite file is logged for one variable, in seconds."""
+
+
+def _log_due(told: dict[tuple[str, str], float], key: tuple[str, str]) -> bool:
+    """Whether *key* was last logged long enough ago to log it again, and if so, that it is logged now."""
+    now = time.monotonic()
+    last = told.get(key)
+    if last is not None and now - last < UNUSABLE_LOG_EVERY_S:
+        return False
+    told[key] = now
+    return True
+
+
+def _unusable(names: Collection[str], found: str = "", *, form: str = "<token>") -> str | None:
     """Why the suite file cannot say whether any of *names* is set, or ``None`` when it can or there is no file.
 
     Either the whole file is unusable, or a line naming one of *names* did not parse. *found* is the value the lookup
     gave, if any: it is good unless it is the text of such a line, so a value from the environment never needs the file.
-    The text names the file and the fix, never a value; it is for the log, not for a reply.
+    The text names the file and the fix, never a value; it is for the log, not for a reply. *form* is how a line that
+    sets one of *names* is to be written.
     """
     loaded = _load_suite_file()
     if found:
@@ -440,9 +457,7 @@ def _unusable(names: Collection[str], found: str = "") -> str | None:
         if (number := loaded.garbled.get(name)) is not None:
             # apply() put the line's text into the environment, which wins over the file until the process ends.
             then = "then restart the service" if _applied_from_file(name) else repair.reread_note()
-            return (
-                f"{loaded.path} line {number} names {name} but is not NAME=value; write it as {name}=<token> ({then})"
-            )
+            return f"{loaded.path} line {number} names {name} but is not NAME=value; write it as {name}={form} ({then})"
     return loaded.doubt and f"{loaded.doubt} ({repair.reread_note()})"
 
 
@@ -669,7 +684,8 @@ def env_flag(name: str | Setting) -> bool:
     off would leave a protection flag disabled.
 
     *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
-    on. The error then names the variable that holds the value.
+    on, and one declared with ``protects=True`` is on while the suite file is unusable (ADR-0026). The error then names
+    the variable that holds the value.
     """
     if isinstance(name, Setting):
         raw = (name.get() or "").lower()

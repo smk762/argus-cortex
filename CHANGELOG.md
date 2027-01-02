@@ -31,6 +31,13 @@ guards, on loopback too: check each host and container first (under Security).
     argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),
     which checks the owner, group and mode but not the content.
 
+- **`Setting(..., protects=True)`** marks a switch whose *on* value protects something, such as read-only. While the
+  suite file is unusable and the environment doesn't set the switch, it reads as on, and the log says why and how to fix
+  it (ADR-0026, `docs/paved-roads.md` section 3c). Nothing changes for a switch that isn't marked, so a service gets this
+  when it marks its own.
+- The log about a damaged list of consumers says that the pairs which can still be read work, instead of that the routes
+  answer 503, and shows a line of `name:token` pairs as the fix.
+
 ### Removed
 
 - `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write

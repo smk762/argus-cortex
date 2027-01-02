@@ -61,7 +61,8 @@ def no_home(path: Path) -> str:
 def absent(path: Path, named: bool) -> str | None:
     """Why nothing at *path* is a fault, or ``None`` when it only means that there is no suite file.
 
-    It is one when ARGUS_ENV_FILE named the file, and when the file or its directory is a symbolic link to nothing."""
+    It is one when ARGUS_ENV_FILE named the file, and when the file or its directory is a symbolic link to nothing.
+    A broken link further up (``~/.config``) is not one: it says nothing about a suite file, and most services have none."""
     for link in (path, path.parent):
         try:
             target = os.readlink(link)
