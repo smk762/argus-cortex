@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-mint and argus-scout.
 - `read_json_object`: the object in a JSON file, or `None` when the file is missing or malformed. It replaces the copies
   in ai-code-auditor and argus-atlas. Unlike them it raises when a file is there but can't be read.
+- `gpu.YieldingLease`: one lease across a run's steps, given back when the broker asks and taken again on the same node.
+  It replaces `TileLeases` in argus-atlas and `SeedLeases` in argus-proof (which takes its first lease on entry:
+  `eager=True`).
 
 ### Removed
 
