@@ -752,3 +752,10 @@ def test_suite_settings_cache_key_matches_the_file_actually_read(
     )
     assert settings._cache[0] != orig_key
     assert settings.suite_settings()["ARGUS_T_RACE"] == "from_a"
+
+
+def test_config_error_is_a_value_error_apart_from_a_refused_suite_file() -> None:
+    """argus-mask and argus-puppet raise it for an unusable value; their callers catch ``ValueError``."""
+    assert issubclass(settings.ConfigError, ValueError)
+    assert not issubclass(settings.ConfigError, settings.SettingsRefused)
+    assert not issubclass(settings.SettingsRefused, settings.ConfigError)

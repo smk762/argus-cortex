@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import overload
 
 __all__ = [
+    "ConfigError",
     "ENV_FILE_VAR",
     "EnvExampleSync",
     "FALSY",
@@ -115,6 +116,13 @@ _EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab 
 
 class SettingsRefused(ValueError):
     """The suite file exists but will not be read. The message names the file and the reason, never a value."""
+
+
+class ConfigError(ValueError):
+    """A setting holds a value the service cannot use. For a stage's own checks: nothing in this module raises it.
+
+    Name the variable in the message, and leave out the value of one that can hold a secret.
+    """
 
 
 def parse_env(text: str) -> tuple[dict[str, str], list[int]]:

@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-darkroom.
 - `numeric.eye_aspect`: how open an eye is, from six face landmarks. It replaces the copies in argus-curator and
   argus-retina.
+- `settings.ConfigError`, for a stage's own check of a setting's value. It replaces the classes in argus-mask and
+  argus-puppet.
 
 ### Removed
 
