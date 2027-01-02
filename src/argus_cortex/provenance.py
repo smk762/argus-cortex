@@ -38,6 +38,7 @@ from datetime import date
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic.config import JsonDict
 
 from argus_cortex.wire import render_schema
 
@@ -89,7 +90,7 @@ class LookAlike(BaseModel):
 
 
 # What _complete asks of a consented source, for a client that checks only the schema.
-_CONSENTED_RULE = {
+_CONSENTED_RULE: JsonDict = {
     "if": {"properties": {"kind": {"const": "consented"}}, "required": ["kind"]},
     "then": {
         "properties": {"release_sha256": {"type": "string"}, "subject": {"pattern": r"\S"}},
