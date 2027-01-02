@@ -24,6 +24,8 @@ no longer drift from the code.
   alias that is also set is ignored, with a warning once.
 * **Every line of the rendered file is commented out**, so copying it to ``.env`` changes nothing until a line is
   uncommented: a default written into ``.env`` would hide the suite file's value for that variable.
+* **A protection fails closed.** With ``protects=True`` a switch such as read-only reads as on while the suite file is
+  unusable and the environment doesn't set it (ADR-0026). Mark only a switch whose *on* value protects something.
 * **A secret has no default and no example value.** Its line renders as ``# NAME=``.
 
 Standard library only.
@@ -56,6 +58,7 @@ _log = logging.getLogger(__name__)
 _VAR = re.compile(r"[A-Z][A-Z0-9_]*")
 _SERVICE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _warned: set[tuple[str, str]] = set()
+_told_on: dict[tuple[str, str], float] = {}
 
 
 def service_env(service: str, name: str) -> str:
@@ -89,7 +92,7 @@ class Setting:
     *default* is what the service uses when the variable is unset; *example* is a value to show instead when the
     default is unset or is not a useful hint. *aliases* are older names, read after *name*. *secret* marks a token
     or password: it may have neither a default nor an example. *section* groups lines under a heading in the
-    rendered file.
+    rendered file. *protects* marks an on/off switch whose *on* value protects something: see :meth:`get`.
     """
 
     name: str
@@ -99,6 +102,7 @@ class Setting:
     aliases: tuple[str, ...] = ()
     secret: bool = False
     section: str = ""
+    protects: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.aliases, str):  # aliases=("X") is a common slip; it is a string, not a tuple
@@ -113,6 +117,8 @@ class Setting:
             raise ValueError(f"{self.name}: help is required")
         if self.secret and (self.default is not None or self.example is not None):
             raise ValueError(f"{self.name}: a secret has no default or example value")
+        if self.protects and (self.secret or (self.default or "").lower() not in _settings.TRUTHY | _settings.FALSY):
+            raise ValueError(f"{self.name}: protects is for an on/off switch")
         for what, value in (("default", self.default), ("example", self.example), ("section", self.section)):
             if value is not None:
                 _one_line(value, f"{self.name}: {what}")
@@ -148,8 +154,28 @@ class Setting:
 
     def get(self) -> str | None:
         """The value: from *name*, else the first alias set, else *default*. The environment is read first (name,
-        then aliases), then the suite file the same way; blank is unset."""
+        then aliases), then the suite file the same way; blank is unset.
+
+        With *protects*, the value is ``"1"`` when the environment doesn't set the switch and the suite file is unusable,
+        in doubt (NUL bytes), or has a damaged line that names the switch or an alias (ADR-0026). Unlike a token, an *off*
+        on a good line, or one :func:`~argus_cortex.settings.apply` copied, doesn't stand then: the damaged line may
+        have said on. An error in the log says why and what to fix, at most once per ``settings.UNUSABLE_LOG_EVERY_S``. :meth:`source` still
+        says where a value was found."""
         found = self._found()
+        if self.protects and (found is None or (found[0] == "file" and found[2].lower() not in _settings.TRUTHY)):
+            # Without the value that was found: with it, a good line would count as the answer, as it does for a token.
+            if (problem := _settings._unusable((self.name, *self.aliases), form="<1 or 0>")) is not None:
+                if _settings._log_due(_told_on, (self.name, problem)):
+                    _log.error(
+                        "%s is treated as on, because the suite file can't say whether it is off: %s. After the fix, "
+                        "restart the service if it reads this switch at startup. To choose without the file, set %s to "
+                        "1 or 0 in the service's own environment and restart it",
+                        self.name,
+                        problem,
+                        self.name,
+                    )
+                return "1"
+            found = self._found()  # again: the file may have been fixed between the two reads above
         if found is None:
             return self.default
         _, var, value = found

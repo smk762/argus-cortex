@@ -62,7 +62,6 @@ from __future__ import annotations
 import hmac
 import logging
 import re
-import time
 from collections.abc import Awaitable, Callable
 from typing import Literal, NamedTuple
 
@@ -122,7 +121,7 @@ def _token(env_var: str | Setting) -> str:
 
 
 #: How often, at most, refusals for an unusable suite file are logged for one variable, in seconds.
-UNUSABLE_LOG_EVERY_S = 300.0
+UNUSABLE_LOG_EVERY_S = settings.UNUSABLE_LOG_EVERY_S
 _told_at_start: set[tuple[str, str]] = set()
 _told_refused: dict[tuple[str, str], float] = {}
 
@@ -131,29 +130,32 @@ def _variable_name(env_var: str | Setting) -> str:
     return env_var.name if isinstance(env_var, Setting) else env_var
 
 
-def _read_token(env_var: str | Setting) -> tuple[str, str | None]:
+def _read_token(env_var: str | Setting, form: str = "<token>") -> tuple[str, str | None]:
     """The token or, when the suite file can't say what it is, ``""`` and why. ``("", None)``: it is not configured."""
     token = _token(env_var)
     names = (env_var.name, *env_var.aliases) if isinstance(env_var, Setting) else (env_var,)
-    if (problem := settings._unusable(names, token)) is not None:
+    if (problem := settings._unusable(names, token, form=form)) is not None:
         return "", problem
     return token or _token(env_var), None  # again: the file may have been fixed between the two reads above
 
 
 def _check_at_start(env_var: str | Setting) -> None:
     """Log once, when a check is made, that its token can't be read, so an operator sees it before a request does."""
-    name, (_, problem) = _variable_name(env_var), _read_token(env_var)
-    if problem is not None and (name, problem) not in _told_at_start:
-        _told_at_start.add((name, problem))
-        _log.error("%s can't be used, so the routes that need it answer 503: %s", name, problem)
+    _tell_at_start(
+        _variable_name(env_var), _read_token(env_var)[1], "can't be used, so the routes that need it answer 503"
+    )
+
+
+def _tell_at_start(name: str, problem: str | None, effect: str) -> None:
+    message = f"{effect}: {problem}"
+    if problem is not None and (name, message) not in _told_at_start:
+        _told_at_start.add((name, message))
+        _log.error("%s %s", name, message)
 
 
 def _unusable(name: str, problem: str) -> HTTPException:
     """The refusal for a token that can't be read: the log says why and how to fix it, the reply only where to look."""
-    now = time.monotonic()
-    last = _told_refused.get((name, problem))
-    if last is None or now - last >= UNUSABLE_LOG_EVERY_S:
-        _told_refused[name, problem] = now
+    if settings._log_due(_told_refused, (name, problem)):
         _log.error("refused a request with 503 because %s can't be used: %s", name, problem)
     return HTTPException(
         status_code=503, detail=f"{name} is not usable, so this route is closed: see this service's log"
@@ -298,6 +300,9 @@ def _warn_skipped(variable: str, entry: int, reason: str) -> None:
     _log.warning("%s: entry %d is skipped: %s", variable, entry, reason)
 
 
+_PAIRS = "<name>:<token>, with a comma before each further pair"
+
+
 class ConsumerTokens:
     """The named consumers in *env_var*: ``name:token`` pairs separated by commas or whitespace.
 
@@ -339,7 +344,7 @@ class ConsumerTokens:
 
     def _unusable(self) -> str | None:
         """Why :meth:`pairs` is empty although something is, or may be, configured. ``None``: nothing is."""
-        token, problem = _read_token(self._env_var)
+        token, problem = _read_token(self._env_var, _PAIRS)
         if problem is not None or not token or self.pairs():
             return problem
         return (
@@ -347,6 +352,14 @@ class ConsumerTokens:
             f"{CONSUMER_TOKEN_MIN_LEN}+ characters; correct it where it is set, the environment or the suite file, "
             "and restart the service if it was set in the environment or copied there at startup (settings.apply())"
         )
+
+    def _check_at_start(self) -> None:
+        """As :func:`_check_at_start`. A damaged list may still have pairs that work."""
+        problem = _read_token(self._env_var, _PAIRS)[1]
+        effect = "can't be used, so the routes that need it answer 503"
+        if problem is not None and self.pairs():
+            effect = "is damaged: the name:token pairs in it that can still be read work, any other token gets 401"
+        _tell_at_start(self.name, problem, effect)
 
     def consumer(self, header: str | None) -> str | None:
         """The consumer whose token an ``Authorization`` header carries, or ``None``. Every token is compared, so the
@@ -408,7 +421,7 @@ def consumer_bearer(
     request). It then returns ``None``. A variable set to no usable pair, or an unusable suite file that may hold them,
     is ``503`` even then. A missing or unknown token is ``401``. Each decision but the ``503`` goes to *on_call*; the default logs it.
     """
-    _check_at_start(tokens._env_var)
+    tokens._check_at_start()
 
     async def require_consumer(conn: HTTPConnection) -> str | None:
         # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.

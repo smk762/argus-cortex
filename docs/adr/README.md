@@ -35,5 +35,6 @@ accepted ADR is never edited: a change of mind is a new ADR that supersedes it, 
 | [0023](0023-let-hostguard-answer-named-paths-for-any-host.md) | Let `HostGuard` answer named paths for any Host | accepted | 2026-12-29 |
 | [0024](0024-always-refuse-a-world-writable-gpu-lock-directory.md) | Always refuse a world-writable GPU lock directory | accepted | 2027-01-01 |
 | [0025](0025-an-unusable-suite-file-closes-the-routes-its-token-guards.md) | An unusable suite file closes the routes its token guards | accepted | 2027-01-02 |
+| [0026](0026-a-protection-switch-is-on-while-the-suite-file-is-unusable.md) | A protection switch is on while the suite file is unusable | proposed | 2027-01-02 |
 
 `0000-template.md` is the template, not a decision.

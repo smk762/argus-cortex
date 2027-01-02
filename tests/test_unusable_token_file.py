@@ -131,7 +131,7 @@ def test_refusals_are_logged_once_per_interval_not_per_request(
     suite: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     now = 1000.0
-    monkeypatch.setattr(auth.time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
     suite.chmod(0o664)
     client = service()
     caplog.clear()
@@ -489,6 +489,24 @@ def test_a_bad_line_that_sets_the_token_is_found_when_a_later_bad_line_names_it_
     suite.write_text(f'{VAR}="{SECRET}\n{VAR}: old\n', encoding="utf-8")
     assert service().post("/write", headers=sent()).status_code == 503
     assert f"{suite} line 1 names {VAR}" in errors(caplog)[-1] and SECRET not in caplog.text
+
+
+def test_the_log_for_a_damaged_list_of_consumers_says_what_still_works(
+    suite: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    other = SECRET[::-1]
+    suite.write_text(f'{VAR}="argus-mask:{SECRET},argus-lens:{other}\n', encoding="utf-8")
+    client = route(consumer_bearer(ConsumerTokens(VAR)))
+    [line] = errors(caplog)
+    assert "can still be read work, any other token gets 401" in line and "503" not in line
+    assert f"write it as {VAR}=<name>:<token>, with a comma before each further pair (" in line
+    assert [client.post("/write", headers=sent(token)).status_code for token in (SECRET, other)] == [401, 200]
+    suite.write_text(f'{VAR}="argus-mask:{SECRET}\n', encoding="utf-8")
+    client = route(consumer_bearer(ConsumerTokens(VAR)))
+    assert client.post("/write", headers=sent()).status_code == 503
+    assert all("503" in line and "=<name>:<token>," in line for line in errors(caplog)[1:])
+    assert len(errors(caplog)) == 3
+    assert SECRET not in caplog.text and other not in caplog.text
 
 
 @pytest.mark.parametrize("quote", ["'", '"'])
