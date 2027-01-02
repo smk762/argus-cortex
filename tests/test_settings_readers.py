@@ -45,3 +45,20 @@ def test_get_int_reads_the_old_name_and_falls_back(monkeypatch):
     monkeypatch.setenv("ARGUS_MADEUP_LIMIT", "many")
     assert get_int(NUMBER, 3) == 3
     assert get_int(Setting("ARGUS_MADEUP_UNSET", "Declares its own.", default="9"), 3) == 9
+
+
+def test_get_list_splits_on_commas_and_falls_back_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_cortex.settings import Setting, get_list  # noqa: PLC0415
+
+    name = "ARGUS_TEST_MADE_UP_ORIGINS"
+    monkeypatch.delenv(name, raising=False)
+    assert get_list(name) == []
+    assert get_list(name, "http://a.test, http://b.test") == ["http://a.test", "http://b.test"]
+    for blank in ("", "  "):
+        monkeypatch.setenv(name, blank)
+        assert get_list(name, "http://a.test") == ["http://a.test"]
+    monkeypatch.setenv(name, " http://c.test ,, http://d.test,")
+    assert get_list(name, "http://a.test") == ["http://c.test", "http://d.test"]
+    assert get_list(Setting(name, "made up"), "http://a.test") == ["http://c.test", "http://d.test"]
+    monkeypatch.setenv(name, ",")
+    assert get_list(name, "http://a.test") == []

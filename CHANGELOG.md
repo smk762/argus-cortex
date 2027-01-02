@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argus-retina.
 - `settings.ConfigError`, for a stage's own check of a setting's value. It replaces the classes in argus-mask and
   argus-puppet.
+- `settings.get_list`: a comma-separated setting as a list. It replaces `cors_origins` in argus-atlas and
+  argus-survey.
 
 ### Removed
 
