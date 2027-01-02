@@ -127,7 +127,7 @@ _told_at_start: set[tuple[str, str]] = set()
 _told_refused: dict[tuple[str, str], float] = {}
 
 
-def _name(env_var: str | Setting) -> str:
+def _variable_name(env_var: str | Setting) -> str:
     return env_var.name if isinstance(env_var, Setting) else env_var
 
 
@@ -143,7 +143,7 @@ def _read_token(env_var: str | Setting) -> tuple[str, str | None]:
 
 def _check_at_start(env_var: str | Setting) -> None:
     """Log once, when a check is made, that its token can't be read, so an operator sees it before a request does."""
-    name, (_, problem) = _name(env_var), _read_token(env_var)
+    name, (_, problem) = _variable_name(env_var), _read_token(env_var)
     if problem is not None and (name, problem) not in _told_at_start:
         _told_at_start.add((name, problem))
         _log.error("%s can't be read, so the routes that need it answer 503: %s", name, problem)
@@ -171,7 +171,7 @@ def bearer(
     suite file that may hold it is unusable they are refused either way.
     """
     warned = False
-    name = _name(env_var)
+    name = _variable_name(env_var)
     _check_at_start(env_var)
 
     async def require_bearer(conn: HTTPConnection) -> None:
@@ -230,7 +230,7 @@ def admin_bearer(
     """
     closed = bearer(env_var)
     warned = False
-    name = _name(env_var)
+    name = _variable_name(env_var)
 
     async def require_admin(conn: HTTPConnection) -> None:
         nonlocal warned
@@ -311,7 +311,7 @@ class ConsumerTokens:
     """
 
     def __init__(self, env_var: str | Setting, *, on_skipped: Callable[[str, int, str], None] = _warn_skipped) -> None:
-        self.name = _name(env_var)
+        self.name = _variable_name(env_var)
         self._env_var = env_var
         self._on_skipped = on_skipped
         self._told: set[tuple[int, str]] = set()

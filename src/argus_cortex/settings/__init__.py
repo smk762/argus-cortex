@@ -392,7 +392,7 @@ def suite_settings() -> Mapping[str, str]:
     reported once in the log and there are no settings: a later candidate is not read in its place, so a user file
     with the wrong mode is fixed, not silently replaced by the system file's values.
     """
-    return _load().values
+    return _load_suite_file().values
 
 
 def _unusable(names: Collection[str]) -> str | None:
@@ -402,7 +402,7 @@ def _unusable(names: Collection[str]) -> str | None:
     a line naming one of *names* did not parse and so set nothing. The text names the file and the fix, never
     a value; it is for the log, not for a reply.
     """
-    loaded = _load()
+    loaded = _load_suite_file()
     if loaded.problem is not None:
         return loaded.problem
     for name in names:
@@ -411,7 +411,7 @@ def _unusable(names: Collection[str]) -> str | None:
     return None
 
 
-def _load() -> _Loaded:
+def _load_suite_file() -> _Loaded:
     global _cache
     explicit = bool(os.environ.get(ENV_FILE_VAR, "").strip())
     for path in suite_file_candidates():
