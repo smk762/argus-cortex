@@ -19,13 +19,15 @@ guards, on loopback too: check each host and container first (under Security).
   (ADR-0025, `docs/paved-roads.md` section 3b).
   - **Affected:** a suite file that others can read or write, or that belongs to another user; a container that mounts it
     without `group_add: ["8120"]`; a directory where the file should be; a file that isn't UTF-8 text; a line that names
-    the token but isn't `NAME=value`.
+    the token but isn't `NAME=value`, such as one with an unclosed quote; a list of consumers with no usable
+    `name:token` pair, in the environment too.
   - **Also affected, with no suite file at all:** a service that can't enter its home directory, because it can't tell
     whether a file is there. Set `ARGUS_ENV_FILE=off` for it.
   - **Not affected:** no file, a named file that doesn't exist, or a safe file without the token.
-  - **Check before upgrading:** run `python -m argus_cortex.settings` as each service's user. For a container, run it
-    inside, or `python -m argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file
-    has no `group_add`).
+  - **Check before upgrading:** run `python -m argus_cortex.settings` as each service's user. It now
+    fails on a line that isn't `NAME=value` and on NUL bytes. For a container, run it inside, or `python -m
+    argus_cortex.settings --as <uid>:<gid>,8120` on the host (leave out `8120` if the compose file has no `group_add`),
+    which checks the owner, group and mode but not the content.
 
 ### Removed
 

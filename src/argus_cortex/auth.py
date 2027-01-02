@@ -49,7 +49,7 @@ its admin routes usable on a developer's machine before anyone sets a token::
     @app.delete("/clones/{clone_id}")
     def delete(clone_id: str, consumer: str | None = Depends(require_consumer)): ...
 
-* No usable pair is ``503``, unless the route names a dev opt-out (*insecure*) and :func:`loopback_only` holds; the
+* No usable pair is ``503``. Only with the variable unset can a route open, if it names a dev opt-out (*insecure*) and :func:`loopback_only` holds; the
   consumer is then ``None``. A configured token always wins over the opt-out.
 * A missing or unknown token is ``401``. Every configured token is compared, so the time taken doesn't say which matched.
 * A malformed entry, or a token already given to an earlier consumer, is skipped and warned about by position only.
@@ -132,13 +132,12 @@ def _variable_name(env_var: str | Setting) -> str:
 
 
 def _read_token(env_var: str | Setting) -> tuple[str, str | None]:
-    """The token, and, when there is none, why the suite file can't say so (``None``: it is not configured)."""
-    if token := _token(env_var):
-        return token, None
+    """The token or, when the suite file can't say what it is, ``""`` and why. ``("", None)``: it is not configured."""
+    token = _token(env_var)
     names = (env_var.name, *env_var.aliases) if isinstance(env_var, Setting) else (env_var,)
-    if (problem := settings._unusable(names)) is not None:
+    if (problem := settings._unusable(names, token)) is not None:
         return "", problem
-    return _token(env_var), None  # again: the file may have been fixed between the two reads above
+    return token or _token(env_var), None  # again: the file may have been fixed between the two reads above
 
 
 def _check_at_start(env_var: str | Setting) -> None:
@@ -146,7 +145,7 @@ def _check_at_start(env_var: str | Setting) -> None:
     name, (_, problem) = _variable_name(env_var), _read_token(env_var)
     if problem is not None and (name, problem) not in _told_at_start:
         _told_at_start.add((name, problem))
-        _log.error("%s can't be read, so the routes that need it answer 503: %s", name, problem)
+        _log.error("%s can't be used, so the routes that need it answer 503: %s", name, problem)
 
 
 def _unusable(name: str, problem: str) -> HTTPException:
@@ -155,7 +154,7 @@ def _unusable(name: str, problem: str) -> HTTPException:
     last = _told_refused.get((name, problem))
     if last is None or now - last >= UNUSABLE_LOG_EVERY_S:
         _told_refused[name, problem] = now
-        _log.error("refused a request with 503 because %s can't be read: %s", name, problem)
+        _log.error("refused a request with 503 because %s can't be used: %s", name, problem)
     return HTTPException(
         status_code=503, detail=f"{name} is not usable, so this route is closed: see this service's log"
     )
@@ -338,6 +337,16 @@ class ConsumerTokens:
                 self._on_skipped(self.name, number, reason)
         return pairs
 
+    def _unusable(self) -> str | None:
+        """Why :meth:`pairs` is empty although something is, or may be, configured. ``None``: nothing is."""
+        token, problem = _read_token(self._env_var)
+        if problem is not None or not token or self.pairs():
+            return problem
+        return (
+            "it is set, but to nothing that is a consumer's name, a colon and a token of "
+            f"{CONSUMER_TOKEN_MIN_LEN}+ characters; correct it where it is set, the environment or the suite file"
+        )
+
     def consumer(self, header: str | None) -> str | None:
         """The consumer whose token an ``Authorization`` header carries, or ``None``. Every token is compared, so the
         time taken doesn't say which one matched."""
@@ -375,11 +384,11 @@ def consumer_token_required(
     listen_host: str | Callable[[], str | None] | None = None,
 ) -> bool:
     """Whether a :func:`consumer_bearer` route with these arguments needs a consumer's token now: a usable one is
-    configured, the suite file that may hold one is unusable, or the dev opt-out doesn't apply. For a service to report
-    on ``/health``."""
-    if _read_token(tokens._env_var)[1] is not None:
+    configured, the variable or the suite file that may hold one is unusable, or the dev opt-out doesn't apply. For a
+    service to report on ``/health``."""
+    if tokens.pairs() or tokens._unusable() is not None:
         return True
-    if tokens.pairs() or insecure is None or _token(insecure).lower() not in _OPT_OUT:
+    if insecure is None or _token(insecure).lower() not in _OPT_OUT:
         return True
     return not loopback_only(listen_host() if callable(listen_host) else listen_host)
 
@@ -395,8 +404,8 @@ def consumer_bearer(
 
     While no usable token is configured the route answers ``503``, unless *insecure* names a variable set to ``1``,
     ``true`` or ``yes`` and :func:`loopback_only` holds for *listen_host* (a host, or a callable read on every
-    request). It then returns ``None``. An unusable suite file that may hold the tokens is ``503`` even then. A missing
-    or unknown token is ``401``. Each decision but the ``503`` goes to *on_call*; the default logs it.
+    request). It then returns ``None``. A variable set to no usable pair, or an unusable suite file that may hold them,
+    is ``503`` even then. A missing or unknown token is ``401``. Each decision but the ``503`` goes to *on_call*; the default logs it.
     """
     _check_at_start(tokens._env_var)
 
@@ -404,7 +413,7 @@ def consumer_bearer(
         # The path that was routed. Starlette before 1.2 builds conn.url from the Host header, so a client could forge it.
         route = f"{conn.scope.get('method', '')} {conn.scope['path']}"
         if not tokens.pairs():
-            if (problem := _read_token(tokens._env_var)[1]) is not None:
+            if (problem := tokens._unusable()) is not None:
                 raise _unusable(tokens.name, problem)
             if not consumer_token_required(tokens, insecure=insecure, listen_host=listen_host):
                 on_call(ConsumerCall("insecure", route, None))

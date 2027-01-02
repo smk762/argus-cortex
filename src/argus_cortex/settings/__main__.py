@@ -25,13 +25,13 @@ from argus_cortex.settings import (
     SettingsRefused,
     _check_owner_only,
     _other_entries,
-    read_suite_file,
+    _read_strictly,
     source,
     suite_file,
     suite_file_candidates,
 )
 from argus_cortex.settings.declared import load_declared, render_env_example, sync_env_example
-from argus_cortex.settings.repair import Process, cannot_open, this_process
+from argus_cortex.settings.repair import DOCS, Process, cannot_open
 
 TEMPLATE = """\
 # Argus suite settings: what every Argus service on this host shares.
@@ -86,24 +86,31 @@ def _show() -> int:
         print("Create one with: python -m argus_cortex.settings --init")
         return 0
     try:
-        values = read_suite_file(path)
+        loaded = _read_strictly(path)
     except (SettingsRefused, OSError) as exc:
         reason: object = exc if isinstance(exc, SettingsRefused) else type(exc).__name__
         if isinstance(exc, PermissionError):
             with contextlib.suppress(OSError):  # its directory may be the part that is closed
-                reason = cannot_open(path, os.stat(path), this_process())
+                reason = cannot_open(path, os.stat(path))
         print(f"suite file: {path}\n  NOT READ: {reason}", file=sys.stderr)
         return 1
     print(f"suite file: {path}")
     if path.parent == Path(SYSTEM_SUITE_FILE).parent:  # the directory containers mount
         _say_neighbours(path)
-    names = sorted(name for name, value in values.items() if value.strip())
+    names = sorted(name for name, value in loaded.values.items() if value.strip())
     if not names:
         print("  sets nothing")
     for name in names:
         note = "overridden by this process's environment" if source(name) == "env" else "in use"
         print(f"  {name}: {note}")
-    return 0
+    for number in loaded.bad:
+        print(
+            f"  line {number} is not NAME=value: if it sets a token, the routes that need it are closed",
+            file=sys.stderr,
+        )
+    if loaded.doubt:
+        print(f"  {loaded.doubt}: the routes whose token is not listed above are closed", file=sys.stderr)
+    return 1 if loaded.bad or loaded.doubt else 0
 
 
 CONTAINER_STEPS = """\
@@ -219,7 +226,7 @@ def _refusal_for(path: Path, st: os.stat_result, uid: int, gids: list[int]) -> s
     if not can_open:
         return "cannot open it"
     try:
-        _check_owner_only(path, st, Process(uid, frozenset(gids), container=True))
+        _check_owner_only(path, st, Process(uid, tuple(gids), container=True))
     except SettingsRefused as exc:
         return str(exc)
     return None
@@ -271,8 +278,10 @@ def _as_user(spec: str) -> int:
     if reason is not None:
         print(f"{who} would NOT read {path} ({facts}): {reason}", file=sys.stderr)
         print("Set the host up with: python -m argus_cortex.settings --container", file=sys.stderr)
+        print(f"If other services use the file, first see {DOCS}", file=sys.stderr)
         return 1
     print(f"{who} would read {path} ({facts})")
+    print("  its content was not read: to check that, run python -m argus_cortex.settings inside the container")
     return 0
 
 

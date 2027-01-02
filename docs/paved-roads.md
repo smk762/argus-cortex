@@ -126,7 +126,7 @@ published_on_loopback(listen_host) -> bool                    # weaker: for api_
 | `open_when_unset` | Stays public, unchanged | Owner decision (ai-code-auditor#771). The suite rule flags a literal `True` outside cortex, so new uses go through `admin_bearer` |
 | A route that must know who is calling | `consumer_bearer`: one variable of `name:token` pairs, one token per service, and the dependency returns the name. No usable pair is `503`; a missing or unknown token is `401` | A shared token can't say who deleted something, and rotating it means changing every caller at once (argus-echo's voice clones, smk762/argus-echo#401) |
 | A bad entry in that list | Skipped, and reported once by its position: a malformed name, a token under 16 characters or not valid UTF-8, or a token an earlier entry has | One typo must not close the route to everyone else or give one token two names. The entry is never logged: it may hold a token |
-| Its dev opt-out | Only if the route names one (`insecure=`), only while no usable pair is set, and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
+| Its dev opt-out | Only if the route names one (`insecure=`), only while the variable is unset (a value with no usable pair is `503`), and only where `loopback_only` holds. `1`, `true` and `yes` count | Looser than `ARGUS_ADMIN_INSECURE`'s exact `1`, because argus-echo's documented values had to keep working; the bind check is the same |
 | Its log | `on_call` gets the outcome, the route and the consumer's name, never a token. The route holds the path the client sent, so escape it | Each service keeps its own event names |
 
 #### Migrating a hand-written admin check
@@ -175,24 +175,55 @@ peers.peer_auth_headers(name, url, *env) -> dict[str, str]  # {} over plain http
 
 ### 3b. Fixing a suite file a service can't use
 
-The service's log names the file, what is wrong and what to do. It gives a command only where that command is right for
-the file's owner, group and mode and for the service's user and groups. Two cases are a choice, so it points here. Don't
-take the file from its owner or group: their services may be reading it.
+The service's log names the file, its owner, group and mode, and this service's uid and groups. It gives a command only
+when the service owns the file and no other group is involved, or when an empty directory is in the file's place.
+Otherwise the right fix depends on who else uses the file. Pick the layout below that the host should have. If others
+could write the file, check its values first.
 
-| The file | Choices |
-|---|---|
-| Belongs to another user | **Give the service its own file:** set `ARGUS_ENV_FILE` to a path its user can write, run `python -m argus_cortex.settings --init` as that user, fill it in and restart the service. **Or share one file:** `/etc/argus/suite.env`, owned by root, group `argus`, mode 640. `python -m argus_cortex.settings --container` prints the steps, for services on the host too |
-| Belongs to root and a group other than `argus` | The same two choices. Or, if nothing in that group reads the file, change its group to `argus` and its mode to 640 |
+#### Each user has its own file
 
-- **Others could write the file:** check its values before you fix its mode.
-- **A container:** change the file on the host. After adding `group_add`, recreate the container.
-- **A compose file that mounts the file by itself:** the container keeps the old file when it is replaced, as most editors
-  do, so recreate the container. Docker makes an empty directory when the file is missing. Mount `/etc/argus` instead.
-- **Rootless Docker or user-namespace remapping:** pass the values with compose's `env_file:`.
-- **A service that uses no suite file**, but whose home directory it can't enter: set `ARGUS_ENV_FILE=off`.
+- **Use it when** the services that need the file all run as one user on the host, or each user should have its own values.
+- **Do**, as that user: `python -m argus_cortex.settings --init`, then fill the file in. A file that is already there and
+  belongs to that user: `chmod 600 <file>`. For a path other than `~/.config/argus/suite.env`, set `ARGUS_ENV_FILE` in the
+  service's environment and restart it.
+- **Locks out** every other user and group, containers that run as another uid included.
 
-To check a file before you start a service, run `python -m argus_cortex.settings` as the service's user. For a container,
-run it inside, or `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]` on the host.
+#### One file for the host and its containers
+
+- **Use it when** containers, or services of several users, share the values. The file is `/etc/argus/suite.env`, owned by
+  root, group `argus`, mode 640, and `argus` is gid 8120.
+- **Locks out** the file's present owner and group, until each is given the group as in step 3.
+
+1. Look at the group: `getent group argus 8120`.
+   - It prints nothing: `sudo groupadd --gid 8120 argus`.
+   - It prints `argus` with another gid: services on the host can read the file through it, but containers can't.
+     `sudo groupmod --gid 8120 argus` changes it. That takes every other file with the old gid from the group until you
+     `chgrp argus` it, and every service in the group needs a restart.
+   - It prints gid 8120 under another name: use that name in place of `argus` in step 3, and `8120` in step 2.
+2. Set the file: `sudo chown root:argus /etc/argus/suite.env && sudo chmod 640 /etc/argus/suite.env`. To move your own file
+   there first, follow `python -m argus_cortex.settings --container`.
+3. Give each service the group:
+   - on the host, `sudo usermod -aG argus <user>`, then restart the service, after a new login if it runs in a user's
+     session. A service that runs as a bare uid is started with gid 8120;
+   - in a container, mount the directory `/etc/argus` and add `group_add: ["8120"]` in the compose file, then recreate it.
+
+#### Rootless Docker or remapped user ids
+
+- **Use it when** the log shows an owner the host doesn't have for the file, usually 65534. Changing the owner or group
+  can't help there.
+- **Do:** pass the values with compose's `env_file:` and recreate the container. It locks out nobody.
+
+#### Other causes
+
+- **The owner and mode already fit** and the file still can't be opened: an ACL, SELinux or AppArmor forbids it.
+- **A compose file mounts the file by itself:** the container keeps the old file when it is replaced, as most editors do, so
+  recreate the container. When the file is missing, Docker makes an empty directory: remove it on the host with `rmdir`,
+  create the file, recreate the container. Mounting the directory `/etc/argus` avoids both.
+- **The service uses no suite file** and can't enter the directory where one would be: set `ARGUS_ENV_FILE=off`.
+
+To check before you start a service, run `python -m argus_cortex.settings` as the service's user, or inside the container.
+It fails for a file that would close a route. On the host, `python -m argus_cortex.settings --as <uid>:<gid>[,<gid>...]`
+checks the owner, group and mode for a container, but doesn't read the content.
 
 ## 4. `argus_cortex.limits`: client input can't exhaust memory
 

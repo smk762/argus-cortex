@@ -183,7 +183,7 @@ def test_root_owned_group_file_is_accepted_but_never_a_world_readable_or_writabl
         assert settings.read_suite_file(suite) == {"ARGUS_X": "1"}
     for mode in (0o444, 0o644, 0o604):
         monkeypatch.setattr(os, "fstat", as_root(mode))
-        with pytest.raises(settings.SettingsRefused, match="readable by others .*chmod 640"):
+        with pytest.raises(settings.SettingsRefused, match="readable by others .*mode 640"):
             settings.read_suite_file(suite)
     monkeypatch.setattr(os, "fstat", as_root(0o664))
     with pytest.raises(settings.SettingsRefused, match="writable"):
@@ -381,7 +381,7 @@ def test_a_root_owned_file_is_readable_only_by_the_suite_group() -> None:
     settings._check_owner_only(path, _stat(0, settings.SUITE_GID, 0o640))
     settings._check_owner_only(path, _stat(0, 4242, 0o600))  # the group cannot read it, so its gid does not matter
     for broad in (100, 4242):  # users, or any other group
-        with pytest.raises(settings.SettingsRefused, match=f"readable by group {broad}, not argus"):
+        with pytest.raises(settings.SettingsRefused, match=f"group that is not argus .*group {broad}"):
             settings._check_owner_only(path, _stat(0, broad, 0o640))
 
 
