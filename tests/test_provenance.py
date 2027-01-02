@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,24 @@ def test_schema_lists_every_kind_and_marks_cleared_read_only() -> None:
     assert props["demo_ready"]["readOnly"] is True
     # Additive since v0.14: listed for readers, not required (#105 / mask#176).
     assert "demo_ready" in props and "demo_ready" not in schema["required"]
+
+
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_schema_asks_a_consented_source_for_its_release_and_subject(mode: str) -> None:
+    """A client that checks only the schema took a consented likeness bound to no release (argus-curator embeds it)."""
+    schema = Provenance.model_json_schema(mode=mode)
+    assert schema["if"] == {"properties": {"kind": {"const": "consented"}}, "required": ["kind"]}
+    then = schema["then"]
+    assert set(then["required"]) == {"release_sha256", "subject"}
+    assert then["properties"]["release_sha256"] == {"type": "string"}  # so not null; the sha256 pattern still applies
+    subject_rule = re.compile(then["properties"]["subject"]["pattern"])
+    for subject in ("", "  ", "A. Person"):  # the schema and the model refuse the same subjects
+        try:
+            Provenance(kind="consented", source="x", license="release", release_sha256=SHA, subject=subject)
+            accepted = True
+        except ValidationError:
+            accepted = False
+        assert bool(subject_rule.search(subject)) is accepted
 
 
 GEN = {"model": "flux1-dev", "model_sha256": "e" * 64, "seed": 42, "prompt": "a portrait, studio light"}

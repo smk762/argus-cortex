@@ -38,6 +38,7 @@ from datetime import date
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic.config import JsonDict
 
 from argus_cortex.wire import render_schema
 
@@ -88,6 +89,16 @@ class LookAlike(BaseModel):
     found: str = Field(..., min_length=1, max_length=2000, description="what they found")
 
 
+# What _complete asks of a consented source, for a client that checks only the schema.
+_CONSENTED_RULE: JsonDict = {
+    "if": {"properties": {"kind": {"const": "consented"}}, "required": ["kind"]},
+    "then": {
+        "properties": {"release_sha256": {"type": "string"}, "subject": {"pattern": r"\S"}},
+        "required": ["release_sha256", "subject"],
+    },
+}
+
+
 class Provenance(BaseModel):
     """Where a source came from. Required wherever the suite serves or trains on a likeness.
 
@@ -106,7 +117,7 @@ class Provenance(BaseModel):
 
     # Frozen: the completeness check runs only at construction, so an assignment such as
     # ``p.kind = "consented"`` would otherwise yield a cleared record that skipped it.
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", json_schema_extra=_CONSENTED_RULE)
 
     kind: ProvenanceKind
     source: str = Field(..., min_length=1)

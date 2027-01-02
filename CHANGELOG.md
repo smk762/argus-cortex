@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Upgrading, in short:** a host whose GPU services still lock in `/tmp/argus-gpu` must move to `/run/argus-gpu` first
 (under Removed).
 
+### Changed
+
+- The schema of `Provenance` asks a `consented` source for its `release_sha256` and a `subject` that is not blank, as the
+  model always has. A client that checks only the schema took a likeness bound to no release. **Migration:** a repo that
+  commits a schema embedding `Provenance` (argus-curator, and argus-studio's copy of it) regenerates it when it bumps.
+  argus-curator's version tests count the rule as breaking, so they ask for a new manifest major.
+
 ### Removed
 
 - `ARGUS_GPU_ALLOW_OPEN_LOCK_DIR`, and `gpu.ALLOW_OPEN_LOCK_DIR_VAR`. A GPU lock directory every local user can write
