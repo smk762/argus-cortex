@@ -33,8 +33,9 @@ It should refuse instead.
 
 - `bearer`, `admin_bearer`, `consumer_bearer` and `server.api_token` answer `503` when their token is not in the
   environment and the suite file exists but is refused (ADR-0011), can't be opened, checked or decoded, has a line that
-  names the token and doesn't parse, or is named by `ARGUS_ENV_FILE` and isn't there. The same goes for a list of consumers that is set, in the file or the
-  environment, but holds no usable pair. No opt-in opens the route. `api_token_required` is then true.
+  names the token and doesn't parse, or is named by `ARGUS_ENV_FILE` and isn't there. The same goes for a list
+  of consumers that is set, in the file or the environment, but holds no usable pair. No opt-in opens the route.
+  `api_token_required` is then true.
 - The file's contents stay untrusted: nothing in a refused file is used.
 - Unchanged: a token in the environment wins; no file at the default paths and `ARGUS_ENV_FILE=off` are "no file"; a
   safe file without the token is "no token configured". Reads, `/health` included, still answer.
